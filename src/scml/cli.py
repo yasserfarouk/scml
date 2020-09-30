@@ -259,6 +259,12 @@ def main():
     "paths on linux/mac and a ; separated list in windows",
 )
 @click.option(
+    "--output",
+    default="",
+    type=str,
+    help="A file to save the final results to",
+)
+@click.option(
     "--cw",
     default=3,
     type=int,
@@ -268,6 +274,7 @@ def main():
 )
 @click_config_file.configuration_option()
 def tournament2019(
+    output,
     parallel,
     name,
     steps,
@@ -289,6 +296,13 @@ def tournament2019(
     path,
     cw,
 ):
+    if len(output) == 0 or output == "none":
+        output = None
+    if output:
+        output = Path(output).absolute()
+        parent = output.parent
+        parent.mkdir(exist_ok=True, parents=True)
+
     kwargs = {}
     if world_config is not None and len(world_config) > 0:
         for wc in world_config:
@@ -419,6 +433,7 @@ def tournament2019(
         if ttype == "collusion"
         else anac2019_sabotage
     )
+    kwargs["round_robin"] = True
     start = perf_counter()
     results = runner(
         competitors=all_competitors,
@@ -444,7 +459,7 @@ def tournament2019(
         **kwargs,
     )
     end_time = humanize_time(perf_counter() - start)
-    display_results(results, "median")
+    display_results(results, "median", output)
     print(f"Finished in {end_time}")
 
 
@@ -563,6 +578,12 @@ def tournament2019(
     default=True,
     help="Run a parallel/serial tournament on a single machine",
 )
+@click.option(
+    "--output",
+    default="",
+    type=str,
+    help="A file to save the final results to",
+)
 @click_config_file.configuration_option()
 def tournament2020(
     name,
@@ -584,7 +605,15 @@ def tournament2020(
     path,
     cw,
     parallel,
+    output,
 ):
+    if len(output) == 0 or output == "none":
+        output = None
+    if output:
+        output = Path(output).absolute()
+        parent = output.parent
+        parent.mkdir(exist_ok=True, parents=True)
+
     kwargs = {}
     if world_config is not None and len(world_config) > 0:
         for wc in world_config:
@@ -681,6 +710,7 @@ def tournament2020(
     parallelism = "parallel" if parallel else "serial"
     prog_callback = print_world_progress if verbosity > 1 else None
     start = perf_counter()
+    kwargs["round_robin"] = True
     results = runner(
         competitors=all_competitors,
         competitor_params=all_competitors_params,
@@ -706,17 +736,26 @@ def tournament2020(
         **kwargs,
     )
     end_time = humanize_time(perf_counter() - start)
-    display_results(results, "median")
+    display_results(results, "median", output)
     print(f"Finished in {end_time}")
 
 
-def display_results(results, metric):
+def display_results(results, metric, file_name=None):
+    file = None
+    if file_name:
+        file = open(file_name, "w")
+
+    def print_and_save(x):
+        print(x)
+        if file:
+            file.write(x)
+
     viewmetric = ["50%" if metric == "median" else metric]
     strs = results.score_stats["agent_type"].values.tolist()
     short_names = shortest_unique_names(strs)
     mapping = dict(zip(strs, short_names))
     results.score_stats["agent_type"] = short_names
-    print(
+    print_and_save(
         tabulate(
             results.score_stats.sort_values(by=viewmetric, ascending=False),
             headers="keys",
@@ -726,11 +765,11 @@ def display_results(results, metric):
     if metric in ("mean", "sum"):
         results.ttest["a"] = [mapping[_] for _ in results.ttest["a"]]
         results.ttest["b"] = [mapping[_] for _ in results.ttest["b"]]
-        print(tabulate(results.ttest, headers="keys", tablefmt="psql"))
+        print_and_save(tabulate(results.ttest, headers="keys", tablefmt="psql"))
     else:
         results.kstest["a"] = [mapping[_] for _ in results.kstest["a"]]
         results.kstest["b"] = [mapping[_] for _ in results.kstest["b"]]
-        print(tabulate(results.kstest, headers="keys", tablefmt="psql"))
+        print_and_save(tabulate(results.kstest, headers="keys", tablefmt="psql"))
 
     agg_stats = results.agg_stats.loc[
         :,
@@ -743,7 +782,9 @@ def display_results(results, metric):
         ],
     ]
     agg_stats.columns = ["negotiated", "concluded", "signed", "executed", "business"]
-    print(tabulate(agg_stats.describe(), headers="keys", tablefmt="psql"))
+    print_and_save(tabulate(agg_stats.describe(), headers="keys", tablefmt="psql"))
+    if file:
+        file.close()
 
 
 def _path(path) -> Path:
