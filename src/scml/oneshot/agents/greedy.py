@@ -9,6 +9,7 @@ from scml.oneshot.agent import (
     OneShotSingleAgreementAgent,
     OneShotSyncAgent,
 )
+from scml.oneshot.ufun import OneShotUFun
 from scml.scml2020.common import QUANTITY, TIME, UNIT_PRICE
 
 __all__ = ["GreedyOneShotAgent", "GreedySyncAgent", "GreedySingleAgreementAgent"]
@@ -267,11 +268,12 @@ class GreedySyncAgent(OneShotSyncAgent, GreedyOneShotAgent):
         if threshold is None:
             threshold = random.random() * 0.2 + 0.2
         self._threshold = threshold
+        self.ufun: OneShotUFun
 
     def before_step(self):
         super().before_step()
-        self.ufun.best = self.ufun.find_limit(True)
-        self.ufun.worst = self.ufun.find_limit(False)
+        self.ufun.find_limit(True)
+        self.ufun.find_limit(False)
 
     def first_proposals(self):
         """Decide a first proposal on every negotiation.
@@ -363,10 +365,11 @@ class GreedySingleAgreementAgent(OneShotSingleAgreementAgent):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.ufun: OneShotUFun
 
     def before_step(self):
-        self.ufun.best = self.ufun.find_limit(True)
-        self.ufun.worst = self.ufun.find_limit(False)
+        self.ufun.find_limit(True)
+        self.ufun.find_limit(False)
 
     def is_acceptable(self, offer, source, state) -> bool:
         mx, mn = self.ufun.max_utility, self.ufun.min_utility

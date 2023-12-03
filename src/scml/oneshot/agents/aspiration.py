@@ -18,6 +18,10 @@ class SingleAgreementAspirationAgent(OneShotSyncAgent):
     """
 
     def before_step(self):
+        from scml.oneshot.ufun import OneShotUFun
+
+        self.ufun: OneShotUFun
+
         self.__endall = not self.awi.is_first_level and not self.awi.is_last_level
         if self.__endall:
             return
@@ -72,7 +76,6 @@ class SingleAgreementAspirationAgent(OneShotSyncAgent):
         self._last_index = 0
 
     def counter_all(self, offers, states):
-
         if self.__endall:
             return dict(
                 zip(
@@ -145,7 +148,7 @@ class SingleAgreementAspirationAgent(OneShotSyncAgent):
         result[dists[0][1]] = SAOResponse(ResponseType.REJECT_OFFER, outcome)
         return result
 
-    def first_proposals(self) -> Dict[str, "Outcome"]:
+    def first_proposals(self) -> Dict[str, Outcome | None]:
         """
         Gets a set of proposals to use for initializing the negotiation.
 
