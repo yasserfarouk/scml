@@ -19,7 +19,7 @@ class OneshotDoNothingAgent(OneShotAgent):
     def propose(self, negotiator_id, state):
         return None
 
-    def respond(self, negotiator_id, state):
+    def respond(self, negotiator_id, state, source=None):
         return ResponseType.END_NEGOTIATION
 
 

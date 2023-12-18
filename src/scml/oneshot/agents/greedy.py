@@ -2,15 +2,15 @@ import itertools
 import random
 from collections import defaultdict
 
-from negmas import ResponseType, SAOResponse
+from negmas import Outcome, ResponseType, SAOResponse
 
 from scml.oneshot.agent import (
     OneShotAgent,
     OneShotSingleAgreementAgent,
     OneShotSyncAgent,
 )
+from scml.oneshot.common import QUANTITY, TIME, UNIT_PRICE
 from scml.oneshot.ufun import OneShotUFun
-from scml.scml2020.common import QUANTITY, TIME, UNIT_PRICE
 
 __all__ = ["GreedyOneShotAgent", "GreedySyncAgent", "GreedySingleAgreementAgent"]
 
@@ -102,7 +102,7 @@ class GreedyOneShotAgent(OneShotAgent):
                 up, self._best_opp_acc_buying[partner]
             )
 
-    def propose(self, negotiator_id: str, state):
+    def propose(self, negotiator_id: str, state, source=None) -> Outcome | None:
         # find the absolute best offer for me. This will most likely has an
         # unrealistic price
         offer = self.best_offer(negotiator_id)
@@ -116,8 +116,8 @@ class GreedyOneShotAgent(OneShotAgent):
         offer[UNIT_PRICE] = self._find_good_price(self.get_nmi(negotiator_id), state)
         return tuple(offer)
 
-    def respond(self, negotiator_id, state):
-        offer = state.current_offer
+    def respond(self, negotiator_id, state, source=None) -> ResponseType:
+        offer = state.current_offer  # type: ignore
         assert offer is not None
         # find the quantity I still need and end negotiation if I need nothing more
         my_needs = self._needed(negotiator_id)
@@ -260,7 +260,7 @@ class GreedyOneShotAgent(OneShotAgent):
         return ((n_steps - step - 1) / (n_steps - 1)) ** self._e
 
 
-class GreedySyncAgent(OneShotSyncAgent, GreedyOneShotAgent):
+class GreedySyncAgent(OneShotSyncAgent, GreedyOneShotAgent):  # type: ignore
     """A greedy agent based on OneShotSyncAgent"""
 
     def __init__(self, *args, threshold=None, **kwargs):
@@ -268,7 +268,7 @@ class GreedySyncAgent(OneShotSyncAgent, GreedyOneShotAgent):
         if threshold is None:
             threshold = random.random() * 0.2 + 0.2
         self._threshold = threshold
-        self.ufun: OneShotUFun
+        self.ufun: OneShotUFun  # type: ignore
 
     def before_step(self):
         super().before_step()
@@ -285,7 +285,7 @@ class GreedySyncAgent(OneShotSyncAgent, GreedyOneShotAgent):
             )
         )
 
-    def counter_all(self, offers, states):
+    def counter_all(self, offers, states) -> dict:
         """Respond to a set of offers given the negotiation state of each."""
 
         if self.ufun.max_utility < 0:
@@ -365,7 +365,7 @@ class GreedySingleAgreementAgent(OneShotSingleAgreementAgent):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.ufun: OneShotUFun
+        self.ufun: OneShotUFun  # type: ignore
 
     def before_step(self):
         self.ufun.find_limit(True)

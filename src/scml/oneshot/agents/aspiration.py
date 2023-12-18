@@ -20,7 +20,7 @@ class SingleAgreementAspirationAgent(OneShotSyncAgent):
     def before_step(self):
         from scml.oneshot.ufun import OneShotUFun
 
-        self.ufun: OneShotUFun
+        self.ufun: OneShotUFun  # type: ignore
 
         self.__endall = not self.awi.is_first_level and not self.awi.is_last_level
         if self.__endall:
@@ -63,7 +63,9 @@ class SingleAgreementAspirationAgent(OneShotSyncAgent):
             zip(
                 (
                     (
-                        self.ufun.from_offers((_,), (self.awi.is_first_level,))
+                        self.ufun.from_offers(
+                            (_,), (self.awi.is_first_level,)  # type: ignore
+                        )
                         - self._reserved_value
                     )
                     / (self._urange)
