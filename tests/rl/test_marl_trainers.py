@@ -13,7 +13,7 @@ from gymnasium.utils.env_checker import check_env
 
 from scml.oneshot.agents import GreedyOneShotAgent, Placeholder, RandomOneShotAgent
 from scml.oneshot.context import ANACOneShotContext
-from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv, OneShotRLAgent
+from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv, OneShotMAEnv, OneShotRLAgent
 from scml.oneshot.rl.marl import (
     SingleAgentView,
     as_pettingzoo,
@@ -347,3 +347,45 @@ def test_std_train_deploy_and_evaluate():
     results = evaluate_single_factory({"rl": params, "greedy": GreedyStdAgent}, n_worlds=1, n_steps=5, track="std")
     assert results["rl"]["fallbacks"] == 0
     assert np.isfinite(results["greedy"]["mean"])
+
+
+def _has_fast_marl() -> bool:
+    try:
+        importlib.import_module("scml.oneshot.rl.fastsim.multi_env")
+    except ImportError:
+        return False
+    return True
+
+
+def test_make_marl_env_fast_auto_falls_back_when_unsupported():
+    from scml.std.rl import StdMAEnv
+
+    # std and multi-price contexts are never simulated by the fast simulator
+    assert isinstance(make_marl_env(n_agents=2, track="std", n_steps=5, fast="auto"), StdMAEnv)
+    assert type(make_marl_env(n_agents=2, year=2024, n_steps=5, fast="auto")) is OneShotMAEnv
+    with pytest.raises((ValueError, ImportError)):
+        make_marl_env(n_agents=2, year=2024, n_steps=5, fast=True)
+    if not _has_fast_marl():
+        assert type(make_marl_env(n_agents=2, n_steps=5, fast="auto")) is OneShotMAEnv
+        with pytest.raises(ImportError):
+            make_marl_env(n_agents=2, n_steps=5, fast=True)
+
+
+@pytest.mark.skipif(not _has_fast_marl(), reason="the fast multi-agent simulator (rl-speed) is not available")
+def test_make_marl_env_fast_trains_and_deploys():
+    pytest.importorskip("pettingzoo")
+    from pettingzoo.test import parallel_api_test
+
+    env = make_marl_env(n_agents=3, n_steps=5, fast=True)
+    slow = make_marl_env(n_agents=3, n_steps=5)
+    assert type(env).__name__ == "FastOneShotMAEnv"
+    assert env.possible_agents == slow.possible_agents
+    assert all(env.observation_space(a) == slow.observation_space(a) for a in env.possible_agents)
+    parallel_api_test(as_pettingzoo(env), num_cycles=100)
+    check_env(SingleAgentView(make_marl_env(n_agents=2, n_steps=5, fast=True)), skip_render_check=True)
+    pytest.importorskip("supersuit")
+    pytest.importorskip("stable_baselines3")
+    model = train_shared_policy(
+        256, make_env=partial(make_marl_env, n_agents=2, n_steps=5, fast=True), algorithm_params={"n_steps": 64, "batch_size": 64}
+    )
+    assert evaluate_single_factory({"rl": rl_agent_params(model)}, n_worlds=1, n_steps=5)["rl"]["fallbacks"] == 0
