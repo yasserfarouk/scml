@@ -581,10 +581,6 @@ def test_same_type_rl_agents_with_different_policies():
     assert sorted(a._models[0].tag for a in agents) == ["p0", "p1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="contexts treat agent types outside non_competitors as invalid, so each RL agent falls back because of the other (context.py)",
-)
 def test_distinct_rl_agent_types_both_run_their_models():
     context = ANACOneShotContext(placeholder_types=(RLAgentA, RLAgentB), n_steps=20)
     random.seed(0)
@@ -593,11 +589,6 @@ def test_distinct_rl_agent_types_both_run_their_models():
     assert all(a._valid_index == 0 for a in agents)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an RL agent falls back in any world with an agent type that does not derive from the context's"
-    " non_competitors (e.g. other competitors' agents) (context.py)",
-)
 def test_rl_agent_runs_its_model_next_to_unknown_agent_types():
     class OtherTeam(OneshotDoNothingAgent):
         pass
