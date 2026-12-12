@@ -476,10 +476,26 @@ def test_validation_errors():
         OneShotMAEnv(am, [om], context=context, check_context=False)
     with pytest.raises(ValueError, match="agent types"):
         OneShotMAEnv(am, om, context=context, agent_types=(Placeholder,), check_context=False)
+    # the context does not record which factory each placeholder is: keys cannot be matched to factories
     with pytest.raises(ValueError, match="same type"):
-        OneShotMAEnv(am, om, context=context, agent_params=({"a": 1}, {"a": 2}), check_context=False)
+        OneShotMAEnv(am, om, context=context, agent_params=({"name": "x"}, {"name": "y"}), check_context=False).reset(seed=0)
     with pytest.raises(ValueError, match="same type"):
-        OneShotMAEnv(am, om, context=context, agent_types=(PlaceholderA, PlaceholderB), check_context=False)
+        OneShotMAEnv(am, om, context=context, agent_types=(PlaceholderA, PlaceholderB), check_context=False).reset(seed=0)
+
+
+def test_same_type_placeholders_with_recorded_indices_map_exactly():
+    from scml.oneshot.world import SCML2024OneShotWorld
+    from scml.placement import AllFactoriesContext
+
+    context = AllFactoriesContext(world_type=SCML2024OneShotWorld, agents_per_level=(2, 2), generate_kwargs={"n_steps": N_STEPS})
+    types = (PlaceholderA, PlaceholderB, PlaceholderB, PlaceholderA)
+    env = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, agent_types=types)
+    env.reset(seed=0)
+    factories = list(env.world.agent_profiles.keys())
+    for i, t in enumerate(types):
+        agent = env.controlled_agents[agent_key(i)]
+        assert type(agent) is t
+        assert agent.id == factories[i]
 
 
 def test_distinct_placeholder_types_allow_distinct_agents():
