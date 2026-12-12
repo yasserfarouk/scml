@@ -88,8 +88,10 @@ factory of a fixed-size chain, placeholder ``i`` being factory ``i``.
 positions of a context; with ``control_all_agents=True`` the tested types replace every factory.
 
 Invalid requests (levels with no agent, ``n_processes`` that contradicts ``agent_processes``,
-``agent_params`` of the wrong length, unknown indices or types in ``replace_agents``) raise a
-``ValueError``.
+``agent_params`` of the wrong length, invalid indices in ``replace_agents``/``replace_agents_at``, or
+old types none of which is in the config) raise a ``ValueError``. Old types that are missing while
+others are found only produce a warning (this happens with configs generated with
+``random_agent_types=True``).
 
 Reproducibility
 ---------------

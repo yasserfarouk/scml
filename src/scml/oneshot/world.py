@@ -1003,7 +1003,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 - passing the full per-factory list of old types is a positional replacement of every factory.
             - Every replaced factory gets its own deep copy of its params, so two factories of the same new type can
               have different params.
-            - Raises a `ValueError` if the lengths do not match, an old type is not found, or an index is invalid.
+            - Raises a `ValueError` if the lengths do not match, none of the old types is found, or an index is invalid.
+              Old types that are not found (while others are) only produce a warning.
         """
 
         def _name(x):
@@ -1040,8 +1041,11 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             for k, n in enumerate(old_names):
                 entries[n].append(k)
             missing = [n for n in entries if n not in found]
-            if missing:
+            if len(missing) == len(entries):
                 raise ValueError(f"Types {missing} not found in the config (found {sorted(set(found))})")
+            if missing:
+                # can happen legitimately with configs generated with random_agent_types=True
+                warnings.warn(f"Types {missing} not found in the config: nothing to replace for them", stacklevel=2)
             seen: dict[str, int] = defaultdict(int)
             for i, n in enumerate(found):
                 if n not in entries:
