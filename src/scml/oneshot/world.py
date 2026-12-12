@@ -77,6 +77,8 @@ __all__ = [
     "SCML2022OneShotWorld",
     "SCML2023OneShotWorld",
     "SCML2024OneShotWorld",
+    "SCML2025OneShotWorld",
+    "SCML2026OneShotWorld",
     "SCML2027OneShotWorld",
     "PLACEHOLDER_AGENT_PREFIX",
 ]
@@ -2874,5 +2876,17 @@ class SCML2024OneShotWorld(SCML2023OneShotWorld):
         super().__init__(*args, **kwargs)
 
 
-class SCML2027OneShotWorld(SCML2024OneShotWorld):
-    """Oneshot simulation as used in SCML 2027 competition (same rules as SCML 2024)"""
+class SCML2025OneShotWorld(SCML2024OneShotWorld):
+    """Oneshot simulation as used in SCML 2025 competition (same rules as SCML 2024)"""
+
+    pass
+
+
+class SCML2026OneShotWorld(SCML2025OneShotWorld):
+    """Oneshot simulation as used in SCML 2026 competition (same rules as SCML 2025)"""
+
+    pass
+
+
+class SCML2027OneShotWorld(SCML2026OneShotWorld):
+    """Oneshot simulation as used in SCML 2027 competition (same rules as SCML 2026)"""
