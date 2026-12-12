@@ -105,6 +105,18 @@ DEFAULT_2021_NONCOMPETITORS = [
     "scml.scml2020.agents.BuyCheapSellExpensiveAgent",
 ]
 
+
+def _contract_partners(contract: dict) -> tuple[str, ...]:
+    """Returns the partner ids of a saved contract.
+
+    Remarks:
+        - Oneshot/std worlds save a ``partners`` entry; SCML2020-style worlds only save ``seller`` and ``buyer``.
+    """
+    if "partners" in contract:
+        return tuple(contract["partners"])
+    return (contract["seller"], contract["buyer"])
+
+
 DEFAULT_STD_NONCOMPETITORS_OLD = [
     "scml.scml2020.agents.DecentralizingAgent",
     "scml.scml2020.agents.BuyCheapSellExpensiveAgent",
@@ -795,8 +807,8 @@ def run2020(
         n_erred = int(round(n_signed * world.contract_err_fraction))
         n_breached = int(round(n_signed * world.breach_fraction))
         n_executed = int(round(n_signed * world.contract_execution_fraction))
-        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _["partners"])]
-        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _["partners"])]
+        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _contract_partners(_))]
+        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _contract_partners(_))]
         n_exogenous = len(exogenous)
         n_negotiated = len(negotiated)
         n_exogenous_signed = len([_ for _ in exogenous if _["signed_at"] >= 0])
@@ -1105,8 +1117,8 @@ def run2021(
         n_erred = int(round(n_signed * world.contract_err_fraction))
         n_breached = int(round(n_signed * world.breach_fraction))
         n_executed = int(round(n_signed * world.contract_execution_fraction))
-        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _["partners"])]
-        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _["partners"])]
+        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _contract_partners(_))]
+        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _contract_partners(_))]
         n_exogenous = len(exogenous)
         n_negotiated = len(negotiated)
         n_exogenous_signed = len([_ for _ in exogenous if _["signed_at"] >= 0])
@@ -1151,7 +1163,7 @@ def run2021(
         save_run_info(world.name, log_dir, "world")
 
 
-@main.command(help="Run an SCML2021 world simulation")  # type: ignore
+@main.command(help="Run an SCML2022 world simulation")  # type: ignore
 @click.option("--steps", default=10, type=int, help="Number of steps.")
 @click.option(
     "--competitors",
@@ -1412,8 +1424,8 @@ def run2022(
         n_erred = int(round(n_signed * world.contract_err_fraction))
         n_breached = int(round(n_signed * world.breach_fraction))
         n_executed = int(round(n_signed * world.contract_execution_fraction))
-        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _["partners"])]
-        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _["partners"])]
+        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _contract_partners(_))]
+        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _contract_partners(_))]
         n_exogenous = len(exogenous)
         n_negotiated = len(negotiated)
         n_exogenous_signed = len([_ for _ in exogenous if _["signed_at"] >= 0])
@@ -1719,8 +1731,8 @@ def run2023(
         n_erred = int(round(n_signed * world.contract_err_fraction))
         n_breached = int(round(n_signed * world.breach_fraction))
         n_executed = int(round(n_signed * world.contract_execution_fraction))
-        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _["partners"])]
-        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _["partners"])]
+        exogenous = [_ for _ in world.saved_contracts if any(is_system_agent(a) for a in _contract_partners(_))]
+        negotiated = [_ for _ in world.saved_contracts if all(not is_system_agent(a) for a in _contract_partners(_))]
         n_exogenous = len(exogenous)
         n_negotiated = len(negotiated)
         n_exogenous_signed = len([_ for _ in exogenous if _["signed_at"] >= 0])
@@ -2435,7 +2447,7 @@ def tournament2019(
 )
 @click.option(
     "--non-competitors",
-    default=DEFAULT_STD_NONCOMPETITORS_OLD,
+    default=";".join(DEFAULT_STD_NONCOMPETITORS_OLD),
     help="A semicolon (;) separated list of agent types to exist in the worlds as non-competitors (their scores will not be calculated).",
 )
 @click.option(
