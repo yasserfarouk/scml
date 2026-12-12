@@ -44,7 +44,7 @@ from scml.oneshot.rl.multi_env import OneShotMAEnv
 from scml.oneshot.rl.observation import ObservationManager
 from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
 from scml.oneshot.rl.reward import RewardFunction
-from scml.oneshot.rl.single_price import make_single_price_context
+from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
 
 try:  # PettingZoo is optional: the adapter only subclasses ParallelEnv when it is installed
     from pettingzoo import ParallelEnv as _ParallelEnvBase
@@ -148,6 +148,7 @@ def make_marl_env(
     action_manager_params: dict[str, Any] | None = None,
     check_context: bool = True,
     track: str = "oneshot",
+    fast: bool | str = False,
     **context_params: Any,
 ) -> OneShotMAEnv:
     """
@@ -167,6 +168,10 @@ def make_marl_env(
         action_manager_params: Extra parameters of the default action manager.
         track: ``oneshot`` (default) or ``std`` (only used if `context` is `None`). The track of an explicit
                context is read from its world type; std worlds use `StdMAEnv` and the std flexible managers.
+        fast: Use the fast simulator (`scml.oneshot.rl.fastsim.FastOneShotMAEnv`, ~25x more simulated days per
+              second, and the policy is queried exactly when a deployed `OneShotRLAgent` is). It supports
+              single-price (2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it is
+              available and supports the context, and `OneShotMAEnv` otherwise. ``True`` raises if it cannot.
         check_context: Check that the managers' context covers the environment's context. Pass `False` for
                        managers whose context is broader than any generated context (e.g. deployment managers).
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
@@ -196,6 +201,12 @@ def make_marl_env(
         action_manager = default_action
     elif not isinstance(action_manager, ActionManager):
         action_manager = action_manager(context)
+    if fast:
+        fast_type = _fast_env_type(context, required=fast is True)
+        if fast_type is not None:
+            return fast_type(
+                action_managers=action_manager, observation_managers=observation_manager, reward_functions=reward_function, context=context
+            )
     env_type = OneShotMAEnv
     if is_std_context(context):
         from scml.std.rl.multi_env import StdMAEnv
@@ -208,6 +219,21 @@ def make_marl_env(
         context=context,
         check_context=check_context,
     )
+
+
+def _fast_env_type(context: BaseContext, required: bool) -> type | None:
+    """The fast multi-agent simulator's environment type if it is available and supports `context`."""
+    try:
+        from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
+    except ImportError as e:
+        if required:
+            raise ImportError("The fast multi-agent simulator is not available in this version of scml") from e
+        return None
+    if is_std_context(context) or not is_single_price_context(context):
+        if required:
+            raise ValueError("The fast simulator supports single-price (2027) OneShot contexts only")
+        return None
+    return FastOneShotMAEnv
 
 
 class PettingZooParallelEnv(_ParallelEnvBase):  # type: ignore[misc,valid-type]

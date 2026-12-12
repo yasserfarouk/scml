@@ -29,6 +29,9 @@ TRAINING_DAYS = 20
 ALGORITHM = "PPO"
 """Any stable-baselines3 algorithm that supports MultiDiscrete actions (PPO, A2C)."""
 
+FAST = "auto"
+"""Train with the fast simulator when this scml version has it (about 25x faster, deployment-timed queries)."""
+
 MODEL_PATH = Path(__file__).parent / "models" / "policy.zip"
 """Where train.py saves the policy and from where MyAgent loads it."""
 
@@ -51,7 +54,7 @@ def training_context(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS) -> 
 def make_env(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS) -> OneShotMAEnv:
     """One multi-agent training environment (module-level so it can be pickled for multiprocessing)."""
     context = training_context(n_agents, n_steps)
-    return make_marl_env(context, observation_manager=observation_manager(context), action_manager=action_manager(context))
+    return make_marl_env(context, observation_manager=observation_manager(context), action_manager=action_manager(context), fast=FAST)
 
 
 def deployment_managers():
