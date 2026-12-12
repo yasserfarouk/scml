@@ -56,6 +56,22 @@ docs = [
     "sphinx-rtd-theme",
     "myst-parser",
 ]
+# single-agent RL with standard trainers
+rl = [
+    "stable-baselines3>=2.3",
+]
+# multi-agent RL: PettingZoo API, SuperSuit + stable-baselines3 (parameter sharing)
+marl = [
+    "stable-baselines3>=2.3",
+    "pettingzoo>=1.24",
+    "supersuit>=3.9",
+]
+# multi-agent RL with RLlib (kept separate: ray pins gymnasium and is large)
+rllib = [
+    "pettingzoo>=1.24",
+    "ray[rllib]>=2.40",
+    "torch",
+]
 
 [project.scripts]
 scml = "scml.cli:main"
