@@ -8,7 +8,7 @@ from negmas.sao.common import SAOResponse, SAOState
 
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.agents import GreedyOneShotAgent
-from scml.oneshot.context import ANACOneShotContext, Context
+from scml.oneshot.context import Context
 
 from ..policy import OneShotPolicy
 from .action import ActionManager, FlexibleActionManager
@@ -34,7 +34,8 @@ class OneShotRLAgent(OneShotPolicy):
 
     Remarks:
         - Default managers: if `action_managers` is not given, every model uses a `FlexibleActionManager`
-          for `ANACOneShotContext`. If the world has a single price per negotiation (SCML 2027), the
+          for the context of its observation manager (it was `ANACOneShotContext` which, for a model trained
+          in another context, gave a different action space). If the world has a single price per negotiation (SCML 2027), the
           defaults are instead the price-free managers of `default_single_price_managers` (spaces
           identical to the managers that `make_action_manager` and `make_observation_manager` return for
           ``make_single_price_context(ANACOneShotContext)``), and `observation_managers` may also be
@@ -63,7 +64,8 @@ class OneShotRLAgent(OneShotPolicy):
         self._default_action_managers = action_managers is None
         self._default_obs_managers = not observation_managers
         if action_managers is None:
-            action_managers = [FlexibleActionManager(ANACOneShotContext()) for _ in observation_managers]
+            # each model acts in the context it observes (its observation manager's context)
+            action_managers = [FlexibleActionManager(o.context) for o in observation_managers]
         self._action_managers = action_managers
         self._obs_managers = observation_managers
         self._fallback_type = fallback_type
