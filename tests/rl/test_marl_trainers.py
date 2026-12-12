@@ -211,11 +211,6 @@ def test_evaluate_single_factory_reports_fallbacks_and_handles_builtins():
         evaluate_single_factory({"r": RandomOneShotAgent}, context=ANACOneShotContext(placeholder_types=(Placeholder, Placeholder)))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="OneShotEnv.reset does not call gym.Env.reset(seed=...) nor seed numpy, so gymnasium's checker fails (env.py,"
-    " owned by rl-contexts-review)",
-)
 def test_oneshot_env_passes_gymnasium_checker():
     context = make_single_price_context(ANACOneShotContext, n_steps=5)
     check_env(OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context), skip_render_check=True)
@@ -327,3 +322,28 @@ def test_make_marl_env_with_situation_aware_managers():
         observations, *_ = env.step({a: env.action_space(a).sample() for a in env.agents})
     for a, o in observations.items():
         assert env.observation_space(a).contains(o)
+
+
+@pytest.mark.parametrize("year", [2024, 2027])
+def test_make_marl_env_std(year):
+    from scml.std.rl import StdMAEnv
+
+    env = make_marl_env(n_agents=3, year=year, track="std", n_steps=5)
+    assert isinstance(env, StdMAEnv)
+    pytest.importorskip("pettingzoo")
+    from pettingzoo.test import parallel_api_test
+
+    parallel_api_test(as_pettingzoo(env), num_cycles=100)
+
+
+def test_std_train_deploy_and_evaluate():
+    pytest.importorskip("supersuit")
+    pytest.importorskip("stable_baselines3")
+    from scml.std.agents import GreedyStdAgent
+
+    make = partial(make_marl_env, n_agents=2, track="std", n_steps=5)
+    model = train_shared_policy(256, make_env=make, algorithm_params={"n_steps": 64, "batch_size": 64})
+    params = rl_agent_params(model, context=make()._context)
+    results = evaluate_single_factory({"rl": params, "greedy": GreedyStdAgent}, n_worlds=1, n_steps=5, track="std")
+    assert results["rl"]["fallbacks"] == 0
+    assert np.isfinite(results["greedy"]["mean"])

@@ -90,8 +90,11 @@ flexible price-aware managers. Options:
 - ``reward_function=``: one for all agents or one per agent (default: the change of the agent's score).
 
 ``as_pettingzoo(env)`` wraps it as a real ``pettingzoo.ParallelEnv`` (it passes
-``pettingzoo.test.parallel_api_test``) for libraries that check the type. ``StdMAEnv``
-(``scml.std.rl``) is the same for the standard game.
+``pettingzoo.test.parallel_api_test``) for libraries that check the type.
+
+For the standard track pass ``track="std"`` to ``make_marl_env``, ``evaluate_single_factory`` (and pass the
+std training context to ``rl_agent_params``; the policy then runs in a ``StdRLAgent``). It uses ``StdMAEnv``
+and the std flexible managers; every helper above works the same way.
 
 Best responses and exploitability
 ---------------------------------
@@ -146,7 +149,5 @@ Known limitations
 - With parameter sharing, agents without running negotiations in a step still appear in the SB3
   ``VecEnv``; their actions are ignored.
 - Each placeholder gets its own agent type and parameters (``agent_types=`` / ``agent_params=`` of
-  ``OneShotMAEnv``; ``OneShotRLAgent`` instances with different policies in one world). For the
-  environment to know which key controls which factory when same-type placeholders get different
-  types or parameters, the context must record ``placeholder_indices`` (``scml.placement.AllFactoriesContext``
-  does); otherwise ``reset`` raises and you should use a distinct placeholder type for each.
+  ``OneShotMAEnv``; ``OneShotRLAgent`` instances with different policies in one world). Contexts record
+  which factory each placeholder is (``placeholder_indices``), so agent keys map exactly to factories.
