@@ -100,10 +100,10 @@ Contexts are still useful for shaping the training distribution:
 - ``make_situation_managers(include_context_id=True)`` adds the coarse
   context id to the features.
 - For MARL, pass the same managers to ``OneShotMAEnv``. All agents share the
-  same spaces, so parameter sharing (self-play) works. Managers made with
-  ``deployment=True`` describe a broader context than a training context that
-  narrows its ranges. In that case, build them with ``deployment=False`` (or
-  pass ``context=``), or turn off ``check_context``.
+  same spaces, so parameter sharing (self-play) works.
+- If an environment rejects the managers' context, build the managers with
+  ``context=`` set to the environment's training context. The spaces stay the
+  same as long as that context keeps the ANAC ranges of partners and lines.
 
 Experiments
 -----------
