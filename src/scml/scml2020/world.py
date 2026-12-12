@@ -60,6 +60,8 @@ __all__ = [
     "SCML2022World",
     "SCML2023World",
     "SCML2024World",
+    "SCML2025World",
+    "SCML2026World",
     "SCML2027World",
     "Failure",
     "AWI",
@@ -2709,5 +2711,17 @@ class SCML2024World(SCML2022World):
     pass
 
 
-class SCML2027World(SCML2024World):
+class SCML2025World(SCML2024World):
+    """SCML2020-style simulation for 2025 (same rules as SCML 2024; there was no SCML2020-style track in 2025)"""
+
+    pass
+
+
+class SCML2026World(SCML2025World):
+    """SCML2020-style simulation for 2026 (same rules as SCML 2025; there was no SCML2020-style track in 2026)"""
+
+    pass
+
+
+class SCML2027World(SCML2026World):
     pass
