@@ -4,6 +4,18 @@ Changelog
 Unreleased
 ----------
 
+* **RL training behaviour change:** ``OneShotEnv`` now asks the policy exactly when a deployed ``OneShotRLAgent``
+  asks its model (when it responds to its partners' offers and makes first proposals), instead of at every negotiation
+  step (about twice per round, the first time before the partners' offers arrived). Each ``step()`` answers one such
+  call; the world runs normally in between (new ``scml.oneshot.rl.driver.WorldDriver``). Policies therefore see the same
+  observations in training and in deployment. Generated training worlds have no wall-clock limits. ``StdEnv`` is
+  unchanged. ``agent_type`` must be ``Placeholder`` or a ``OneShotRLAgent`` subclass. Pass
+  ``deployment_timing=False`` for the previous behaviour (e.g. to continue training a policy trained with it).
+* bugfix: a ``OneShotRLAgent`` using the default single-price managers fell back to ``GreedyOneShotAgent`` in every SCML
+  2027 competition world: ``isinfloat`` compared a list (e.g. per-level ``profit_means``) with a ``(min, max)`` range
+  as if the range were a set of two values, and year-2027 contexts used the 2024 world-profile ranges. Year-2027
+  contexts now generate and accept the worlds of ``SCML2027OneShotWorld.generate`` (their defaults come from
+  ``SCML2027_ONESHOT_GENERATE_RULES``), and the default single-price managers accept worlds of any length.
 * SCML 2027: adding ``SCML2027World``, ``SCML2027OneShotWorld``, ``SCML2027StdWorld`` and ``STD_DEFAULT_PARAMS2027``,
   the ``anac2027_oneshot``/``anac2027_std`` tournament runners (with their config and world generators),
   ``DefaultAgentsOneShot2027``/``DefaultAgentsStd2027``, ``year=2027`` in the ANAC contexts, and the

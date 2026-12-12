@@ -27,6 +27,12 @@ class StdEnv(OneShotEnv):
         debug: bool = False,
         sync_calls: bool = True,
     ):
+        """An RL environment controlling one agent of a std world.
+
+        Remarks:
+            - Unlike `OneShotEnv`, it advances the world one negotiation round per `step()` (there is no std
+              counterpart of `OneShotRLAgent` to drive with deployment timing).
+        """
         # OneShotEnv has a different parameter order (render_mode comes last) so pass everything by name
         super().__init__(
             action_manager=action_manager,
@@ -40,6 +46,7 @@ class StdEnv(OneShotEnv):
             render_mode=render_mode,
             debug=debug,
             sync_calls=sync_calls,
+            deployment_timing=False,
         )
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[Any, dict[str, Any]]:

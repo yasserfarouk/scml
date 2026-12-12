@@ -192,7 +192,12 @@ This is guaranteed to be zero as long as negotiations are going on and
 will only be nonzero at the end of every simulation day when profits are
 calculated by the simulator. You may consider designing a different
 reward function for your agent. The reward function is called twice in
-every step of the environment (i.e. every negotiation step):
+every step of the environment. A step answers one call of the policy,
+made exactly when a deployed ``OneShotRLAgent`` would ask its model (when
+it responds to its partners' offers or makes first proposals), so the
+policy sees the same observations in training and in deployment
+(``OneShotEnv(..., deployment_timing=False)`` restores the old behaviour
+of one step per negotiation round):
 
 1. The ``before_action`` method is called *before* the agent acts in the
    environment and is allowed to return arbitrary data.
@@ -231,7 +236,10 @@ agent which takes over in interacting with the simulation.
 You do not usually need to change anything about how this agent works
 but you can modify how it handles multiple contexts/models, use dynamic
 context switching, randomize model checking order, change the fall-back
-agent, etc.
+agent, etc. Instead of one model per context, you can also train one
+policy on several contexts: ``scml.oneshot.rl.situation.MixtureEnv``
+samples one of several environments (e.g. one per context) at every
+reset (its managers' context must contain all of them).
 
 Model
 '''''

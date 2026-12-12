@@ -114,9 +114,10 @@ for training.
 Known limitations
 -----------------
 
-- Training and deployment do not query the policy at the same moments. The environments ask for an
-  action at every negotiation step; for example, the first observation of an episode has no offers
-  yet. A deployed ``OneShotRLAgent`` is first asked when its partners' offers have arrived. The same policy therefore leads to
-  different trajectories during training and deployment, even in identical worlds.
+- ``OneShotEnv`` asks the policy exactly when a deployed ``OneShotRLAgent`` asks its model (see
+  ``scml.oneshot.rl.driver.WorldDriver``), so a policy sees the same observations in training and in
+  deployment. ``OneShotMAEnv`` still asks for an action at every negotiation step (about twice per
+  round, the first time before the partners' offers arrive), so a policy trained with it sees different
+  observations when deployed.
 - ``OneShotMAEnv`` and ``OneShotEnv`` play every day of the simulation (``OneShotEnv`` used to
   terminate when the last day started).
