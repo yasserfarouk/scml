@@ -1652,9 +1652,13 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
 
             # keep a private copy of every ufun for scoring (rule prototype)
             if self.private_scoring_ufun:
+                # deep-copying entities draws ids from the (seeded) global RNG; restore it so that
+                # turning the flag on does not change anything else in the simulation
+                _rng_state = random.getstate()
                 self._scoring_ufuns = {
                     aid: copy.deepcopy(a.ufun) for aid, a in self.agents.items() if not is_system_agent(aid) and a.ufun is not None
                 }
+                random.setstate(_rng_state)
 
             # initialize all agents for this step
             # ===================================
