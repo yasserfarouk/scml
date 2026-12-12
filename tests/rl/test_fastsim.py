@@ -103,6 +103,8 @@ def _awi_members(awi) -> dict[str, Any]:
         values[f"{side}_issues"] = [(int(i.min_value), int(i.max_value)) for i in issues]
     values["offers"] = dict(awi.current_offers)
     values["running"] = sorted(awi.current_states)
+    # negotiation ids differ (fast ids vs mechanism ids): compare the rest
+    values["invalid_offers"] = [(d, r, p, tuple(o)) for d, _, r, p, o in awi.invalid_offers]
     values["penalty_multipliers"] = (float(awi.penalty_multiplier(True, None)), float(awi.penalty_multiplier(False, None)))
     return values
 

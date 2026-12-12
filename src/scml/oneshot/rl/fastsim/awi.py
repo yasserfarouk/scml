@@ -285,6 +285,16 @@ class FastAWI:
         x = self.current_exogenous_output_quantity + self.total_sales - self.total_supplies - self.current_exogenous_input_quantity
         return min(self.n_lines, x)
 
+    @property
+    def invalid_offers(self) -> list[tuple[int, str, int, str, Any]]:
+        """This agent's offers discarded as invalid: (day, negotiation id, round, partner id, offer), as `OneShotAWI`."""
+        return list(self._sim.invalid_offers[self._i])
+
+    @property
+    def price_range(self) -> int:
+        """The number of unit prices in any negotiation agenda (1: single-price worlds)."""
+        return 1
+
     def penalty_multiplier(self, is_input: bool, unit_price: float | None) -> float:
         scale = self.penalties_scale
         if scale.startswith("n"):
