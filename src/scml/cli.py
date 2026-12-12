@@ -2,6 +2,7 @@
 """The SCML universal command line tool"""
 
 import contextlib
+import inspect
 import math
 import os
 import sys
@@ -3571,9 +3572,9 @@ def _run_anac_tournament_options(f):
         ),
         click.option(
             "--configs",
-            default=5,
+            default=None,
             type=int,
-            help="Number of unique configurations to generate.",
+            help="Number of unique configurations to generate (default: the year runner's default, e.g. 20 for 2027 std).",
         ),
         click.option("--runs", default=2, help="Number of runs for each configuration"),
         click.option(
@@ -3697,6 +3698,15 @@ def _run_anac_tournament(
     output,
     reveal_names=None,
 ):
+    if configs is None:
+        runner_ = {
+            2024: (anac2024_oneshot, anac2024_std),
+            2025: (anac2025_oneshot, anac2025_std),
+            2026: (anac2026_oneshot, anac2026_std),
+            2027: (anac2027_oneshot, anac2027_std),
+        }[year][1 if ttype == "std" else 0]
+        param = inspect.signature(runner_).parameters.get("n_configs")
+        configs = 5 if param is None or param.default is inspect.Parameter.empty else param.default
     if reveal_names is None:
         reveal_names = _reveal_names_by_default(year)
     oneshot = ttype == "oneshot"
