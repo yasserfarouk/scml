@@ -64,7 +64,7 @@ policy only decides quantities (the price-free observation and action managers o
    **Simulator.** Both modes train with the simulator chosen by `SIMULATOR` in `myagent/common.py` (or
    `--simulator auto|fast|standard`; third argument of `run_experiment.sh`). `fast` is a plain-python
    simulator of 2027 OneShot worlds with the built-in partners: many times faster, and it asks the policy
-   exactly when the deployed agent does, so use it for training. `standard` runs real scml worlds: use it for
+   exactly when the deployed agent does, so use it for training. `standard` runs real scml worlds (asking the policy at the same points): use it for
    other years, the Std track or other partners, or to double-check a policy trained with `fast`. `auto`
    (default) picks `fast` whenever it supports the training worlds and `standard` otherwise.
 

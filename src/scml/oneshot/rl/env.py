@@ -24,7 +24,15 @@ except ImportError:  # negmas is too old to have a global seed
         return None
 
 
-__all__ = ["OneShotEnv", "make_vector_env", "make_rl_env", "fast_simulator_unsupported", "use_fast_simulator"]
+__all__ = [
+    "OneShotEnv",
+    "make_vector_env",
+    "make_rl_env",
+    "fast_simulator_unsupported",
+    "use_fast_simulator",
+    "is_std_context",
+    "SIMULATORS",
+]
 
 
 def _disable_per_step_details(world: SCMLBaseWorld, world_params: dict[str, Any]) -> None:

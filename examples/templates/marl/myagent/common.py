@@ -55,7 +55,14 @@ def training_context(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS) -> 
 def make_env(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS, simulator: str = SIMULATOR) -> OneShotMAEnv:
     """One multi-agent training environment (module-level so it can be pickled for multiprocessing)."""
     context = training_context(n_agents, n_steps)
-    return make_marl_env(context, observation_manager=observation_manager(context), action_manager=action_manager(context), fast=simulator)
+    # deployment_timing: the standard simulator asks the policy when a deployed agent would (as the fast one does)
+    return make_marl_env(
+        context,
+        observation_manager=observation_manager(context),
+        action_manager=action_manager(context),
+        fast=simulator,
+        deployment_timing=True,
+    )
 
 
 def deployment_managers():
