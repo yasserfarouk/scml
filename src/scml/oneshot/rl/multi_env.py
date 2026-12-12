@@ -294,6 +294,10 @@ class OneShotMAEnv:
             assert self._context.is_valid_world(self._world, types=self._agent_types)  # type: ignore[call-arg]
         self._agents = dict(zip(self.possible_agents, self._match_agents(agents), strict=True))
         self._obs_managers = [self._fresh(o) for o in self._obs_templates]
+        for m in self._obs_managers:  # managers with a reset() (e.g. clearing offer history) start the episode clean
+            reset_manager = getattr(m, "reset", None)
+            if callable(reset_manager):
+                reset_manager()
         self.agents = list(self.possible_agents)
         self._world.step_with({}, init=True)
         observations = {}
