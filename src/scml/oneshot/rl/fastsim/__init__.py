@@ -1,0 +1,22 @@
+"""
+A fast simulator of single-price (SCML 2027) OneShot worlds for RL training.
+
+See `engine` for the rules it implements and `tests/rl/test_fastsim.py` for its validation against real worlds.
+"""
+
+from .awi import FastAWI
+from .engine import FastSim
+from .market import FastMarket, day_utility
+from .partners import FAST_PARTNERS, FastGreedy, FastPartner, FastSyncRandom, make_fast_partner
+
+__all__ = [
+    "FastAWI",
+    "FastSim",
+    "FastMarket",
+    "day_utility",
+    "FAST_PARTNERS",
+    "FastGreedy",
+    "FastPartner",
+    "FastSyncRandom",
+    "make_fast_partner",
+]
