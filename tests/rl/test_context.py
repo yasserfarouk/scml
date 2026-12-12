@@ -93,14 +93,8 @@ def test_context_can_generate_and_run(context_type):
                 a,
                 DEFAULT_PLACEHOLDER_AGENT_TYPES,  # type: ignore
             ), f"world {i} has incorrect agent type for agent {a.id} ({type(a)=}) {a}"
-            for b in world.agents.values():
-                # if isinobject(b, DEFAULT_DUMMY_AGENT_TYPES):  # type: ignore
-                #     continue
-                if not b._obj:  # type: ignore
-                    continue
-                assert context.is_valid_awi(
-                    b._obj.awi  # type: ignore
-                ), f"world {i} has incorrect AWI for agent {b.id}"
+            # is_valid_awi checks the world from the point of view of the AWI's own agent
+            assert context.is_valid_awi(a.awi), f"world {i} has incorrect AWI for agent {a.id}"
 
     if issubclass(context_type, RepeatingContext):
         c2 = context_type(configs=context.configs)

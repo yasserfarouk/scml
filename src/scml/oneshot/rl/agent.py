@@ -98,9 +98,8 @@ class OneShotRLAgent(OneShotPolicy):
             shuffle(aolist)
         self._valid_index = -1
         for a, o, i in aolist:
-            if a.context.is_valid_awi(self.awi, types=(type(self),), raise_on_failure=False) and o.context.is_valid_awi(
-                self.awi, types=(type(self),), raise_on_failure=False
-            ):
+            # only this agent's position is checked: the other agents can be of any type (e.g. other competitors' agents)
+            if a.context.is_valid_awi(self.awi, raise_on_failure=False) and o.context.is_valid_awi(self.awi, raise_on_failure=False):
                 self._valid_index = i
                 break
 

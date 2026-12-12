@@ -879,8 +879,22 @@ class BaseContext(Context, ABC):
         raise_on_failure: bool = False,
         warn_on_failure: bool = False,
         types: tuple[str | type[OneShotAgent], ...] | None = None,
+        agent_ids: Sequence[str] | None = None,
     ) -> bool:
-        """Checks that the given world could have been generated from this context"""
+        """
+        Checks that the given world could have been generated from this context.
+
+        Args:
+            world: The world to check.
+            raise_on_failure: Raise an `AssertionError` describing the first failed condition.
+            warn_on_failure: Warn describing the first failed condition.
+            types: Types of the agents controlled from outside (e.g. the RL agents). If given, every other
+                   (non-system) agent must be of one of the context's `non_competitors` types (or of `types`).
+                   If not given, the types of other agents are not checked.
+            agent_ids: The IDs of the agents whose position in the world (level, partners, ...) is checked.
+                       If not given, contexts constraining that position check every agent of one of the
+                       given `types` (or of the context's `placeholder_types` if `types` is not given).
+        """
 
     def extract_context_params(self, min_values: bool, level: int | None = None) -> ContextParams:
         _ = min_values, level
@@ -957,12 +971,24 @@ class BaseContext(Context, ABC):
         warn_on_failure: bool = False,
         types: tuple[str | type[OneShotAgent], ...] | None = None,
     ) -> bool:  # type: ignore
-        # todo: what should I do with tupes input to is_invalid_world
+        """
+        Checks that the world of the given AWI could have been generated from this context *for the agent owning it*.
+
+        Args:
+            awi: The AWI of the agent. Only this agent's position (level, partners, ...) is checked so other
+                 agents of the same type elsewhere in the world do not matter.
+            raise_on_failure: Raise an `AssertionError` describing the first failed condition.
+            warn_on_failure: Warn describing the first failed condition.
+            types: If given, every other (non-system) agent must be of one of the context's `non_competitors`
+                   types or of `types`. Leave it as `None` at deployment where other competitors' agents can be
+                   of any type.
+        """
         return self.is_valid_world(
-            awi._world,
+            awi._world,  # type: ignore[attr-defined]
             raise_on_failure=raise_on_failure,
             warn_on_failure=warn_on_failure,
             types=types,
+            agent_ids=(awi.agent.id,),
         )
 
     def contains_context(
@@ -1185,8 +1211,10 @@ class GeneralContext(BaseContext):
         raise_on_failure: bool = False,
         warn_on_failure: bool = False,
         types: tuple[str | type[OneShotAgent], ...] | None = None,
+        agent_ids: Sequence[str] | None = None,
     ) -> bool:
-        """Checks that the given world could have been generated from this context"""
+        """Checks that the given world could have been generated from this context (see `BaseContext.is_valid_world`)"""
+        _ = agent_ids  # no constraints on the position of agents
         if _is(
             world.perishable != self.perishable,
             raise_on_failure,
@@ -1630,12 +1658,18 @@ class LimitedPartnerNumbersContext(GeneralContext):
         types: tuple[type[OneShotAgent], ...] | None = None,
         raise_on_failure: bool = False,
         warn_on_failure: bool = False,
+        agent_ids: Sequence[str] | None = None,
     ) -> bool:
-        """Checks that the given world could have been generated from this context"""
-        if types is None:
-            types = self.placeholder_types
-        agent_ids = self.find_test_agents(world, types)
-        assert not types or agent_ids, f"Found no agent IDs for types {types} ({agent_ids=})"
+        """Checks that the given world could have been generated from this context (see `BaseContext.is_valid_world`)"""
+        if agent_ids is None:
+            agent_ids = self.find_test_agents(world, types if types is not None else self.placeholder_types)
+            if _not(
+                bool(agent_ids),
+                raise_on_failure,
+                warn_on_failure,
+                f"Found no agents of types {types if types is not None else self.placeholder_types} to check",
+            ):
+                return False
         n_processes = world.n_processes
         expected_level = self.level
         # Handle -1 as "last level" (n_processes - 1)
@@ -1660,8 +1694,12 @@ class LimitedPartnerNumbersContext(GeneralContext):
             my_competitors = [_ for _ in my_competitors if _ != aid]
             n_consumers, n_suppliers = len(my_consumers), len(my_suppliers)
             n_competitors = len(my_competitors)
-            if not isin(n_competitors, self.n_competitors):
-                warnings.warn(f"Invalid n_competitors: {n_competitors=} != {self.n_competitors=}", stacklevel=2)
+            if _not(
+                isin(n_competitors, self.n_competitors),
+                raise_on_failure,
+                warn_on_failure,
+                f"Invalid n_competitors: {n_competitors=} != {self.n_competitors=}",
+            ):
                 return False
             if self.buying_strength is not None:
                 if self.buying_strength == Strength.Strong:
@@ -1761,7 +1799,7 @@ class LimitedPartnerNumbersContext(GeneralContext):
                     message=f"Invalid n_consumers: {n_consumers=} not in {self.n_consumers=}",
                 ):
                     return False
-        return super().is_valid_world(world, raise_on_failure=raise_on_failure)
+        return super().is_valid_world(world, raise_on_failure=raise_on_failure, warn_on_failure=warn_on_failure, types=types)
 
     def contains_limited_partner_context(
         self,
@@ -2189,8 +2227,10 @@ class RepeatingContext(BaseContext):
         raise_on_failure=RAISE_ON_FAILURE,
         warn_on_failure=WARN_ON_FAILURE,
         types: tuple[str | type[OneShotAgent], ...] | None = None,
+        agent_ids: Sequence[str] | None = None,
     ) -> bool:
         """Checks that the given world could have been generated from this context"""
+        _ = agent_ids
         for config in self.configs:
             if _world_matches_config(
                 world,
