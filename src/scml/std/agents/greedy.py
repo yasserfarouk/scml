@@ -235,9 +235,15 @@ class GreedyStdAgent(StdAgent):
             return int(mx - th * (mx - mn))
 
     def _price_range(self, nmi, offer):
-        """Limits the price by the best price received"""
-        mn = nmi.issues[UNIT_PRICE].min_value
-        mx = nmi.issues[UNIT_PRICE].max_value
+        """Limits the price by the best price received (never outside the unit-price issue)"""
+        lo = nmi.issues[UNIT_PRICE].min_value
+        hi = nmi.issues[UNIT_PRICE].max_value
+        mn, mx = self._unclamped_price_range(nmi, offer, lo, hi)
+        mn = min(max(mn, lo), hi)
+        mx = min(max(mx, mn), hi)
+        return int(mn), int(mx)
+
+    def _unclamped_price_range(self, nmi, offer, mn, mx):
         if offer[TIME] != self.awi.current_step:
             mn, mx = int(mx * self._future_threshold), mx
         if self._is_selling(nmi):
@@ -280,7 +286,7 @@ class GreedyStdAgent(StdAgent):
                     ]
                 ),
             )
-        return int(mn), int(mx)
+        return mn, mx
 
     def _th(self, step, n_steps):
         """calculates a descending threshold (0 <= th <= 1)"""
