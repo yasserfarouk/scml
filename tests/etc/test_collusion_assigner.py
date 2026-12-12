@@ -31,3 +31,16 @@ def test_fair_assignment_measures_every_competitor_equally(n_competitors, max_n_
     counts = Counter(_measured(configs, competitors))
     assert set(counts) == set(competitors)
     assert len(set(counts.values())) == 1
+
+
+def test_competitors_that_are_also_the_default_agents():
+    random.seed(0)
+    competitors = ["pkg.Default0", "pkg.Default1"]
+    configs = anac_assigner_collusion(
+        _config(2, 2, n_defaults=2), max_n_worlds=4, n_agents_per_competitor=2, fair=True, competitors=competitors, params=None
+    )
+    for group in configs:
+        for world in group:
+            assert None not in world["agent_types"]
+            measured = [t for t, d in zip(world["agent_types"], world["is_default"], strict=True) if not d]
+            assert 1 <= len(measured) <= 2

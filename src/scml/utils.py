@@ -753,6 +753,12 @@ def anac_assigner_collusion(
             for a, p, d in zip(c["agent_types"], c["agent_params"], is_default, strict=False)
             if d and a is not None and a not in competitors
         ]
+        if not non_competitor_info:
+            # every default agent has a competitor's type (e.g. the competitors include the non-competitors): fill
+            # with them anyway; fillers are marked as default, so their scores are not counted for any competitor
+            non_competitor_info = [
+                (a, p if p else {}) for a, p, d in zip(c["agent_types"], c["agent_params"], is_default, strict=False) if d and a is not None
+            ]
         non_competitors = [get_full_type_name(a) for a, _ in non_competitor_info]
         non_competitor_params = [b for _, b in non_competitor_info]
         max_def_agents = len(non_competitors) - 1
