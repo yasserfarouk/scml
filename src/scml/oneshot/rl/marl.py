@@ -545,6 +545,10 @@ def deployment_context(context: BaseContext) -> BaseContext:
     """
     A copy of `context` for the managers of a deployed agent: it accepts any world the managers can encode.
 
+    This is a **deployment-only** check. It deliberately ignores the training context's ranges (number of
+    days, economics, agent types), which still define the worlds used for training and the default
+    managers' validity (e.g. `ANACOneShotContext` for 2027 accepts 20-200 days, as in ``anac2027_oneshot``).
+
     Remarks:
         A `OneShotRLAgent` uses its model only if its managers' context accepts the world, otherwise it silently
         falls back. A training context rejects worlds with agent types outside its ``non_competitors`` (other
