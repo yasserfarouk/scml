@@ -293,3 +293,19 @@ def test_rl_agent_params_used_in_2027_competition_worlds():
     world.run()
     assert agents and not any(a.has_no_valid_model() for a in agents)
     assert CountingPolicy.total_calls > before
+
+
+def test_evaluate_single_factory_puts_candidates_in_the_same_world():
+    from scml.oneshot.rl.marl import _evaluated_type, _seed_all
+
+    context = make_single_price_context(ANACOneShotContext, n_steps=5)
+    seen = []
+    for atype in (_evaluated_type(RandomOneShotAgent), _evaluated_type(GreedyOneShotAgent)):
+        _seed_all(11)
+        world, agents = context.generate(types=(atype,), params=({},))
+        profile = world.agent_profiles[agents[0].id]
+        index = list(world.agent_profiles).index(agents[0].id)
+        seen.append(
+            (index, profile.cost, profile.input_product, len(world.agent_profiles), world.n_steps, str(world.info["exogenous_supplies"]))
+        )
+    assert seen[0] == seen[1]
