@@ -41,8 +41,8 @@ from scml.scml2020.agents import (
 )
 from scml.scml2020.world import SCML2020Agent, SCML2020World, is_system_agent
 from scml.std.agent import StdAgent
-from scml.std.agents import GreedyStdAgent
 from scml.std.context import DefaultAgentsStd
+from scml.std.context import DefaultAgentsStd2027 as _DefaultAgentsStd2027
 from scml.std.world import STD_DEFAULT_PARAMS, SCML2025StdWorld, SCML2026StdWorld, SCML2027StdWorld
 
 __all__ = [
@@ -158,9 +158,8 @@ DefaultAgentsStd2025 = DefaultAgentsStd
 DefaultAgentsOneShot2026 = DefaultAgentsOneShot
 DefaultAgentsStd2026 = DefaultAgentsStd
 DefaultAgentsOneShot2027 = DefaultAgentsOneShot
-# SCML 2027 std: only the greedy agent as background (the random agents went bankrupt, dragged prices down and
-# delivered goods they never produced)
-DefaultAgentsStd2027 = (GreedyStdAgent,)
+# SCML 2027 std: only the greedy agent as background (defined with the std contexts, which use it too)
+DefaultAgentsStd2027 = _DefaultAgentsStd2027
 
 
 def integer_cut(

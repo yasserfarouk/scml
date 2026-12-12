@@ -256,6 +256,25 @@ def _same_value(a: Any, b: Any) -> bool:
         return False
 
 
+def _apply_year_non_competitors(context: "BaseContext") -> None:
+    """Gives year-2027 std contexts the 2027 background agents (`DefaultAgentsStd2027`) instead of the 2024 ones.
+
+    Remarks:
+        - Only a context whose `non_competitors` are the 2024 std defaults (`DefaultAgentsStd`, what it gets when
+          none are given) is changed; an explicit other list is kept.
+    """
+    # checked by name first: importing scml.std here while scml.oneshot is being imported would be circular
+    if not any(cls.__name__ == "SCML2027StdWorld" for cls in context.world_type.__mro__):
+        return
+    from scml.std.context import DefaultAgentsStd, DefaultAgentsStd2027
+    from scml.std.world import SCML2027StdWorld
+
+    if not issubclass(context.world_type, SCML2027StdWorld) or not hasattr(context, "non_competitors"):
+        return
+    if _same_value(tuple(context.non_competitors), tuple(DefaultAgentsStd)):
+        object.__setattr__(context, "non_competitors", tuple(DefaultAgentsStd2027))
+
+
 def _apply_year_generate_defaults(context: "BaseContext") -> None:
     """Replaces the fields a year-specific context left at their (2024) defaults by the year's generation rules.
 
@@ -265,6 +284,7 @@ def _apply_year_generate_defaults(context: "BaseContext") -> None:
         - With this, a year-2027 context generates the same worlds as ``SCML2027OneShotWorld.generate``
           (the competition's worlds) and accepts them.
     """
+    _apply_year_non_competitors(context)
     defaults = year_generate_defaults(context.world_type, getattr(context, "n_processes", 2))
     if not defaults:
         return
