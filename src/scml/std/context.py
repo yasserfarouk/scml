@@ -15,6 +15,7 @@ from scml.oneshot.context import (
     RepeatingContext,
     Strength,
     SupplierContext,
+    _apply_year_generate_defaults,
 )
 from scml.oneshot.world import (
     SCMLBaseWorld,
@@ -169,6 +170,7 @@ class ANACStdContext(GeneralStdContext):
 
     def __attrs_post_init__(self):
         object.__setattr__(self, "world_type", STD_YEAR_WORLDS[self.year])
+        _apply_year_generate_defaults(self)
 
 
 @define

@@ -132,10 +132,13 @@ def test_year_agnostic_contexts_accept_subclass_worlds():
     assert outer.is_valid_world(world, agent_ids=(agents[0].id,))
 
 
-def test_std_year_contexts_share_the_std_rules():
+def test_std_year_contexts_share_rules_only_within_a_rule_group():
+    """Std 2024-2026 have the same rules; 2027 changed them (see tests/std/test_scml2027_std_rules.py)."""
     from scml.std.context import ANACStdContext
 
-    assert ANACStdContext(year=2024).contains_context(ANACStdContext(year=2027))
+    assert ANACStdContext(year=2024).contains_context(ANACStdContext(year=2026))
+    assert not ANACStdContext(year=2024).contains_context(ANACStdContext(year=2027))
+    assert not ANACStdContext(year=2027).contains_context(ANACStdContext(year=2024))
     assert not ANACOneShotContext(year=2024).contains_context(ANACStdContext(year=2024))
 
 

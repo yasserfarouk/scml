@@ -1,6 +1,7 @@
 """Every SCML competition year (2019-2027) has its own versioned names: check they exist, chain, and are really used.
 
-2025, 2026 and 2027 use the SCML 2024 rules unchanged; each year derives from the previous one.
+2025 and 2026 use the SCML 2024 rules unchanged; 2027 changes some rules (see the SCML2027 world classes and
+tests/std/test_scml2027_std_rules.py); each year derives from the previous one.
 """
 
 from __future__ import annotations
