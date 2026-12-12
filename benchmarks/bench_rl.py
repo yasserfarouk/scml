@@ -4,16 +4,31 @@ Runs each environment with random actions for a fixed number of episodes and
 reports environment steps per second, reset time and episode time. If
 stable-baselines3 is installed, also times a short training run.
 
-It can also record a trace (hashes of every observation, reward and
-termination flag for fixed seeds and action sequences) and compare it with a
-previously recorded one, to check that an optimisation does not change what
-the agent observes or the rewards it gets.
+It can also record a trace (every observation, reward and termination flag,
+plus the scores and signed contracts at the end of each episode, for fixed
+seeds and action sequences) and compare it with a previously recorded one, to
+check that an optimisation does not change what the agent observes, the
+rewards it gets or what happens in the world.
+
+Remarks:
+    - Each environment is traced in its own process with ``PYTHONHASHSEED=0``:
+      worlds are only reproducible across processes with a fixed hash seed.
+    - The world's relative time (and the negotiations' relative time) is
+      ``max(step-based time, elapsed wall-clock time / time_limit)`` in negmas,
+      so in *continuous* observations these two slots depend on how fast the
+      code runs. The check reports differences limited to these slots
+      separately ("OK except wall-clock slots"); everything else must be identical.
 
 Usage:
     uv run python benchmarks/bench_rl.py                      # benchmark
     uv run python benchmarks/bench_rl.py --profile oneshot    # cProfile one env
     uv run python benchmarks/bench_rl.py --trace-out t.json   # record a trace
-    uv run python benchmarks/bench_rl.py --trace-check t.json # compare a trace
+    uv run python benchmarks/bench_rl.py --trace-check t.json # compare with a trace
+
+    To compare with another version, record with one and check with the other, e.g.:
+    git archive <rev> src | tar -x -C /tmp/base
+    PYTHONPATH=/tmp/base/src uv run python benchmarks/bench_rl.py --trace-out base.json --episodes 2
+    uv run python benchmarks/bench_rl.py --trace-check base.json --episodes 2
 """
 
 from __future__ import annotations
@@ -22,9 +37,12 @@ import argparse
 import cProfile
 import hashlib
 import json
+import os
 import pstats
 import random
+import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -97,7 +115,7 @@ def run_episodes(env: OneShotEnv, n_episodes: int, seed: int, max_steps: int | N
         t1 = time.perf_counter()
         reset_times.append(t1 - t0)
         if record is not None:
-            record.append(("reset", _h(obs)))
+            record.append({"kind": "reset", "obs": _obs(obs)})
         terminated = truncated = False
         k = 0
         while not (terminated or truncated):
@@ -106,11 +124,11 @@ def run_episodes(env: OneShotEnv, n_episodes: int, seed: int, max_steps: int | N
             n_steps += 1
             k += 1
             if record is not None:
-                record.append((_h(obs), repr(float(reward)), bool(terminated)))
+                record.append({"kind": "step", "obs": _obs(obs), "reward": repr(float(reward)), "terminated": bool(terminated)})
             if max_steps is not None and k >= max_steps:
                 break
         if record is not None:
-            record.append(("end", _world_fingerprint(env)))
+            record.append({"kind": "end", "world": _world_fingerprint(env)})
         episode_times.append(time.perf_counter() - t0)
     return n_steps, reset_times, episode_times
 
@@ -122,9 +140,9 @@ def _sample(space, rng: np.random.Generator):
     return rng.random(space.shape).astype(np.float32)
 
 
-def _h(obs) -> str:
+def _obs(obs) -> list:
     a = np.asarray(obs)
-    return hashlib.sha1(a.dtype.str.encode() + a.tobytes()).hexdigest()[:16]
+    return [a.dtype.str] + [float(x) for x in a.ravel()]  # float() is exact for float32/int32 values
 
 
 def _world_fingerprint(env: OneShotEnv) -> str:
@@ -175,16 +193,73 @@ def bench_sb3(timesteps: int, seed: int):
     return dt
 
 
+def wall_clock_slots(env: OneShotEnv) -> set[int]:
+    """Observation slots that depend on wall-clock time (relative times), see the module remarks."""
+    m = env._obs_manager
+    if not isinstance(m, FlexibleObservationManager):
+        return set()
+    offset = 2 * m.n_partners * (1 + m.n_past_received_offers)
+    # extra_obs order: needed sales, needed supplies, level, relative time, negotiation relative time, ...
+    return {offset + 3, offset + 4}
+
+
+def trace_one(key, n_episodes, seed, max_steps):
+    env = ENVS[key].make()
+    rec: list = []
+    random.seed(seed)
+    np.random.seed(seed)
+    run_episodes(env, n_episodes, seed, max_steps=max_steps, record=rec)
+    return {"records": rec, "wall_clock_slots": sorted(wall_clock_slots(env))}
+
+
 def trace(keys, n_episodes, seed, max_steps):
+    """Traces every env in a fresh process with PYTHONHASHSEED=0."""
     out = {}
     for key in keys:
-        env = ENVS[key].make()
-        rec: list = []
-        random.seed(seed)
-        np.random.seed(seed)
-        run_episodes(env, n_episodes, seed, max_steps=max_steps, record=rec)
-        out[key] = rec
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
+            path = f.name
+        cmd = [sys.executable, __file__, "--envs", key, "--episodes", str(n_episodes), "--seed", str(seed)]
+        cmd += ["--max-steps", str(max_steps or 0), "--trace-one", path]
+        subprocess.run(cmd, env=dict(os.environ, PYTHONHASHSEED="0"), check=True, stderr=subprocess.DEVNULL)
+        with open(path) as f:
+            out[key] = json.load(f)
+        os.unlink(path)
     return out
+
+
+def compare_traces(ref: dict, now: dict) -> bool:
+    ok = True
+    for k, v in now.items():
+        if k not in ref:
+            print(f"SKIP {k}: not in the reference trace")
+            continue
+        r, n = ref[k]["records"], v["records"]
+        if len(r) != len(n):
+            print(f"MISMATCH {k}: {len(r)} records in the reference, {len(n)} now")
+            ok = False
+            continue
+        slots, other = set(), None
+        for i, (a, b) in enumerate(zip(r, n, strict=True)):
+            if {x: y for x, y in a.items() if x != "obs"} != {x: y for x, y in b.items() if x != "obs"}:
+                other = i if other is None else other
+            if a.get("obs") != b.get("obs"):
+                oa, ob = a["obs"], b["obs"]
+                if len(oa) != len(ob) or oa[0] != ob[0]:
+                    other = i if other is None else other
+                else:
+                    slots |= {j - 1 for j in range(1, len(oa)) if oa[j] != ob[j]}
+        allowed = set(v["wall_clock_slots"])
+        n_end = sum(x["kind"] == "end" for x in n)
+        if other is not None or not slots <= allowed:
+            ok = False
+            print(f"MISMATCH {k}: first non-observation difference at record {other}; differing observation slots {sorted(slots)}")
+        elif slots:
+            print(
+                f"OK {k} except wall-clock slots {sorted(slots)}: {len(n)} records, rewards/termination/{n_end} end-of-episode worlds identical"
+            )
+        else:
+            print(f"OK {k}: {len(n)} records ({n_end} end-of-episode worlds) identical")
+    return ok
 
 
 def main():
@@ -199,29 +274,26 @@ def main():
     parser.add_argument("--trace-out", help="record a trace of observations/rewards to this json file")
     parser.add_argument("--trace-check", help="compare against a trace recorded with --trace-out")
     parser.add_argument("--json", help="write the benchmark results to this json file")
+    parser.add_argument("--trace-one", help=argparse.SUPPRESS)
     args = parser.parse_args()
     max_steps = args.max_steps or None
+
+    if args.trace_one:
+        assert len(args.envs) == 1
+        with open(args.trace_one, "w") as f:
+            json.dump(trace_one(args.envs[0], args.episodes, args.seed, max_steps), f)
+        return
 
     if args.trace_out or args.trace_check:
         t = trace(args.envs, args.episodes, args.seed, max_steps)
         if args.trace_out:
             with open(args.trace_out, "w") as f:
                 json.dump(t, f)
-            print(f"Trace written to {args.trace_out}: " + ", ".join(f"{k}={len(v)} records" for k, v in t.items()))
+            print(f"Trace written to {args.trace_out}: " + ", ".join(f"{k}={len(v['records'])} records" for k, v in t.items()))
         if args.trace_check:
             with open(args.trace_check) as f:
                 ref = json.load(f)
-            ok = True
-            for k, v in t.items():
-                r = [tuple(_) if isinstance(_, list) else _ for _ in ref.get(k, [])]
-                v = [tuple(_) for _ in v]
-                if r != v:
-                    ok = False
-                    i = next((i for i, (a, b) in enumerate(zip(r, v, strict=False)) if a != b), min(len(r), len(v)))
-                    print(f"MISMATCH {k}: first difference at record {i} (ref {len(r)} records, now {len(v)})")
-                else:
-                    print(f"OK {k}: {len(v)} records identical")
-            sys.exit(0 if ok else 1)
+            sys.exit(0 if compare_traces(ref, t) else 1)
         return
 
     if args.profile:

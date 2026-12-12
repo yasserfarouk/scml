@@ -56,6 +56,11 @@ The factory is pickled and sent to each worker process, so it must be a
 module-level function (or a ``functools.partial`` of one), not a lambda or a
 local function.
 
+Seeded episodes are reproducible across processes (including the worker
+processes of ``AsyncVectorEnv``) only if Python's hash seed is fixed: start
+training with the environment variable ``PYTHONHASHSEED=0`` (or any fixed
+value) if you need reproducible runs.
+
 With stable-baselines3 use its own vector environments, which take the same
 kind of factory:
 
