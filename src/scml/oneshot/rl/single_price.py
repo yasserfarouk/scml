@@ -2,7 +2,7 @@
 Single-price OneShot worlds (SCML 2027) for RL training.
 
 This module is the *only* place in the RL layer that knows how a single-price world is
-produced. It implements rule set ``oneshot-2027 v0.2`` (see `RULESET`):
+produced. It implements rule set ``oneshot-2027 v0.3`` (see `RULESET`):
 
 - The unit-price issue of every negotiation has one value ``(v, v)`` with
   ``v = max(1, int(round(p)))`` where ``p`` is the trading price of the product when the
@@ -34,7 +34,7 @@ __all__ = [
     "is_single_price_world",
 ]
 
-RULESET = "oneshot-2027 v0.2"
+RULESET = "oneshot-2027 v0.3"
 """The version of the 2027 OneShot rule set implemented by the RL layer (owner: eval-oneshot-rules)."""
 
 
