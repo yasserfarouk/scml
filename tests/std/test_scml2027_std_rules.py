@@ -88,3 +88,19 @@ def test_2024_and_2027_std_contexts_reject_each_others_worlds():
     w24, a24 = c24.generate()
     assert c24.is_valid_world(w24, agent_ids=(a24[0].id,))
     assert not c27.is_valid_world(w24, agent_ids=(a24[0].id,))
+
+
+def test_2027_tournament_defaults_use_greedy_background_and_20_configs():
+    import inspect
+
+    from negmas.helpers import get_full_type_name
+
+    import scml.utils as utils
+
+    assert utils.DefaultAgentsStd2027 == (GreedyStdAgent,)
+    assert utils.default_non_competitors(2027, oneshot=False) == (GreedyStdAgent,)
+    assert inspect.signature(utils.anac2027_std).parameters["n_configs"].default == 20
+    _seed()
+    configs = utils.anac2027_config_generator_std(n_competitors=2, n_agents_per_competitor=1, n_steps=5)
+    background = {t for c in configs for t in c["world_params"]["agent_types"] if t is not None}
+    assert background == {get_full_type_name(GreedyStdAgent)}
