@@ -95,6 +95,7 @@ class FastSim:
         self.sold = np.zeros(n, dtype=np.int64)
         self.bought = np.zeros(n, dtype=np.int64)
         self.n_agreements = 0
+        self.invalid_offers: list[list[tuple[int, str, int, str, Any]]] = [[] for _ in range(n)]
         self.partners: list[FastPartner | None] = [None] * n
         for i in range(n):
             if i == self.rl_index:
@@ -253,6 +254,12 @@ class FastSim:
         if ps is not None:
             ps.on_agreement(self._ids[b], outcome, selling=True)
 
+    def _invalid(self, i: int, k: int, outcome: Any) -> None:
+        """Ends negotiation k after agent i's invalid offer (recorded as the world's `invalid_offers` does)."""
+        self._running[k] = False
+        if outcome is not None:
+            self.invalid_offers[i].append((self.day, f"fast-{self.day}-{k}", self.round, self._partner_id(i, k), outcome))
+
     def _apply(self, i: int, negs: list[int], responses: dict[str, Any], first: bool) -> None:
         """Applies agent i's move on `negs` (first: proposals given as outcomes, else `SAOResponse`s)."""
         for k in negs:
@@ -261,7 +268,7 @@ class FastSim:
             if first:
                 outcome = r
                 if not self._valid(outcome):
-                    self._running[k] = False
+                    self._invalid(i, k, outcome)
                     continue
                 self._offer[k] = tuple(outcome)
                 continue
@@ -277,7 +284,7 @@ class FastSim:
             if r.response == REJECT:
                 outcome = r.outcome
                 if not self._valid(outcome):
-                    self._running[k] = False
+                    self._invalid(i, k, outcome)
                     continue
                 self._offer[k] = tuple(outcome)
                 continue

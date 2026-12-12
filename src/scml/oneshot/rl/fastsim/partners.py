@@ -236,7 +236,12 @@ class FastGreedy(FastPartner):
                     ]
                 ),
             )
-        return mn, mx
+        # the slack-based limits above may leave the issue (e.g. a selling floor below the only allowed price);
+        # clamp them so every price this agent offers or requires is an allowed one
+        lo, hi = issue.min_value, issue.max_value
+        mn = min(max(mn, lo), hi)
+        mx = max(min(mx, hi), lo)
+        return int(mn), int(mx)
 
     # --- the fast simulator's interface (SAONegotiator.__call__ semantics per negotiation)
     def first_proposals(self, partners: list[str]) -> dict[str, Any]:
@@ -329,7 +334,7 @@ class FastSyncRandom(FastPartner):
 
     def counter_all(self, offers: dict[str, Any], states: dict[str, Any]) -> dict[str, SAOResponse]:
         response = {}
-        future_partners = {k for k, v in offers.items() if v[TIME] != self.awi.current_step}
+        future_partners = [k for k, v in offers.items() if v[TIME] != self.awi.current_step]
         offers = {k: v for k, v in offers.items() if v[TIME] == self.awi.current_step}
         for needs, all_partners, issues in [
             (self.awi.needed_supplies, self.awi.my_suppliers, self.awi.current_input_issues),
@@ -338,7 +343,6 @@ class FastSyncRandom(FastPartner):
             price = issues[UNIT_PRICE].rand()
             partners = [_ for _ in all_partners if _ in offers]
             random.shuffle(partners)
-            partners = set(partners)
             plist = list(powerset(partners))[::-1]
             best_diff, best_indx = float("inf"), -1
             for i, partner_ids in enumerate(plist):
@@ -354,7 +358,8 @@ class FastSyncRandom(FastPartner):
             th = self._allowed_mismatch(min(_.relative_time for _ in states.values()))
             if best_diff <= th:
                 partner_ids = plist[best_indx]
-                others = list(partners.difference(partner_ids).union(future_partners))
+                chosen = set(partner_ids)
+                others = [p for p in partners if p not in chosen] + [p for p in future_partners if p not in chosen and p not in partners]
                 response |= {k: SAOResponse(ACCEPT, offers[k]) for k in partner_ids} | dict.fromkeys(others, unneeded_response)
                 continue
             t = min(_.relative_time for _ in states.values())
