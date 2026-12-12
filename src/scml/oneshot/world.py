@@ -161,6 +161,11 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                            will be guaranteed to finish within a single simulation step
         signing_delay: The number of simulation steps to pass between a contract is concluded and signed
         name: The name of the simulations
+        private_scoring_ufun: If True, the world scores every agent with a private copy of the utility
+                              function taken right after negotiations are created (before any agent
+                              callback of the step). If False (default, original behaviour), the world
+                              scores agents with the ufun object the agent itself holds (`agent.ufun`),
+                              which the agent can modify.
         **kwargs: Other parameters that are passed directly to `SCML2020World` constructor.
 
     """
@@ -231,9 +236,13 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         # set to True to add more assertions during debuging
         debug: bool = False,
         verbose: bool = False,
+        # rule prototypes (defaults keep the original behaviour)
+        private_scoring_ufun: bool = False,
         **kwargs,
     ):
         self._verbose = verbose
+        self.private_scoring_ufun = private_scoring_ufun
+        self._scoring_ufuns: dict[str, OneShotUFun] = {}
         if fast:
             compact, no_logs, debug = True, True, False
         if horizon == 0:
@@ -1641,6 +1650,12 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             # ========================
             self._make_negotiations()
 
+            # keep a private copy of every ufun for scoring (rule prototype)
+            if self.private_scoring_ufun:
+                self._scoring_ufuns = {
+                    aid: copy.deepcopy(a.ufun) for aid, a in self.agents.items() if not is_system_agent(aid) and a.ufun is not None
+                }
+
             # initialize all agents for this step
             # ===================================
             for _aid, a in self.agents.items():
@@ -1689,7 +1704,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 self._input_quantity[aid],
                 self._output_quantity[aid],
             )
-            ufun = agent.ufun
+            ufun = self._scoring_ufuns.get(aid, agent.ufun) if self.private_scoring_ufun else agent.ufun
             assert isinstance(ufun, OneShotUFun)
             info = ufun.from_contracts(
                 [_ for _ in self.__contracts[aid] if _.agreement["time"] == self.current_step],
