@@ -216,8 +216,8 @@ class OneShotAWI(AgentWorldInterface):
 
     @property
     def price_range(self) -> int:
-        """The maximum cardinality of the quantity issue in all negotiations"""
-        return 2
+        """The maximum number of different unit prices in any negotiation agenda (1 when the world uses `single_price`)"""
+        return 1 if getattr(self._world, "single_price", False) else 2
 
     @property
     def n_products(self) -> int:

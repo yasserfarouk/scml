@@ -166,6 +166,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                               callback of the step). If False (default, original behaviour), the world
                               scores agents with the ufun object the agent itself holds (`agent.ufun`),
                               which the agent can modify.
+        single_price: If True, every negotiation has a single possible unit price (the trading price of the
+                      product rounded to an integer), so negotiations are only about quantity. Overrides
+                      `price_multiplier` and `price_range_fraction`. If False (default), the price ranges
+                      of past competitions are used.
         **kwargs: Other parameters that are passed directly to `SCML2020World` constructor.
 
     """
@@ -238,10 +242,12 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         verbose: bool = False,
         # rule prototypes (defaults keep the original behaviour)
         private_scoring_ufun: bool = False,
+        single_price: bool = False,
         **kwargs,
     ):
         self._verbose = verbose
         self.private_scoring_ufun = private_scoring_ufun
+        self.single_price = single_price
         self._scoring_ufuns: dict[str, OneShotUFun] = {}
         if fast:
             compact, no_logs, debug = True, True, False
@@ -2325,7 +2331,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 p = 0
         else:
             p = price_of_product
-        if self.price_range_fraction > 1e-6:
+        if self.single_price:
+            v = max(1, int(round(price_of_product)))
+            unit_price = (v, v)
+        elif self.price_range_fraction > 1e-6:
             unit_price = (
                 max(1, int(p * (1.0 - self.price_range_fraction))),
                 int((1.0 + self.price_range_fraction) * price_of_product),
