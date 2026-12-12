@@ -23,10 +23,12 @@ def _world(seed, **kwargs):
 
 
 @pytest.mark.parametrize("seed", [0, 1])
-def test_conserve_inventory_default_is_unchanged(seed):
+def test_inventory_is_consumed_by_default(seed):
+    """Using stock for production removes it (a bug fix for every year); False only reproduces the old bug."""
     w1 = _world(seed)
+    assert w1.conserve_inventory
     w1.run()
-    w2 = _world(seed, conserve_inventory=False)
+    w2 = _world(seed, conserve_inventory=True)
     w2.run()
     assert w1.scores() == pytest.approx(w2.scores())
 
