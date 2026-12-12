@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from negmas.gb.common import ResponseType
 
+from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.agents.rand import NiceAgent
 from scml.oneshot.context import (
     ANACOneShotContext,
@@ -255,3 +256,41 @@ def test_deployed_rl_agent_keeps_old_defaults_in_multi_price_worlds():
     world2, (agent2,) = context.generate(types=(OneShotRLAgent,), params=({"models": [lambda obs: space.sample()]},))
     world2.step()
     assert agent2.has_no_valid_model()
+
+
+class _ForeignAgent(OneShotAgent):
+    """An agent type unknown to the contexts (like a competitor in a tournament)."""
+
+    def propose(self, negotiator_id, state):
+        return None
+
+    def respond(self, negotiator_id, state, source=None):
+        return ResponseType.END_NEGOTIATION
+
+
+def test_default_managers_run_the_model_next_to_unknown_agent_types():
+    from scml.oneshot.agents import GreedyOneShotAgent
+
+    context = make_single_price_context(ANACOneShotContext, n_steps=20)
+    shape = make_action_manager(make_single_price_context(ANACOneShotContext)).make_space().shape
+    config = context.world_type.replace_agents(context.make_config(), (GreedyOneShotAgent,), (_ForeignAgent,), ({},))
+    config = context.world_type.replace_agents(
+        config, context.placeholder_types, (OneShotRLAgent,), ({"models": [lambda obs: np.full(shape, 2)]},)
+    )
+    world = context.world_type(**(context.world_params | config), one_offer_per_step=False)
+    assert any(isinstance(a._obj, _ForeignAgent) for a in world.agents.values())
+    (agent,) = [a._obj for a in world.agents.values() if isinstance(a._obj, OneShotRLAgent)]
+    world.step()
+    assert not agent.has_no_valid_model()
+
+
+def test_default_action_manager_follows_a_given_price_aware_observation_manager():
+    context = make_single_price_context(ANACOneShotContext, n_steps=20)
+    om = FlexibleObservationManager(context=ANACOneShotContext())
+    old_space = FlexibleActionManager(ANACOneShotContext()).make_space()
+    world, (agent,) = context.generate(
+        types=(OneShotRLAgent,), params=({"models": [lambda obs: np.zeros(old_space.shape, dtype=np.int64)], "observation_managers": [om]},)
+    )
+    world.step()
+    assert type(agent._obs_managers[0]) is FlexibleObservationManager
+    assert type(agent._action_managers[0]) is FlexibleActionManager
