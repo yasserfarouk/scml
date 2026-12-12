@@ -114,3 +114,81 @@ def test_flag_changes_nothing_without_faulty_agents(make, types):
     on.run()
     assert off.scores() == on.scores()
     assert _trace(off) == _trace(on)
+
+
+class FaultyResetOneShot(EqualDistOneShotAgent):
+    def reset(self):
+        if self._awi is not None and self.awi.current_step >= 2:
+            raise RuntimeError("boom")
+        return super().reset()
+
+
+class FaultyMakeUfunOneShot(EqualDistOneShotAgent):
+    def make_ufun(self, add_exogenous=False):
+        if self.awi.current_step >= 2:
+            raise RuntimeError("boom")
+        return super().make_ufun(add_exogenous)
+
+
+@pytest.mark.parametrize("faulty", [FaultyResetOneShot, FaultyMakeUfunOneShot])
+def test_directly_called_agent_code_is_isolated(faulty):
+    types = [faulty] + [EqualDistOneShotAgent] * 7
+    w = _oneshot(types, False)
+    with pytest.raises(RuntimeError, match="boom"):
+        w.run()
+    w = _oneshot(types, True)
+    w.run()
+    assert w.current_step == w.n_steps
+    assert sum(len(v) for v in w.agent_exceptions.values()) > 0
+
+
+def test_exception_while_signing_counts_as_refusal():
+    w = _oneshot([EqualDistOneShotAgent], True)
+    agent = next(iter(w.agents.values()))
+
+    def sign_all_contracts(contracts):
+        raise RuntimeError("boom")
+
+    assert w.call(agent, sign_all_contracts, ["c1", "c2"]) == [None, None]
+    assert len(w.agent_exceptions[agent.id]) == 1
+    # without isolation the exception propagates, as before
+    w = _oneshot([EqualDistOneShotAgent], False)
+    with pytest.raises(RuntimeError, match="boom"):
+        w.call(next(iter(w.agents.values())), sign_all_contracts, ["c1"])
+
+
+class _WalkAwayWhenTooMuch(EqualDistOneShotAgent):
+    """Base for the twins below: the situation where accepting would hurt."""
+
+    def _hurts(self, offers):
+        return any(o is not None and o[0] > max(0, self.awi.needed_supplies, self.awi.needed_sales) for o in offers.values())
+
+
+class RaiseWhenHurtOneShot(_WalkAwayWhenTooMuch):
+    def counter_all(self, offers, states):
+        if self._hurts(offers):
+            raise RuntimeError("strategic")
+        return super().counter_all(offers, states)
+
+
+class EndWhenHurtOneShot(_WalkAwayWhenTooMuch):
+    def counter_all(self, offers, states):
+        if self._hurts(offers):
+            from negmas import ResponseType, SAOResponse
+
+            return {k: SAOResponse(ResponseType.END_NEGOTIATION, None) for k in offers}
+        return super().counter_all(offers, states)
+
+
+def test_raising_in_negotiation_is_no_better_than_walking_away():
+    raised = _oneshot([RaiseWhenHurtOneShot, EqualDistOneShotAgent], True)
+    raised.run()
+    walked = _oneshot([EndWhenHurtOneShot, EqualDistOneShotAgent], True)
+    walked.run()
+    assert sum(len(v) for v in raised.negotiator_exceptions.values()) > 0
+
+    def focal(w, cls):
+        return sorted(v for k, v in w.scores().items() if isinstance(getattr(w.agents[k], "_obj", w.agents[k]), cls))
+
+    assert max(focal(raised, RaiseWhenHurtOneShot)) <= max(focal(walked, EndWhenHurtOneShot)) + 1e-9
+    assert sum(focal(raised, RaiseWhenHurtOneShot)) <= sum(focal(walked, EndWhenHurtOneShot)) + 1e-9
