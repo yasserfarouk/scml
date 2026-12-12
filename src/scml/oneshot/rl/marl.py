@@ -527,8 +527,11 @@ def _max(x: Any) -> int:
 
 
 def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
-    """Whether the managers of `context` can encode the world: same number of levels, lines and at most as many
-    factories per level as the context allows."""
+    """Whether the managers of `context` can encode the world: same rules (year group, track, single price), same
+    number of levels, lines and at most as many factories per level as the context allows."""
+    ok, reason = _same_rules(context, world)
+    if not ok:
+        return ok, reason
     n_processes = getattr(context, "n_processes", None)
     if n_processes is not None and world.n_processes != _max(n_processes):
         return False, f"{world.n_processes=} but the managers handle {n_processes} levels"
@@ -540,6 +543,26 @@ def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
     counts = info.get("n_agents_per_process", None)
     if per_level is not None and counts is not None and max(counts) > _max(per_level):
         return False, f"world has {list(counts)} factories per level but the managers handle at most {_max(per_level)}"
+    return True, ""
+
+
+def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
+    """Whether the world follows the rules of the context's worlds (so the managers read it as in training)."""
+    expected = getattr(context, "world_type", None)
+    if expected is None:
+        return True, ""
+    try:  # rule groups of ANAC years (a 2024 context rejects 2027 worlds), when this scml version has them
+        from scml.oneshot.context import world_type_matches
+    except ImportError:
+        world_type_matches = None
+    if world_type_matches is not None:
+        if not world_type_matches(expected, type(world), same_year_rules=True):
+            return False, f"{type(world).__name__} worlds do not follow the rules of {expected.__name__} worlds"
+        return True, ""
+    if is_std_context(context) != type(world).__module__.startswith("scml.std"):
+        return False, f"{type(world).__name__} is not a world of the track of {expected.__name__}"
+    if not is_std_context(context) and is_single_price_context(context) != bool(getattr(world, "single_price", False)):
+        return False, "the world and the managers disagree on single-price negotiations"
     return True, ""
 
 
