@@ -214,9 +214,25 @@ def test_all_factories_context_validation():
         AllFactoriesContext(agents_per_level=(1, 1), generate_kwargs={"agent_processes": [0, 1]})
 
 
+@pytest.fixture
+def restore_global_seed():
+    """Undo `seed_all`: restore negmas' recorded seed and the random/numpy states, so later tests stay unseeded."""
+    import copy
+    import random
+
+    import numpy as np
+    from negmas.helpers import rand
+
+    saved = rand._seed, copy.deepcopy(rand._id_rng), random.getstate(), np.random.get_state()
+    yield
+    rand._seed, rand._id_rng = saved[0], saved[1]
+    random.setstate(saved[2])
+    np.random.set_state(saved[3])
+
+
 @pytest.mark.parametrize("mode", ["self-play", "centralized"])
 @pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
-def test_seeded_runs_are_reproducible(world_type, mode):
+def test_seeded_runs_are_reproducible(world_type, mode, restore_global_seed):
     from negmas.helpers.rand import seed_all
 
     def once():
