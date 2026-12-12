@@ -57,6 +57,9 @@ observation and action managers of `scml.oneshot.rl.price_free`).
    python -m myagent.evaluate --exploitability 200000
    ```
 
+   `sh run_experiment.sh 2000000 4` runs all of the above (self-play vs single-agent RL on the same budget)
+   and saves the outputs in `results/`.
+
    `evaluate` places every candidate in the same factory of the same worlds, so the scores are directly
    comparable. It also reports worlds in which an RL agent used its **fallback** agent instead of the policy
    (that happens when the managers do not accept the world); such scores are not the policy's.
