@@ -451,27 +451,76 @@ def train_best_response(
 # ---------------------------------------------------------------------------------------------
 
 
+def _max(x: Any) -> int:
+    return int(max(x)) if isinstance(x, (tuple, list)) else int(x)
+
+
+def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
+    """Whether the managers of `context` can encode the world: same number of levels, lines and at most as many
+    factories per level as the context allows."""
+    n_processes = getattr(context, "n_processes", None)
+    if n_processes is not None and world.n_processes != _max(n_processes):
+        return False, f"{world.n_processes=} but the managers handle {n_processes} levels"
+    n_lines = getattr(context, "n_lines", None)
+    info = world.info or {}
+    if n_lines is not None and "n_lines" in info and _max(info["n_lines"]) > _max(n_lines):
+        return False, f"world has {info['n_lines']} lines but the managers handle {n_lines}"
+    per_level = getattr(context, "n_agents_per_process", None)
+    counts = info.get("n_agents_per_process", None)
+    if per_level is not None and counts is not None and max(counts) > _max(per_level):
+        return False, f"world has {list(counts)} factories per level but the managers handle at most {_max(per_level)}"
+    return True, ""
+
+
+def _is_valid_world_for_deployment(self, world, raise_on_failure=False, warn_on_failure=False, types=None) -> bool:
+    _ = types
+    ok, reason = _structurally_valid(self, world)
+    if not ok and raise_on_failure:
+        raise AssertionError(reason)
+    if not ok and warn_on_failure:
+        import warnings
+
+        warnings.warn(reason, stacklevel=2)
+    return ok
+
+
+_DEPLOYMENT_TYPES: dict[type, type] = {}
+
+
+def _deployment_type(cls: type) -> type:
+    """A subclass of a context type (same fields and slots) whose world check is only structural."""
+    if cls not in _DEPLOYMENT_TYPES:
+        name = f"Deployment{cls.__name__}"
+        sub = type(
+            name,
+            (cls,),
+            {"__slots__": (), "__module__": __name__, "__qualname__": name, "is_valid_world": _is_valid_world_for_deployment},
+        )
+        globals()[name] = sub
+        _DEPLOYMENT_TYPES[cls] = sub
+    return _DEPLOYMENT_TYPES[cls]
+
+
 def deployment_context(context: BaseContext) -> BaseContext:
     """
-    A copy of `context` for the managers of a deployed agent: it accepts worlds with agents of any type.
+    A copy of `context` for the managers of a deployed agent: it accepts any world the managers can encode.
 
     Remarks:
-        A `OneShotRLAgent` uses its model only if its managers' context accepts the world. A training
-        context rejects worlds with agent types outside its ``non_competitors`` (other teams' agents,
-        other RL agents) or with a number of days outside its ``n_steps`` range, and the agent silently
-        falls back. The returned context accepts any agent type and any number of days. The observation and
-        action spaces do not change. Never use the returned context to generate worlds.
+        A `OneShotRLAgent` uses its model only if its managers' context accepts the world, otherwise it silently
+        falls back. A training context rejects worlds with agent types outside its ``non_competitors`` (other
+        teams' agents, other RL agents), with a number of days outside its ``n_steps`` range, or with economic
+        parameters outside its ranges (e.g. SCML 2027 tournament worlds use other profit means than
+        ``ANACOneShotContext``). The returned context has the same fields (so the managers built on it have the
+        same spaces) but only checks the world's structure: the number of levels, of production lines and of
+        factories per level. Never use it to generate worlds.
     """
-    changes: dict[str, Any] = {"non_competitors": tuple(context.non_competitors) + (OneShotAgent,)}  # type: ignore[attr-defined]
-    if hasattr(context, "n_steps"):  # worlds of any length (the observation uses relative time)
-        changes["n_steps"] = (1, 100_000)
-    deploy = attrs.evolve(context, **changes)
+    deploy = attrs.evolve(context)
     # contexts derive world_type/world_params from the year on construction: keep the original ones
-    # (e.g. the single-price world type set by make_single_price_context)
     if hasattr(context, "world_type"):
         object.__setattr__(deploy, "world_type", context.world_type)
     if hasattr(context, "world_params"):
         object.__setattr__(deploy, "world_params", dict(context.world_params))
+    deploy.__class__ = _deployment_type(type(context))
     return deploy
 
 
