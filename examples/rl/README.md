@@ -54,22 +54,22 @@ runs.
 ## Expected runtime
 
 Measured on an Apple-silicon laptop with 4 parallel environments (`--n-envs 4`), single-price
-worlds with the fast simulator: about 1,000 training steps/s (an episode is about 250 steps on
-average, so 400k steps are about 1,600 episodes). Training scales roughly with the number of
-environment processes (one per core) until the PPO update dominates.
+worlds with the fast simulator: about 2,300 training steps/s (400k steps in under 3 minutes).
+Training scales roughly with the number of environment processes (one per core) until the PPO
+update dominates.
 
 | run                                                              | 4 cores    | 16 cores (estimate) |
 |------------------------------------------------------------------|------------|---------------------|
-| one setting, 400k steps                                          | 7 min      | 2-3 min             |
-| `--setting all --timesteps 3000000` (3 settings, 9M steps)       | 2.5 h      | 45-60 min           |
+| one setting, 400k steps                                          | 3 min      | 1-2 min             |
+| `--setting all --timesteps 3000000` (3 settings, 9M steps)       | 70 min     | 20-30 min           |
 | evaluation, `--eval-worlds 30 --eval-n-steps 50` (`--setting all`) | 30-40 min | 30-40 min (one process) |
 
-Smoke results on the laptop (one seed, 10 paired evaluation worlds of 50 days, consumer setting):
-after 100k steps the trained consumer policy scored 0.966 (untrained policy 0.890, Greedy 0.584);
-after 400k steps 0.975 (paired difference to the untrained policy +0.082 +- 0.035, better in 7/10
-worlds; to Greedy +0.405 +- 0.091, 10/10), still 0.08 below the random-distribution built-ins
-(about 1.055). The learning curve was still rising (mean episode reward -0.186 -> -0.081 over
-400k steps), hence the longer run above.
+Smoke result on the laptop (one seed, consumer setting, 400k steps, 10 paired evaluation worlds of
+50 days): the trained consumer policy scored 0.987 +- 0.012 (sem). Paired differences: +0.062 +- 0.029
+to the untrained policy with the same managers (better in 8/10 worlds), +0.322 +- 0.083 to Greedy
+(9/10), and -0.075 +- 0.013 to the random-distribution built-ins (about 1.06; 0/10). The learning
+curve (mean episode reward -0.116 -> -0.035 over 400k steps) was still improving, hence the
+longer run above.
 
 ## Outputs (in `--out`)
 
