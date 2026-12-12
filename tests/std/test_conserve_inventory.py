@@ -73,3 +73,35 @@ def test_price_range_anchor_catalog_keeps_range_fixed():
             assert (issue.min_value, issue.max_value) == (lo, hi)
     with pytest.raises(ValueError):
         _world(5, price_range_anchor="bogus")
+
+
+def test_idle_line_cost_default_is_unchanged():
+    w1 = _world(6)
+    w1.run()
+    w2 = _world(6, idle_line_cost=0.0)
+    w2.run()
+    assert w1.scores() == pytest.approx(w2.scores())
+
+
+def test_idle_line_cost_charges_idle_lines():
+    from scml.std.agents.nothing import StdDoNothingAgent
+
+    random.seed(8)
+    np.random.seed(8)
+    cfg = SCML2024StdWorld.generate(
+        agent_types=[GreedyStdAgent, GreedyStdAgent, StdDoNothingAgent, GreedyStdAgent, GreedyStdAgent, GreedyStdAgent],
+        agent_processes=[0, 0, 1, 1, 2, 2],
+        n_processes=3,
+        n_steps=10,
+        random_agent_types=False,
+    )
+    w = SCML2024StdWorld(**cfg, idle_line_cost=0.01)
+    w.run()
+    idle = [a for a in w.agent_profiles if w.agents[a].type_name.endswith("DoNothingAgent")]
+    assert len(idle) == 1
+    aid = idle[0]
+    profile = w.agent_profiles[aid]
+    expected = 1 - w.n_steps * profile.n_lines * 0.01 * float(w.catalog_prices[profile.output_product]) / w.initial_balances[aid]
+    assert w.scores()[aid] == pytest.approx(expected)
+    with pytest.raises(ValueError):
+        _world(6, idle_line_cost=-1)
