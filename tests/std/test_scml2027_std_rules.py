@@ -20,7 +20,6 @@ from scml.std.world import (
 )
 
 EXPECTED_WORLD_RULES = {
-    "conserve_inventory": True,
     "price_range_anchor": "catalog",
     "price_range_fraction": 0.25,
     "idle_line_cost": 0.2,
@@ -43,7 +42,7 @@ def test_2027_world_applies_its_rules_even_when_passed_others():
     _seed()
     cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5)
     assert cfg["info"]["cap_exogenous_quantities"] is True
-    cfg |= {"conserve_inventory": False, "price_range_fraction": 0.1, "idle_line_cost": 0.0}
+    cfg |= {"price_range_fraction": 0.1, "idle_line_cost": 0.0, "private_scoring_ufun": False}
     world = SCML2027StdWorld(**cfg)
     for k, v in EXPECTED_WORLD_RULES.items():
         assert getattr(world, k) == v, k
@@ -60,7 +59,7 @@ def test_2027_generate_default_can_be_overridden():
 def test_earlier_years_keep_the_2024_rules(cls):
     _seed()
     world = cls(**cls.generate(agent_types=[GreedyStdAgent], n_steps=5))
-    assert not world.conserve_inventory
+    assert world.conserve_inventory  # a bug fix, not a 2027 rule: on in every year
     assert world.price_range_anchor == "trading"
     assert world.idle_line_cost == 0.0
     assert world.price_range_fraction == pytest.approx(0.1)

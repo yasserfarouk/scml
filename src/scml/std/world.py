@@ -56,17 +56,17 @@ class StdWorld(SCMLBaseWorld):
         one_time_per_negotiation=STD_DEFAULT_PARAMS["one_time_per_negotiation"],
         perishable=STD_DEFAULT_PARAMS["perishable"],
         quantity_multiplier=STD_DEFAULT_PARAMS["quantity_multiplier"],
-        conserve_inventory: bool = False,
+        conserve_inventory: bool = True,
         price_range_anchor: str = "trading",
         idle_line_cost: float = 0.0,
         **kwargs,
     ):
         """
         Args:
-            conserve_inventory: If `True`, input units taken from storage for production are removed from
-                                the inventory (stock is conserved). The default (`False`) keeps the SCML 2024
-                                behaviour in which the input inventory only grows: units produced from stock
-                                are never removed from it.
+            conserve_inventory: If `True` (default), input units taken from storage for production are removed
+                                from the inventory, as the rules always required. `False` only reproduces results
+                                of the old, buggy simulator, in which the input inventory never went down: units
+                                produced from stock were never removed from it.
             price_range_anchor: The price around which the negotiated unit-price range
                                 (+-`price_range_fraction`) is built. "trading" (default, SCML 2024 behaviour)
                                 uses the current trading price, so the range drifts with past agreements;
@@ -197,8 +197,6 @@ class SCML2026StdWorld(SCML2025StdWorld):
 
 
 SCML2027_STD_WORLD_RULES: dict[str, Any] = {
-    # input units used in production leave the stock (2024: the stock only grew, so one purchase fed production forever)
-    "conserve_inventory": True,
     # the unit-price range is fixed around the catalog price (2024: around the trading price, which ratcheted down)
     "price_range_anchor": "catalog",
     # +-25% around the catalog price: about 12 negotiable prices instead of about 5
