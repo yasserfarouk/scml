@@ -31,6 +31,7 @@ from scml.std.world import (
 )
 
 __all__ = [
+    "DefaultAgentsStd2027",
     "BaseStdContext",
     "GeneralStdContext",
     "FixedPartnerNumbersStdContext",
@@ -86,6 +87,10 @@ DefaultAgentsStd = (
     RandomStdAgent,
     SyncRandomStdAgent,
 )
+
+# SCML 2027 std: only the greedy agent as background (the random agents went bankrupt, dragged prices down and
+# delivered goods they never produced). Year-2027 std contexts use it instead of `DefaultAgentsStd`.
+DefaultAgentsStd2027 = (GreedyStdAgent,)
 
 
 @define

@@ -104,3 +104,31 @@ def test_2027_tournament_defaults_use_greedy_background_and_20_configs():
     configs = utils.anac2027_config_generator_std(n_competitors=2, n_agents_per_competitor=1, n_steps=5)
     background = {t for c in configs for t in c["world_params"]["agent_types"] if t is not None}
     assert background == {get_full_type_name(GreedyStdAgent)}
+
+
+@pytest.mark.parametrize("context_name", ["ANACStdContext", "SupplierStdContext", "ConsumerStdContext", "MiddleManStdContext"])
+def test_2027_std_contexts_use_the_2027_background_agents(context_name):
+    import scml.std.context as ctx
+    import scml.utils as utils
+    from scml.std.agents import RandomStdAgent
+
+    cls = getattr(ctx, context_name)
+    assert tuple(cls(year=2027).non_competitors) == utils.DefaultAgentsStd2027 == (GreedyStdAgent,)
+    assert tuple(cls(year=2024).non_competitors) == utils.DefaultAgentsStd2024
+    assert tuple(cls(year=2027, non_competitors=(RandomStdAgent,)).non_competitors) == (RandomStdAgent,)
+
+
+def test_2027_std_context_worlds_have_only_greedy_background():
+    from scml.oneshot.world import is_system_agent
+
+    _seed(1)
+    context = ANACStdContext(year=2027)
+    world, agents = context.generate()
+    mine = {a.id for a in agents}
+    background = {
+        type(a._obj if hasattr(a, "_obj") else a).__name__
+        for aid, a in world.agents.items()
+        if aid not in mine and not is_system_agent(aid)
+    }
+    assert background == {"GreedyStdAgent"}
+    assert context.is_valid_world(world, agent_ids=tuple(mine))
