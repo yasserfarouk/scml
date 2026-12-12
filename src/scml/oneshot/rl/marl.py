@@ -55,6 +55,7 @@ __all__ = [
     "Policy",
     "make_marl_context",
     "make_marl_env",
+    "is_std_context",
     "PettingZooParallelEnv",
     "as_pettingzoo",
     "make_sb3_vec_env",
@@ -82,7 +83,7 @@ def _missing(package: str, what: str) -> ImportError:
 
 
 def make_marl_context(
-    n_agents: int = 4, year: int = 2027, context_type: type[BaseContext] = ANACOneShotContext, **kwargs: Any
+    n_agents: int = 4, year: int = 2027, context_type: type[BaseContext] | None = None, track: str = "oneshot", **kwargs: Any
 ) -> BaseContext:
     """
     A context generating worlds with `n_agents` controlled factories (placeholders).
@@ -90,7 +91,9 @@ def make_marl_context(
     Args:
         n_agents: Number of controlled factories per world.
         year: Competition year. From 2027 on worlds have a single price per negotiation.
-        context_type: The context type (default: `ANACOneShotContext`, i.e. competition-like worlds).
+        context_type: The context type (default: `ANACOneShotContext`, or `ANACStdContext` for the std track,
+                      i.e. competition-like worlds).
+        track: ``oneshot`` or ``std``.
         **kwargs: Passed to the context (e.g. ``n_steps=20`` for shorter training episodes,
                   ``placeholder_levels=(0, 1)`` to fix the level of each controlled factory).
 
@@ -100,12 +103,38 @@ def make_marl_context(
     """
     if n_agents < 1:
         raise ValueError(f"n_agents must be at least 1 (got {n_agents})")
+    if track not in ("oneshot", "std"):
+        raise ValueError(f"Unknown track {track}: use oneshot or std")
+    if track == "std":
+        from scml.std.agents.nothing import StdPlaceholder
+        from scml.std.context import ANACStdContext
+
+        kwargs.setdefault("placeholder_types", (StdPlaceholder,) * n_agents)
+        if len(kwargs["placeholder_types"]) != n_agents:
+            raise ValueError(f"Got {len(kwargs['placeholder_types'])} placeholder_types for {n_agents=}")
+        return (context_type or ANACStdContext)(year=year, **kwargs)  # type: ignore[call-arg]
+    context_type = context_type or ANACOneShotContext
     kwargs.setdefault("placeholder_types", (Placeholder,) * n_agents)
     if len(kwargs["placeholder_types"]) != n_agents:
         raise ValueError(f"Got {len(kwargs['placeholder_types'])} placeholder_types for {n_agents=}")
     if year >= 2027:
         return make_single_price_context(context_type, year=year, **kwargs)
     return context_type(year=year, **kwargs)  # type: ignore[call-arg]
+
+
+def is_std_context(context: BaseContext) -> bool:
+    """Whether the context generates standard-track worlds."""
+    world_type = getattr(context, "world_type", None)
+    return world_type is not None and world_type.__module__.startswith("scml.std")
+
+
+def _default_managers(context: BaseContext, obs_params: dict[str, Any], action_params: dict[str, Any]):
+    if is_std_context(context):
+        from scml.std.rl import FlexibleActionManager as StdActionManager
+        from scml.std.rl import FlexibleObservationManager as StdObservationManager
+
+        return StdObservationManager(context=context, **obs_params), StdActionManager(context=context, **action_params)
+    return make_observation_manager(context, **obs_params), make_action_manager(context, **action_params)
 
 
 def make_marl_env(
@@ -118,6 +147,7 @@ def make_marl_env(
     observation_manager_params: dict[str, Any] | None = None,
     action_manager_params: dict[str, Any] | None = None,
     check_context: bool = True,
+    track: str = "oneshot",
     **context_params: Any,
 ) -> OneShotMAEnv:
     """
@@ -135,6 +165,8 @@ def make_marl_env(
         action_manager: Any action manager, or a callable creating one from the context. Default: `make_action_manager`.
         observation_manager_params: Extra parameters of the default observation manager.
         action_manager_params: Extra parameters of the default action manager.
+        track: ``oneshot`` (default) or ``std`` (only used if `context` is `None`). The track of an explicit
+               context is read from its world type; std worlds use `StdMAEnv` and the std flexible managers.
         check_context: Check that the managers' context covers the environment's context. Pass `False` for
                        managers whose context is broader than any generated context (e.g. deployment managers).
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
@@ -150,20 +182,28 @@ def make_marl_env(
           contain only placeholders (number of placeholders == number of factories).
     """
     if context is None:
-        context = make_marl_context(n_agents, year, **context_params)
+        context = make_marl_context(n_agents, year, track=track, **context_params)
     elif context_params:
         raise ValueError(f"Context parameters {sorted(context_params)} cannot be used with an explicit context")
+    default_obs, default_action = None, None
+    if observation_manager is None or action_manager is None:
+        default_obs, default_action = _default_managers(context, observation_manager_params or {}, action_manager_params or {})
     if observation_manager is None:
-        observation_manager = make_observation_manager(context, **(observation_manager_params or {}))
+        observation_manager = default_obs
     elif not isinstance(observation_manager, ObservationManager):
         observation_manager = observation_manager(context)
     if action_manager is None:
-        action_manager = make_action_manager(context, **(action_manager_params or {}))
+        action_manager = default_action
     elif not isinstance(action_manager, ActionManager):
         action_manager = action_manager(context)
-    return OneShotMAEnv(
-        action_managers=action_manager,
-        observation_managers=observation_manager,
+    env_type = OneShotMAEnv
+    if is_std_context(context):
+        from scml.std.rl.multi_env import StdMAEnv
+
+        env_type = StdMAEnv
+    return env_type(
+        action_managers=action_manager,  # type: ignore[arg-type]
+        observation_managers=observation_manager,  # type: ignore[arg-type]
         reward_functions=reward_function,
         context=context,
         check_context=check_context,
@@ -472,8 +512,8 @@ def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
     return True, ""
 
 
-def _is_valid_world_for_deployment(self, world, raise_on_failure=False, warn_on_failure=False, types=None) -> bool:
-    _ = types
+def _is_valid_world_for_deployment(self, world, raise_on_failure=False, warn_on_failure=False, types=None, **kwargs) -> bool:
+    _ = types, kwargs  # any agent types; the structure checked is the same for every agent (e.g. ``agent_ids``)
     ok, reason = _structurally_valid(self, world)
     if not ok and raise_on_failure:
         raise AssertionError(reason)
@@ -535,8 +575,9 @@ def rl_agent_params(
 
     Args:
         model: A stable-baselines3 model (anything with ``predict``) or a `Policy` callable.
-        context: The training context (default: 2027 competition worlds). The managers are those of
-                 `make_marl_env` (`make_observation_manager` / `make_action_manager`) built on
+        context: The training context (default: 2027 OneShot competition worlds; pass the std training context
+                 for std policies and run them in a `StdRLAgent`). The managers are the defaults of
+                 `make_marl_env` built on
                  ``deployment_context(context)`` so that the model is used in any world (any agent types and
                  number of days) instead of falling back. Pass `observation_managers` / `action_managers`
                  yourself to `OneShotRLAgent` if you trained with other managers.
@@ -551,11 +592,8 @@ def rl_agent_params(
     if context is None:
         context = make_single_price_context(ANACOneShotContext)
     deploy = deployment_context(context)
-    params: dict[str, Any] = {
-        "models": [policy],
-        "observation_managers": [make_observation_manager(deploy)],
-        "action_managers": [make_action_manager(deploy)],
-    }
+    obs_manager, action_manager = _default_managers(deploy, {}, {})
+    params: dict[str, Any] = {"models": [policy], "observation_managers": [obs_manager], "action_managers": [action_manager]}
     if fallback_type is not None:
         params["fallback_type"] = fallback_type
     return params
@@ -567,6 +605,7 @@ def evaluate_single_factory(
     context: BaseContext | None = None,
     seed: int = 0,
     n_steps: int | tuple[int, int] | None = None,
+    track: str = "oneshot",
 ) -> dict[str, dict[str, Any]]:
     """
     Puts each candidate in ONE factory of the same normal worlds and compares their scores.
@@ -582,6 +621,7 @@ def evaluate_single_factory(
                  ``non_competitors``.
         seed: Base seed.
         n_steps: Overrides the number of days of the default context.
+        track: ``oneshot`` or ``std`` (default context only; RL parameters run in a `StdRLAgent` in std worlds).
 
     Returns:
         For each candidate: ``scores`` (one per world), ``mean``, ``std`` and ``fallbacks`` (worlds in which an
@@ -589,13 +629,23 @@ def evaluate_single_factory(
     """
     if context is None:
         kw: dict[str, Any] = {} if n_steps is None else {"n_steps": n_steps}
-        context = make_single_price_context(ANACOneShotContext, **kw)
+        if track == "std":
+            from scml.std.context import ANACStdContext
+
+            context = ANACStdContext(year=2027, **kw)
+        else:
+            context = make_single_price_context(ANACOneShotContext, **kw)
+    rl_type = OneShotRLAgent
+    if is_std_context(context):
+        from scml.std.rl import StdRLAgent
+
+        rl_type = StdRLAgent
     if len(context.placeholder_types) != 1:  # type: ignore[attr-defined]
         raise ValueError("The evaluation context must have exactly one placeholder (the evaluated factory)")
     results: dict[str, dict[str, Any]] = {}
     for name, candidate in candidates.items():
         if isinstance(candidate, dict):
-            atype, params = OneShotRLAgent, candidate
+            atype, params = rl_type, candidate
         elif isinstance(candidate, tuple):
             atype, params = candidate
         else:
