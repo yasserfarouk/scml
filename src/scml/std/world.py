@@ -54,8 +54,17 @@ class StdWorld(SCMLBaseWorld):
         one_time_per_negotiation=STD_DEFAULT_PARAMS["one_time_per_negotiation"],
         perishable=STD_DEFAULT_PARAMS["perishable"],
         quantity_multiplier=STD_DEFAULT_PARAMS["quantity_multiplier"],
+        conserve_inventory: bool = False,
         **kwargs,
     ):
+        """
+        Args:
+            conserve_inventory: If `True`, input units taken from storage for production are removed from
+                                the inventory (stock is conserved). The default (`False`) keeps the SCML 2024
+                                behaviour in which the input inventory only grows: units produced from stock
+                                are never removed from it.
+        """
+        self.conserve_inventory = conserve_inventory
         super().__init__(
             *args,
             price_range_fraction=price_range_fraction,  # type: ignore
@@ -67,6 +76,23 @@ class StdWorld(SCMLBaseWorld):
             wide_price_range=wide_price_range,  # type: ignore
             **kwargs,
         )
+        self.bulletin_board.record("settings", self.conserve_inventory, "conserve_inventory")
+        if self.info is not None:
+            self.info["conserve_inventory"] = self.conserve_inventory
+
+    def simulation_step(self, stage=0):
+        if stage == 0 or self.perishable or not self.conserve_inventory:
+            return super().simulation_step(stage)
+        before = {aid: self._inventory_input[aid] for aid in self.agent_profiles}
+        bought = {aid: self._input_quantity[aid] for aid in self.agent_profiles}
+        result = super().simulation_step(stage)
+        for aid, profile in self.agent_profiles.items():
+            if not self.penalize_bankrupt_for_future_contracts and self.is_bankrupt[aid]:
+                continue
+            producible = int(round(self._productivity[aid] * profile.n_lines))
+            # stock at the end of the day = stock at its start + what was received - what was used in production
+            self._inventory_input[aid] = max(0, before[aid] + bought[aid] - producible)
+        return result
 
     @classmethod
     def generate(
