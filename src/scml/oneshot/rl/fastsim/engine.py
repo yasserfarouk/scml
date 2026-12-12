@@ -94,6 +94,7 @@ class FastSim:
         self._betas_sum = m.catalog_quantities.astype(float).copy()
         self.sold = np.zeros(n, dtype=np.int64)
         self.bought = np.zeros(n, dtype=np.int64)
+        self.n_agreements = 0
         self.partners: list[FastPartner | None] = [None] * n
         for i in range(n):
             if i == self.rl_index:
@@ -197,6 +198,7 @@ class FastSim:
         for product in range(1, m.n_products):
             self.issues[product] = self._make_issues(product)
         self._product = 1
+        self.exogenous_summary = [(a, b) for a, b in m.exogenous_summary[self.day]] if m.publish_exogenous_summary else []
         self._os = make_os(self.issues[1])
         self._v = int(self.issues[1][2].min_value)
         self._qmin, self._qmax = m.quantity_range
@@ -240,6 +242,7 @@ class FastSim:
         q = int(outcome[0])
         self._running[k] = False
         self._agreement[k] = outcome
+        self.n_agreements += 1
         self.bought[b] += q
         self.sold[s] += q
         self._contracts[b].append((q, outcome[2], False))
@@ -281,18 +284,21 @@ class FastSim:
             # any other response (e.g. NO_RESPONSE) ends the negotiation (end_on_no_response)
             self._running[k] = False
 
-    def _move(self, i: int, first: bool) -> Generator[str, Any, None]:
+    def _rl_move(self, i: int, first: bool) -> Generator[str, Any, None]:
         negs = [k for k in self._negs_of[i] if self._running[k]]
         if not negs:
             return
-        if i == self.rl_index:
-            if first:
-                # only the first negotiation of the agent was started when its first proposals are asked for
-                self._started[negs[0]] = True
-            responses = yield ("propose" if first else "respond")
-            if first:
-                responses = {pid: (None if r is None or r.response == END else r.outcome) for pid, r in (responses or {}).items()}
-            self._apply(i, negs, responses or {}, first)
+        if first:
+            # only the first negotiation of the agent was started when its first proposals are asked for
+            self._started[negs[0]] = True
+        responses = yield ("propose" if first else "respond")
+        if first:
+            responses = {pid: (None if r is None or r.response == END else r.outcome) for pid, r in (responses or {}).items()}
+        self._apply(i, negs, responses or {}, first)
+
+    def _move(self, i: int, first: bool) -> None:
+        negs = [k for k in self._negs_of[i] if self._running[k]]
+        if not negs:
             return
         partner = self.partners[i]
         assert partner is not None
@@ -312,12 +318,22 @@ class FastSim:
         m = self.market
         while self.day < m.n_steps:
             self._begin_day()
+            rl = self.rl_index
+            running = self._running
             for r in range(m.neg_n_steps):
+                if not any(running):
+                    break
                 self.round = r
                 for b in self._buyers:
-                    yield from self._move(b, first=r == 0)
+                    if b == rl:
+                        yield from self._rl_move(b, first=r == 0)
+                    else:
+                        self._move(b, first=r == 0)
                 for s in self._sellers:
-                    yield from self._move(s, first=False)
+                    if s == rl:
+                        yield from self._rl_move(s, first=False)
+                    else:
+                        self._move(s, first=False)
             self.round = m.neg_n_steps - 1
             for k in range(len(self._running)):
                 self._running[k] = False
