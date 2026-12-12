@@ -171,6 +171,56 @@ ONESHOT_YEAR_WORLDS: dict[int, type[SCMLBaseWorld]] = {
 """The OneShot world type of every ANAC year (used by year-specific contexts)."""
 
 
+def _rule_groups() -> list[tuple[type[SCMLBaseWorld], ...]]:
+    from scml.std.world import SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld, SCML2027StdWorld
+
+    return [
+        (SCML2021OneShotWorld, SCML2022OneShotWorld),
+        (SCML2023OneShotWorld,),
+        (SCML2024OneShotWorld, SCML2025OneShotWorld, SCML2026OneShotWorld),
+        (SCML2027OneShotWorld,),
+        (SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld, SCML2027StdWorld),
+    ]
+
+
+def rule_group(world_type: type[SCMLBaseWorld]) -> tuple[type[SCMLBaseWorld], ...] | None:
+    """
+    The ANAC year world classes that have the same rules as `world_type`.
+
+    Remarks:
+        - The year of `world_type` is that of the closest ANAC year class among its bases (so a subclass of
+          `SCML2027OneShotWorld` is a 2027 world even though `SCML2027OneShotWorld` derives from the 2026 world).
+        - Same-rule years: OneShot 2021-2022, 2023, 2024-2026 and 2027; std 2024-2027.
+        - ``None`` if `world_type` has no ANAC year class among its bases.
+    """
+    groups = _rule_groups()
+    year_classes = {cls: g for g in groups for cls in g}
+    for cls in world_type.__mro__:
+        if cls in year_classes:
+            return year_classes[cls]
+    return None
+
+
+def world_type_matches(expected: type[SCMLBaseWorld], world_type: type[SCMLBaseWorld], same_year_rules: bool) -> bool:
+    """
+    Checks that worlds of `world_type` are acceptable for a context generating `expected` worlds.
+
+    Args:
+        expected: The context's world type.
+        world_type: The world type to check.
+        same_year_rules: If ``True`` (contexts made for an ANAC year), `world_type` must have the rules of the
+                         year of `expected` (see `rule_group`), e.g. a 2024 context rejects 2027 worlds although
+                         `SCML2027OneShotWorld` derives from the 2024 world. Otherwise any subclass of `expected` is
+                         acceptable.
+    """
+    if not same_year_rules:
+        return issubclass(world_type, expected)
+    group = rule_group(expected)
+    if group is None:
+        return issubclass(world_type, expected)
+    return rule_group(world_type) == group
+
+
 def year_generate_defaults(world_type: type[SCMLBaseWorld], n_processes: Any = 2) -> dict[str, Any]:
     """
     The world-generation parameters that differ from the 2024 defaults for worlds of `world_type`.
@@ -1552,10 +1602,10 @@ class GeneralContext(BaseContext):
         ):
             return False
         if _not(
-            isinstance(world, self.world_type),
+            world_type_matches(self.world_type, type(world), getattr(self, "year", None) is not None),
             raise_on_failure,
             warn_on_failure,
-            "not isinstance(world, self.world_type)",
+            f"world type {type(world).__name__} does not match {self.world_type.__name__}",
         ):
             return False
         if types:
@@ -1649,7 +1699,7 @@ class GeneralContext(BaseContext):
             return False
         if context.exogenous_generation_method != self.exogenous_generation_method:
             return False
-        if not issubclass(context.world_type, self.world_type):
+        if not world_type_matches(self.world_type, context.world_type, getattr(self, "year", None) is not None):
             return False
         return isinclass(list(context.non_competitors), list(self.non_competitors))
 

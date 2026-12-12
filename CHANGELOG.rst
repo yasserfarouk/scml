@@ -4,6 +4,12 @@ Changelog
 Unreleased
 ----------
 
+* Contexts made for an ANAC year (``ANACOneShotContext``, ``ANACStdContext``, the limited-partner, supplier and consumer
+  contexts) accept only worlds and contexts of years with the same rules (OneShot 2021-2022, 2023, 2024-2026, 2027;
+  std 2024-2027): a model trained in a 2024 context no longer runs in a single-price 2027 world, or the reverse (it
+  falls back). They used ``isinstance``/``issubclass``, so a 2024 context accepted 2027 worlds and a 2026 context did
+  not contain a 2024 one. Contexts given only a ``world_type`` keep accepting its subclasses. New helpers:
+  ``rule_group`` and ``world_type_matches`` in ``scml.oneshot.context``.
 * bugfix: std RL contexts now generate proper (non-perishable) std worlds: ``LimitedPartnerNumbersStdContext`` and the
   ``Supplier*StdContext``/``Consumer*StdContext`` contexts generated OneShot worlds (and the supplier/consumer ones
   ignored their level and partner numbers), ``FixedPartnerNumbersStdContext`` (``StdEnv``'s default) and
