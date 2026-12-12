@@ -1,0 +1,136 @@
+"""
+`FastOneShotEnv`: a gymnasium environment for single-price (SCML 2027) OneShot worlds backed by `FastSim`.
+
+One environment step is one decision of the RL agent, made at the same points a deployed `OneShotRLAgent` makes
+it in a competition world (one per negotiation round while it has running negotiations), with the same
+observation and action managers. A policy trained here is deployed unchanged with `OneShotRLAgent` and the same
+managers (the defaults of `default_single_price_managers` when none are given).
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+
+from scml.oneshot.context import ANACOneShotContext
+from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
+from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
+
+from .engine import FastSim
+from .market import FastMarket
+
+__all__ = ["FastOneShotEnv"]
+
+
+class FastOneShotEnv(gym.Env):
+    """
+    A fast gymnasium environment for single-price OneShot worlds (see the module docstring).
+
+    Args:
+        action_manager: Decodes actions (default: `make_action_manager(context)`, the price-free manager).
+        observation_manager: Encodes observations (default: `make_observation_manager(context)`).
+        reward_function: The reward (default: the change of the agent's score, as `OneShotEnv`).
+        context: A single-price context generating the worlds (default: ``make_single_price_context(ANACOneShotContext)``).
+        max_regenerations: How many worlds to generate at `reset` to find one in which the RL agent has to
+                           decide at least once.
+        render_mode: Unused (for gymnasium compatibility).
+
+    Remarks:
+        - Differences from `OneShotEnv` (both by design, to match a deployed agent): the observation of a day
+          already includes the partners' offers when the partners move first, the last day is played, and the
+          offer history is empty at the start of an episode.
+        - The partners are fast ports of the context's partner agents (see `scml.oneshot.rl.fastsim.partners`);
+          a context with other partner types raises `ValueError` at `reset`.
+        - There is no negmas world, so `OneShotEnv`'s ``sync_calls`` and per-step logging options do not apply.
+        - `reset(seed=...)` seeds python's and numpy's global generators, which world generation and the
+          partner agents use (as in real worlds).
+    """
+
+    metadata = {"render_modes": []}
+
+    def __init__(
+        self,
+        action_manager: ActionManager | None = None,
+        observation_manager: ObservationManager | None = None,
+        reward_function: RewardFunction | None = None,
+        context=None,
+        max_regenerations: int = 100,
+        render_mode=None,
+    ):
+        if context is None:
+            context = make_single_price_context(ANACOneShotContext)
+        if not is_single_price_context(context):
+            raise ValueError("FastOneShotEnv simulates single-price worlds only: use make_single_price_context()")
+        self._context = context
+        self._action_manager = action_manager if action_manager is not None else make_action_manager(context)
+        self._obs_manager = observation_manager if observation_manager is not None else make_observation_manager(context)
+        self._reward_function = reward_function if reward_function is not None else DefaultRewardFunction()
+        self._max_regenerations = max_regenerations
+        self.render_mode = render_mode
+        self.action_space = self._action_manager.make_space()
+        self.observation_space = self._obs_manager.make_space()
+        self._sim: FastSim | None = None
+        self._obs: np.ndarray | None = None
+
+    @property
+    def sim(self) -> FastSim | None:
+        """The current simulation (None before the first reset)."""
+        return self._sim
+
+    @property
+    def context(self):
+        return self._context
+
+    def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
+        super().reset(seed=seed, options=options)
+        if seed is not None:
+            random.seed(seed)
+            np.random.seed(seed)
+        for _ in range(self._max_regenerations):
+            market = FastMarket.from_context(self._context)
+            if market.rl_index is None:
+                raise ValueError("The context has no placeholder agent for the RL policy")
+            sim = FastSim(market)
+            sim.reset()
+            if sim.needs_action:
+                break
+        else:
+            raise RuntimeError(f"No generated world needed a decision of the RL agent in {self._max_regenerations} tries")
+        self._sim = sim
+        awi = sim.rl_awi
+        # clears the offer history (a deployed agent starts each world without one)
+        obs = self._obs_manager.make_first_observation(awi)  # type: ignore[arg-type]
+        self._obs = obs
+        return obs, self._info()
+
+    def step(self, action):
+        sim = self._sim
+        if sim is None or sim.done:
+            raise RuntimeError("Call reset() first")
+        awi = sim.rl_awi
+        before = self._reward_function.before_action(awi)  # type: ignore[arg-type]
+        responses = self._action_manager.decode(awi, action)  # type: ignore[arg-type]
+        sim.act(responses)
+        reward = self._reward_function(awi, responses, before)  # type: ignore[arg-type]
+        terminated = sim.done
+        if not terminated:
+            self._obs = self._obs_manager.encode(awi)  # type: ignore[arg-type]
+        return self._obs, reward, terminated, False, self._info()
+
+    def _info(self) -> dict[str, Any]:
+        sim = self._sim
+        if sim is None:
+            return {}
+        return {"day": sim.day, "round": sim.round, "score": sim.score(sim.rl_index) if sim.rl_index is not None else None}
+
+    def render(self):
+        return None
+
+    def close(self):
+        self._sim = None

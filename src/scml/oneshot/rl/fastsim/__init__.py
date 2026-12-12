@@ -6,12 +6,14 @@ See `engine` for the rules it implements and `tests/rl/test_fastsim.py` for its 
 
 from .awi import FastAWI
 from .engine import FastSim
+from .env import FastOneShotEnv
 from .market import FastMarket, day_utility
 from .partners import FAST_PARTNERS, FastGreedy, FastPartner, FastSyncRandom, make_fast_partner
 
 __all__ = [
     "FastAWI",
     "FastSim",
+    "FastOneShotEnv",
     "FastMarket",
     "day_utility",
     "FAST_PARTNERS",
