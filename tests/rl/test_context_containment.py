@@ -15,6 +15,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from scml.common import isin, isinfloat
+from scml.oneshot.agents import GreedyOneShotAgent, RandDistOneShotAgent
 from scml.oneshot.context import (
     ANACOneShotContext,
     BalancedConsumerContext,
@@ -27,6 +28,7 @@ from scml.oneshot.context import (
     WeakSupplierContext,
 )
 from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv
+from scml.oneshot.world import SCML2024OneShotWorld, SCML2025OneShotWorld, SCML2027OneShotWorld
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +84,61 @@ def test_contains_context_checks_world_types():
     assert not ANACOneShotContext(year=2027).contains_context(ANACOneShotContext(year=2024))
 
 
+@pytest.mark.parametrize(
+    "outer,inner,expected",
+    [
+        (2024, 2027, False),  # 2027 worlds have one price per product: a 2024 model must not run there
+        (2027, 2024, False),
+        (2024, 2025, True),  # 2024, 2025 and 2026 share their rules
+        (2026, 2024, True),
+        (2023, 2024, False),
+        (2027, 2027, True),
+    ],
+)
+def test_year_contexts_contain_only_contexts_with_the_same_rules(outer, inner, expected):
+    assert ANACOneShotContext(year=outer).contains_context(ANACOneShotContext(year=inner)) is expected
+    assert SupplierContext(year=outer).contains_context(SupplierContext(year=inner)) is expected
+
+
+class My2027World(SCML2027OneShotWorld):
+    pass
+
+
+@pytest.mark.parametrize(
+    "year,world_type,expected",
+    [
+        (2024, SCML2027OneShotWorld, False),
+        (2024, SCML2025OneShotWorld, True),
+        (2027, SCML2024OneShotWorld, False),
+        (2027, My2027World, True),
+    ],
+)
+def test_year_contexts_accept_only_worlds_with_the_same_rules(year, world_type, expected):
+    random.seed(0)
+    np.random.seed(0)
+    world = world_type(**world_type.generate([GreedyOneShotAgent, RandDistOneShotAgent], n_steps=30))
+    ids = (world.agents[next(iter(world.agents))].id,)
+    assert ANACOneShotContext(year=year).is_valid_world(world, agent_ids=ids) is expected
+
+
+def test_year_agnostic_contexts_accept_subclass_worlds():
+    """A context given a world type (no year) keeps accepting any subclass of it."""
+    outer, inner = GeneralContext(world_type=SCML2024OneShotWorld), GeneralContext(world_type=SCML2027OneShotWorld)
+    assert outer.contains_context(inner)
+    random.seed(0)
+    np.random.seed(0)
+    world, agents = inner.generate()
+    assert type(world) is SCML2027OneShotWorld
+    assert outer.is_valid_world(world, agent_ids=(agents[0].id,))
+
+
+def test_std_year_contexts_share_the_std_rules():
+    from scml.std.context import ANACStdContext
+
+    assert ANACStdContext(year=2024).contains_context(ANACStdContext(year=2027))
+    assert not ANACOneShotContext(year=2024).contains_context(ANACStdContext(year=2024))
+
+
 CONTEXTS = [
     GeneralContext,
     ANACOneShotContext,
@@ -123,3 +180,19 @@ def test_env_rejects_managers_that_cannot_handle_its_worlds():
         _env(ANACOneShotContext(), SupplierContext())
     with pytest.raises(AssertionError):
         _env(ConsumerContext(), SupplierContext())
+
+
+def test_year_check_does_not_depend_on_world_profiles():
+    """A 2024 context with the 2027 world profile still rejects 2027 worlds (the price rules differ)."""
+    profile = ANACOneShotContext(year=2027)
+    fields = {
+        k: getattr(profile, k)
+        for k in ("production_costs", "shortfall_penalty", "shortfall_penalty_dev", "disposal_cost", "disposal_cost_dev", "profit_means")
+    }
+    old = ANACOneShotContext(year=2024, **fields)
+    assert not old.contains_context(profile)
+    random.seed(0)
+    np.random.seed(0)
+    world, agents = profile.generate()
+    assert not old.is_valid_world(world, agent_ids=(agents[0].id,))
+    assert profile.is_valid_world(world, agent_ids=(agents[0].id,))
