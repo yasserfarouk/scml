@@ -657,9 +657,9 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         elif len(agent_params) == 1:
             a = copy.copy(agent_params[0])
             agent_params = []
-            for _i, _ in enumerate(default_names):
+            for default_name in default_names:
                 b = copy.deepcopy(a)
-                b["name"] = name
+                b["name"] = default_name
                 agent_params.append(b)
         else:
             if agent_name_reveals_type or agent_name_reveals_position:
