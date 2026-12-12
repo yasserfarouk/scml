@@ -9,6 +9,7 @@ Contents
    installation
    usage
    tutorials
+   marl
    faq
 
    .. modules/scmloneshot
