@@ -105,11 +105,12 @@ fixed_vars = {
 
 
 def jobs(n_jobs: float | int) -> int:
+    """Number of parallel jobs: all cores for zero/negative values, a fraction of the cores for a float in (0, 1), else `n_jobs`."""
     if n_jobs <= 0:
         return cpu_count()
-    if n_jobs == 1 and isinstance(n_jobs, int):
-        return 1
-    return int(0.5 + n_jobs * cpu_count())
+    if isinstance(n_jobs, float) and n_jobs < 1:
+        return max(1, int(0.5 + n_jobs * cpu_count()))
+    return int(n_jobs)
 
 
 def get_var_vals(var: str, val: Any) -> dict[str, Any]:
@@ -119,16 +120,51 @@ def get_var_vals(var: str, val: Any) -> dict[str, Any]:
     return dict(zip(var.split(";"), val, strict=False))
 
 
+def _scml_base_world_metrics(world) -> dict[str, Any]:
+    from scml.placement import all_factories_metrics
+
+    return all_factories_metrics(world)
+
+
+def _world_type(world_config: dict[str, Any]):
+    from negmas.helpers import get_class
+
+    world_type = world_config.get("world_type")
+    return SCML2020World if world_type is None else get_class(world_type)
+
+
 def run_config(world_config: dict[str, Any], funcs: list[str]):
-    """Runs a single configuration and returns values of all functions for that configuration"""
-    world = SCML2020World(**SCML2020World.generate(**world_config))
-    results = {}
+    """Runs a single configuration and returns values of all functions for that configuration
+
+    Args:
+        world_config: Parameters passed to the world generator. The optional key `world_type` (a class or its full name,
+                      default `SCML2020World`) selects the world class, so OneShot and Std worlds (e.g.
+                      `SCML2024OneShotWorld`, `SCML2027StdWorld`) can be used and even compared in one experiment.
+        funcs: Names of dependent variables in `dep_vars` (used for `SCML2020World` worlds only). For OneShot/Std
+               worlds the metrics of `scml.placement.all_factories_metrics` are returned instead.
+
+    Remarks:
+        - Keys starting with an underscore (e.g. `_placement`) are labels: they are not passed to the generator but are
+          copied to the results (useful to name conditions such as placements).
+    """
+    from scml.oneshot.world import SCMLBaseWorld
+
+    world_config = dict(world_config)
+    world_type = _world_type(world_config)
+    world_config.pop("world_type", None)
+    labels = {k: world_config.pop(k) for k in list(world_config.keys()) if k.startswith("_")}
+    world = world_type(**world_type.generate(**world_config))
+    is_base = isinstance(world, SCMLBaseWorld)
+    results = dict(labels)
     results["log_folder"] = world.log_folder
     try:
         _start = time.perf_counter()
         world.run()
         _end = time.perf_counter()
-        results.update({func: dep_vars[func](world) for func in funcs})
+        if is_base:
+            results.update(_scml_base_world_metrics(world))
+        else:
+            results.update({func: dep_vars[func](world) for func in funcs})
         results["time"] = _end - _start
         results["time_per_step"] = (_end - _start) / world.n_steps
         results["failed_run"] = False
@@ -136,14 +172,17 @@ def run_config(world_config: dict[str, Any], funcs: list[str]):
     except Exception as e:
         _, _, exc_traceback = sys.exc_info()
         print(f"Exception occurred: {str(e)}\n{traceback.format_tb(exc_traceback)}")
-        results.update({func: float("nan") for func in funcs})
+        if not is_base:
+            results.update({func: float("nan") for func in funcs})
         results["time"] = float("nan")
         results["time_per_step"] = float("nan")
         results["failed_run"] = True
         results["exception"] = str(e)
 
-    results.update(world_config)
-    results.update(world.info)
+    results.update({k: v for k, v in world_config.items() if k not in results})
+    if world_type is not SCML2020World:
+        results["world_type"] = world_type.__name__
+    results.update({k: v for k, v in world.info.items() if k not in results})
     return results
 
 
@@ -227,8 +266,8 @@ def generate_configs_single(
     """
     configs = []
     for val in ind_values:
-        vars_ = get_var_vals(ind_var, val)
-        vars_.update(fixed_vars)
+        vars_ = dict(**fixed_vars)
+        vars_.update(get_var_vals(ind_var, val))
         configs += [vars_] * n_worlds_per_condition
     return configs
 
@@ -255,6 +294,7 @@ def run_config_seeded(seed: int | None, world_config: dict[str, Any], funcs: lis
 
 
 def run_configs(configs: Iterable[dict[str, Any]], n_jobs: int) -> pd.DataFrame:
+    """Runs every config (see `run_config`) serially (`n_jobs == 1`) or in parallel and returns one row per config."""
     configs = list(configs)
     seeds = _task_seeds(len(configs))
     if n_jobs == 1:
@@ -371,18 +411,19 @@ def main(worlds, factorial, variables, name, steps, compact, log, jobs):
         "signing_delay": [0, 1],
     }
 
+    all_vars = dict(ind_vars)
     if variables is not None and variables != "all":
-        variables = ";".split(variables)
+        variables = variables.split(";")
         ind_vars = {k: v for k, v in ind_vars.items() if k in variables}
 
-    untested = list(set(ind_vars.keys()) - set(variables))
+    untested = list(set(all_vars.keys()) - set(ind_vars.keys()))
     for v in untested:
         if ";" in v:
             vs = v.split(";")
-            vals = random.sample(ind_vars[v], 1)[0]
+            vals = random.sample(all_vars[v], 1)[0]
             fixed_vars.update(dict(zip(vs, vals, strict=False)))
             continue
-        fixed_vars[v] = random.sample(ind_vars[v], 1)[0]
+        fixed_vars[v] = random.sample(all_vars[v], 1)[0]
 
     constraints = (
         Constraint(
