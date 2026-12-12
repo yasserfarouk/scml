@@ -126,3 +126,20 @@ def test_template_trains_with_either_simulator(template, mode, simulator):  # no
 def test_template_auto_is_the_default_and_picks_fast(template):  # noqa: F811
     assert template.SIMULATOR == "auto"
     assert type(template.make_env(2, 5)) is FastOneShotMAEnv
+
+
+def test_rl_training_speed_switch_snippet_runs():
+    """Runs the snippet of docs/rl_training_speed.rst that shows the simulator switch."""
+    import re
+    import textwrap
+    from pathlib import Path
+
+    text = (Path(__file__).parents[2] / "docs" / "rl_training_speed.rst").read_text()
+    blocks = [textwrap.dedent(b) for b in re.findall(r"\.\. code:: python\n\n((?:    .*\n|\n)+)", text)]
+    snippets = [b for b in blocks if "make_rl_env" in b]
+    assert len(snippets) == 1
+    namespace: dict = {}
+    exec(snippets[0], namespace)
+    assert type(namespace["env"]) is FastOneShotEnv
+    assert type(namespace["old"]) is OneShotEnv
+    assert type(namespace["multi"]) is FastOneShotMAEnv
