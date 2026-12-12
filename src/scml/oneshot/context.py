@@ -6,6 +6,7 @@ from collections.abc import Iterable, Sequence
 from enum import Enum
 from typing import Any
 
+import attr
 import numpy as np
 from attr import define, field
 from negmas.helpers.strings import unique_name
@@ -22,6 +23,8 @@ from scml.oneshot.agents.rand import (
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.common import is_system_agent
 from scml.oneshot.world import (
+    SCML2027_ONESHOT_GENERATE_RULES,
+    SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS,
     SCML2021OneShotWorld,
     SCML2022OneShotWorld,
     SCML2023OneShotWorld,
@@ -153,6 +156,68 @@ def safemin(x: Iterable | int):
     if isinstance(x, Iterable):
         return min(x)
     return x
+
+
+ONESHOT_YEAR_WORLDS: dict[int, type[SCMLBaseWorld]] = {
+    2027: SCML2027OneShotWorld,
+    2026: SCML2026OneShotWorld,
+    2025: SCML2025OneShotWorld,
+    2024: SCML2024OneShotWorld,
+    2023: SCML2023OneShotWorld,
+    2022: SCML2022OneShotWorld,
+    2021: SCML2021OneShotWorld,
+    2020: SCMLBaseWorld,
+}
+"""The OneShot world type of every ANAC year (used by year-specific contexts)."""
+
+
+def year_generate_defaults(world_type: type[SCMLBaseWorld], n_processes: Any = 2) -> dict[str, Any]:
+    """
+    The world-generation parameters that differ from the 2024 defaults for worlds of `world_type`.
+
+    Remarks:
+        - For SCML 2027 OneShot worlds these are `SCML2027_ONESHOT_GENERATE_RULES` and, for two-level
+          worlds, the per-level `SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS` (what ``SCML2027OneShotWorld.generate``
+          uses by default, i.e. the competition's worlds).
+        - Empty for other world types.
+    """
+    if not issubclass(world_type, SCML2027OneShotWorld):
+        return {}
+    defaults: dict[str, Any] = dict(SCML2027_ONESHOT_GENERATE_RULES)
+    if n_processes == 2 or (isinstance(n_processes, tuple) and tuple(n_processes) == (2, 2)):
+        defaults["profit_means"] = list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS)
+    return defaults
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    try:
+        if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+            return bool(np.array_equal(np.asarray(a), np.asarray(b)))
+        return bool(a == b)
+    except Exception:
+        return False
+
+
+def _apply_year_generate_defaults(context: "BaseContext") -> None:
+    """Replaces the fields a year-specific context left at their (2024) defaults by the year's generation rules.
+
+    Remarks:
+        - Fields given explicitly are kept, except a value equal to the field's (2024) default, which cannot be
+          told apart from an omitted one and is replaced too.
+        - With this, a year-2027 context generates the same worlds as ``SCML2027OneShotWorld.generate``
+          (the competition's worlds) and accepts them.
+    """
+    defaults = year_generate_defaults(context.world_type, getattr(context, "n_processes", 2))
+    if not defaults:
+        return
+    fields = attr.fields_dict(type(context))
+    for name, value in defaults.items():
+        f = fields.get(name)
+        if f is None:
+            continue
+        default = f.default.factory() if isinstance(f.default, attr.Factory) else f.default  # type: ignore[union-attr]
+        if _same_value(getattr(context, name), default):
+            object.__setattr__(context, name, value)
 
 
 class Context(ABC):
@@ -2024,17 +2089,9 @@ class ANACContext(GeneralContext):
         object.__setattr__(
             self,
             "world_type",
-            {
-                2027: SCML2027OneShotWorld,
-                2026: SCML2026OneShotWorld,
-                2025: SCML2025OneShotWorld,
-                2024: SCML2024OneShotWorld,
-                2023: SCML2023OneShotWorld,
-                2022: SCML2022OneShotWorld,
-                2021: SCML2021OneShotWorld,
-                2020: SCMLBaseWorld,
-            }[self.year],
+            ONESHOT_YEAR_WORLDS[self.year],
         )
+        _apply_year_generate_defaults(self)
 
 
 @define
@@ -2049,17 +2106,9 @@ class LimitedPartnerNumbersOneShotContext(LimitedPartnerNumbersContext):
         object.__setattr__(
             self,
             "world_type",
-            {
-                2027: SCML2027OneShotWorld,
-                2026: SCML2026OneShotWorld,
-                2025: SCML2025OneShotWorld,
-                2024: SCML2024OneShotWorld,
-                2023: SCML2023OneShotWorld,
-                2022: SCML2022OneShotWorld,
-                2021: SCML2021OneShotWorld,
-                2020: SCMLBaseWorld,
-            }[self.year],
+            ONESHOT_YEAR_WORLDS[self.year],
         )
+        _apply_year_generate_defaults(self)
 
 
 @define
@@ -2070,17 +2119,9 @@ class ANACOneShotContext(ANACContext):
         object.__setattr__(
             self,
             "world_type",
-            {
-                2027: SCML2027OneShotWorld,
-                2026: SCML2026OneShotWorld,
-                2025: SCML2025OneShotWorld,
-                2024: SCML2024OneShotWorld,
-                2023: SCML2023OneShotWorld,
-                2022: SCML2022OneShotWorld,
-                2021: SCML2021OneShotWorld,
-                2020: SCMLBaseWorld,
-            }[self.year],
+            ONESHOT_YEAR_WORLDS[self.year],
         )
+        _apply_year_generate_defaults(self)
 
 
 @define

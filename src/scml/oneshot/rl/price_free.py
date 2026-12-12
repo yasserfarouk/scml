@@ -297,14 +297,20 @@ def default_single_price_managers() -> tuple[Callable[[], PriceFreeObservationMa
           single-price world). Train with the same managers (``make_observation_manager(ctx)`` and
           ``make_action_manager(ctx)`` for ``ctx = make_single_price_context(ANACOneShotContext)``)
           to deploy without passing managers.
-        - Their context accepts worlds with agents of any `OneShotAgent` type (competitors), so that a
-          deployed agent runs its model in tournaments instead of falling back.
+        - Their context accepts worlds with agents of any `OneShotAgent` type (competitors) and of any length,
+          so that a deployed agent runs its model in SCML 2027 tournaments (``anac2027_oneshot``) and in worlds of
+          ``SCML2027OneShotWorld.generate`` instead of falling back. Its world profile ranges are those of the
+          2027 competition (``SCML2027_ONESHOT_GENERATE_RULES``).
     """
     base = ANACOneShotContext()
     # Accept worlds containing any OneShotAgent type (as in a tournament). With the context's default
     # non_competitors, an agent of any other type makes the world invalid and the RL agent falls back.
     # Only the validity check changes: the spaces are those of make_single_price_context(ANACOneShotContext).
-    context = make_single_price_context(ANACOneShotContext, non_competitors=tuple(base.non_competitors) + (OneShotAgent,))
+    # Any simulation length is accepted too: the managers' spaces do not depend on n_steps (worlds made with
+    # SCML2027OneShotWorld.generate(n_steps=10), for example, are otherwise rejected).
+    context = make_single_price_context(
+        ANACOneShotContext, non_competitors=tuple(base.non_competitors) + (OneShotAgent,), n_steps=(1, 100_000)
+    )
     return (
         lambda: PriceFreeObservationManager(context=context),
         lambda: PriceFreeActionManager(context=context),

@@ -107,6 +107,9 @@ def isinfloat(x: IterableOrFloat, y: IterableOrFloat):
             return abs(x[0] - y) < EPSILON and abs(y - x[-1]) < EPSILON
     if isinstance(y, tuple) and not isinstance(x, Iterable):
         return y[0] - EPSILON <= x <= y[-1] + EPSILON
+    if isinstance(y, tuple):
+        # a tuple is an inclusive range (min, max): every value of x must be inside it
+        return all(y[0] - EPSILON <= a <= y[-1] + EPSILON for a in x)
     if not isinstance(x, Iterable):
         x = [x]
     if not isinstance(y, Iterable):
