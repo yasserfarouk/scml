@@ -82,8 +82,8 @@ def make_single_price_context(context_type: type[BaseContext] = ANACOneShotConte
 
 
 def is_single_price_world(world: SCMLBaseWorld) -> bool:
-    """Whether every current negotiation agenda of the world has a single unit price."""
-    issues = [_ for _ in world._current_issues if _]
+    """Whether every current negotiation agenda of the world has a single unit price (product 0 is never negotiated)."""
+    issues = [_ for _ in world._current_issues[1:] if _]
     return bool(issues) and all(i[UNIT_PRICE].min_value == i[UNIT_PRICE].max_value for i in issues)
 
 

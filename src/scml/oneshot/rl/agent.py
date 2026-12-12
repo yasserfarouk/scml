@@ -31,6 +31,14 @@ class OneShotRLAgent(OneShotPolicy):
         randomize_test_order: If `True`, the order at which the observation/action managers are checked for compatibility with the current world
                               is randomized.
         **kwargs: Any other OneShotPolicy parameters
+
+    Remarks:
+        - Default managers: if `action_managers` is not given, every model uses a `FlexibleActionManager`
+          for `ANACOneShotContext`. If the world has a single price per negotiation (SCML 2027), the
+          defaults are instead the price-free managers that `make_action_manager` and
+          `make_observation_manager` return for ``make_single_price_context(ANACOneShotContext)``
+          (the defaults used for training in single-price worlds), and `observation_managers` may also
+          be omitted (one `PriceFreeObservationManager` per model).
     """
 
     def __init__(
@@ -47,6 +55,8 @@ class OneShotRLAgent(OneShotPolicy):
     ):
         super().__init__(*args, **kwargs)
         self._models = models
+        self._default_action_managers = action_managers is None
+        self._default_obs_managers = not observation_managers
         if action_managers is None:
             action_managers = [FlexibleActionManager(ANACOneShotContext()) for _ in observation_managers]
         self._action_managers = action_managers
@@ -95,7 +105,24 @@ class OneShotRLAgent(OneShotPolicy):
 
     def init(self):
         super().init()
+        self._set_single_price_defaults()
         self.context_switch()
+
+    def _set_single_price_defaults(self):
+        """Uses price-free default managers in single-price worlds (see the class remarks)."""
+        if not (self._default_action_managers or self._default_obs_managers):
+            return
+        from scml.oneshot.rl.price_free import default_single_price_managers
+        from scml.oneshot.rl.single_price import is_single_price_world
+
+        if not is_single_price_world(self.awi._world):  # type: ignore[attr-defined]
+            return
+        n = len(self._models)
+        default_obs, default_action = default_single_price_managers()
+        if self._default_obs_managers:
+            self._obs_managers = [default_obs() for _ in range(n)]
+        if self._default_action_managers:
+            self._action_managers = [default_action() for _ in self._obs_managers]
 
     def encode_state(self, mechanism_states: dict[str, SAOState]) -> RLState:
         _ = mechanism_states
