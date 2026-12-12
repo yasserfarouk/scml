@@ -464,4 +464,15 @@ def distribute(
         per = (q // n) if equal else 1
     q -= per * n
     r = Counter(choice(n, q))
-    return [r.get(_, 0) + per for _ in range(n)]
+    lst = [r.get(_, 0) + per for _ in range(n)]
+    if mx is not None:
+        # cap every bin at mx and move the excess, one unit at a time, to random bins still below mx.
+        # This always terminates because the total was capped at mx * n above.
+        excess = sum(max(0, v - mx) for v in lst)
+        lst = [min(v, mx) for v in lst]
+        while excess > 0:
+            free = [i for i, v in enumerate(lst) if v < mx]
+            i = free[random.randrange(len(free))]
+            lst[i] += 1
+            excess -= 1
+    return lst
