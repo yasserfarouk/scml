@@ -156,7 +156,7 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
 
     def counter_all(self, offers, states):
         response = {}
-        future_partners = {k for k, v in offers.items() if v[TIME] != self.awi.current_step}
+        future_partners = [k for k, v in offers.items() if v[TIME] != self.awi.current_step]
         offers = {k: v for k, v in offers.items() if v[TIME] == self.awi.current_step}
         # process for sales and supplies independently
         for needs, all_partners, issues in [
@@ -176,7 +176,9 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
             # find active partners in some random order
             partners = [_ for _ in all_partners if _ in offers]
             random.shuffle(partners)
-            partners = set(partners)
+            # keep the (seeded) shuffled order: a set would reorder partners by
+            # string hash, which changes between processes (PYTHONHASHSEED) and
+            # makes runs irreproducible.
 
             # find the set of partners that gave me the best offer set
             # (i.e. total quantity nearest to my needs)
@@ -200,7 +202,8 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
             th = self._allowed_mismatch(min(_.relative_time for _ in states.values()))
             if best_diff <= th:
                 partner_ids = plist[best_indx]
-                others = list(partners.difference(partner_ids).union(future_partners))
+                chosen = set(partner_ids)
+                others = [p for p in partners if p not in chosen] + [p for p in future_partners if p not in chosen and p not in partners]
                 response |= {k: SAOResponse(ResponseType.ACCEPT_OFFER, offers[k]) for k in partner_ids} | dict.fromkeys(
                     others, unneeded_response
                 )
