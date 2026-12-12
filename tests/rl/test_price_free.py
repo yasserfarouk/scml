@@ -213,3 +213,45 @@ def test_native_single_price_parameter_is_detected():
     old = ANACOneShotContext()
     object.__setattr__(old, "world_type", Native2024)
     assert not is_single_price_context(old)
+
+
+def test_deployed_rl_agent_defaults_to_price_free_managers_in_single_price_worlds():
+    context = make_single_price_context(ANACOneShotContext, n_steps=20)  # the default context needs >= 20 days
+    # the managers one would train with for the default ANAC 2027 context
+    train_context = make_single_price_context(ANACOneShotContext)
+    train_om, train_am = make_observation_manager(train_context), make_action_manager(train_context)
+    holder, n_same = [], [0, 0]
+
+    def model(obs):
+        # a training-side manager encoding the same awi in lock-step must give the same observation
+        n_same[0] += int(np.array_equal(obs, train_om.encode(holder[0].awi)))
+        n_same[1] += 1
+        return np.full(train_am.make_space().shape, 2)
+
+    world, (agent,) = context.generate(types=(OneShotRLAgent,), params=({"models": [model]},))
+    holder.append(agent)
+    world.step()  # init: managers chosen
+    assert not agent.has_no_valid_model()
+    om, am = agent._obs_managers[0], agent._action_managers[0]
+    assert type(om) is PriceFreeObservationManager and type(am) is PriceFreeActionManager
+    assert om.make_space() == train_om.make_space() and am.make_space() == train_am.make_space()
+    world.run()
+    assert n_same[1] > 0 and n_same[0] == n_same[1]
+
+
+def test_deployed_rl_agent_keeps_old_defaults_in_multi_price_worlds():
+    context = ANACOneShotContext(n_steps=5)  # 2024 rules
+    om = FlexibleObservationManager(context=ANACOneShotContext())
+    space = FlexibleActionManager(ANACOneShotContext()).make_space()
+
+    world, (agent,) = context.generate(
+        types=(OneShotRLAgent,), params=({"models": [lambda obs: space.sample()], "observation_managers": [om]},)
+    )
+    world.step()
+    am = agent._action_managers[0]
+    assert type(am) is FlexibleActionManager and type(am.context) is ANACOneShotContext and am.context.year == 2024
+    assert type(agent._obs_managers[0]) is FlexibleObservationManager  # (agent params are copied by the world)
+    # without observation managers there is no usable model in a multi-price world (today's behaviour)
+    world2, (agent2,) = context.generate(types=(OneShotRLAgent,), params=({"models": [lambda obs: space.sample()]},))
+    world2.step()
+    assert agent2.has_no_valid_model()

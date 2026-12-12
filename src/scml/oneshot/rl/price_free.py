@@ -18,7 +18,7 @@ contexts and the original price-aware managers for every other context (earlier 
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import numpy as np
@@ -31,12 +31,12 @@ from negmas.sao.common import SAOResponse
 
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.common import QUANTITY, UNIT_PRICE
-from scml.oneshot.context import BaseContext
+from scml.oneshot.context import ANACOneShotContext, BaseContext
 from scml.oneshot.rl.action import FlexibleActionManager
 from scml.oneshot.rl.common import group_partners
 from scml.oneshot.rl.helpers import clip, discretize_and_clip
 from scml.oneshot.rl.observation import FlexibleObservationManager
-from scml.oneshot.rl.single_price import is_single_price_context
+from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
 
 __all__ = [
     "PriceFreeObservationManager",
@@ -44,6 +44,7 @@ __all__ = [
     "make_observation_manager",
     "make_action_manager",
     "single_prices",
+    "default_single_price_managers",
 ]
 
 
@@ -284,3 +285,20 @@ def make_action_manager(context: BaseContext, **kwargs: Any) -> FlexibleActionMa
     if is_single_price_context(context):
         return PriceFreeActionManager(context=context, **kwargs)
     return FlexibleActionManager(context=context, **kwargs)
+
+
+def default_single_price_managers() -> tuple[Callable[[], PriceFreeObservationManager], Callable[[], PriceFreeActionManager]]:
+    """
+    Factories for the default observation and action managers of single-price worlds.
+
+    Remarks:
+        - These are the managers a deployed `OneShotRLAgent` uses when it is not given any (in a
+          single-price world). Train with the same managers (``make_observation_manager(ctx)`` and
+          ``make_action_manager(ctx)`` for ``ctx = make_single_price_context(ANACOneShotContext)``)
+          to deploy without passing managers.
+    """
+    context = make_single_price_context(ANACOneShotContext)
+    return (
+        lambda: PriceFreeObservationManager(context=context),
+        lambda: PriceFreeActionManager(context=context),
+    )
