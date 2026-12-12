@@ -55,6 +55,7 @@ class StdWorld(SCMLBaseWorld):
         perishable=STD_DEFAULT_PARAMS["perishable"],
         quantity_multiplier=STD_DEFAULT_PARAMS["quantity_multiplier"],
         conserve_inventory: bool = False,
+        price_range_anchor: str = "trading",
         **kwargs,
     ):
         """
@@ -63,8 +64,15 @@ class StdWorld(SCMLBaseWorld):
                                 the inventory (stock is conserved). The default (`False`) keeps the SCML 2024
                                 behaviour in which the input inventory only grows: units produced from stock
                                 are never removed from it.
+            price_range_anchor: The price around which the negotiated unit-price range
+                                (+-`price_range_fraction`) is built. "trading" (default, SCML 2024 behaviour)
+                                uses the current trading price, so the range drifts with past agreements;
+                                "catalog" keeps it fixed around the catalog price (rounded, not truncated).
         """
+        if price_range_anchor not in ("trading", "catalog"):
+            raise ValueError(f"price_range_anchor must be 'trading' or 'catalog' (got {price_range_anchor})")
         self.conserve_inventory = conserve_inventory
+        self.price_range_anchor = price_range_anchor
         super().__init__(
             *args,
             price_range_fraction=price_range_fraction,  # type: ignore
@@ -77,8 +85,20 @@ class StdWorld(SCMLBaseWorld):
             **kwargs,
         )
         self.bulletin_board.record("settings", self.conserve_inventory, "conserve_inventory")
+        self.bulletin_board.record("settings", self.price_range_anchor, "price_range_anchor")
         if self.info is not None:
             self.info["conserve_inventory"] = self.conserve_inventory
+            self.info["price_range_anchor"] = self.price_range_anchor
+
+    def _make_issues(self, product):
+        unit_price, time, quantity = super()._make_issues(product)
+        if getattr(self, "price_range_anchor", "trading") == "catalog" and self.price_range_fraction > 1e-6:
+            p = float(self.catalog_prices[product])
+            unit_price = (
+                max(1, int(round(p * (1.0 - self.price_range_fraction)))),
+                max(1, int(round(p * (1.0 + self.price_range_fraction)))),
+            )
+        return unit_price, time, quantity
 
     def simulation_step(self, stage=0):
         if stage == 0 or self.perishable or not self.conserve_inventory:
