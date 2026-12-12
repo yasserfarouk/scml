@@ -215,6 +215,16 @@ class OneShotAWI(AgentWorldInterface):
         return self.max_n_lines
 
     @property
+    def invalid_offers(self) -> list[tuple[int, str, int, str, Any]]:
+        """Offers of this agent that were discarded because they were outside the negotiation issues.
+
+        Each record is `(simulation step, negotiation id, negotiation round, partner id, offer)`. A record is added
+        when the negotiation ends. A discarded offer never reaches the partner; if the agent gave no valid offer
+        instead, the negotiation ended without agreement.
+        """
+        return list(getattr(self._world, "invalid_offers", {}).get(self.agent.id, []))
+
+    @property
     def price_range(self) -> int:
         """The maximum number of different unit prices in any negotiation agenda (1 when the world uses `single_price`)"""
         return 1 if getattr(self._world, "single_price", False) else 2

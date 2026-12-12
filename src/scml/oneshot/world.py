@@ -6,6 +6,7 @@ import logging
 import math
 import random
 import sys
+import types
 import warnings
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
@@ -30,6 +31,7 @@ from negmas import (
     make_issue,
 )
 from negmas.helpers import exception2str, get_class, get_full_type_name, instantiate, unique_name
+from negmas.outcomes.outcome_ops import cast_value_types, outcome_types_are_ok
 from negmas.sao import ControlledSAONegotiator, SAOController, SAONegotiator
 from negmas.situated import NegotiationInfo
 
@@ -131,6 +133,37 @@ def values(x: int | tuple[int, int]):
 
 def to_lists(d):
     return {k: v.tolist() if isinstance(v, np.ndarray) else list(v) for k, v in d.items()}
+
+
+def _recording_safe_counter(self, negotiator, *args, **kwargs):
+    """`SAOMechanism._safe_counter` that also records the offers it discards as invalid.
+
+    Bound to each SAO mechanism of an SCML world. It returns exactly what NegMAS returns: the offer checks of
+    `SAOMechanism._safe_counter` (validity, then issue types and casting) are applied here to the raw
+    response instead of inside NegMAS, so that a discarded offer can be recorded before it is replaced by None.
+    """
+    cls_counter = type(self)._safe_counter
+    if not self.check_offers:
+        return cls_counter(self, negotiator, *args, **kwargs)
+    self.check_offers = False
+    try:
+        response, has_exceptions = cls_counter(self, negotiator, *args, **kwargs)
+    finally:
+        self.check_offers = True
+    if response is None or response.outcome is None:
+        return response, has_exceptions
+    issues = getattr(self.outcome_space, "issues", None)
+    if not self.outcome_space.is_valid(response.outcome):
+        self._scml_invalid_offers.append((negotiator, self._current_state.step, response.outcome))
+        return SAOResponse(response.response, None, response.data), False
+    if self._enforce_issue_types and issues is not None:
+        if outcome_types_are_ok(response.outcome, issues):
+            return response, False
+        if self._cast_offers:
+            return SAOResponse(response.response, cast_value_types(response.outcome, issues), response.data), False
+        self._scml_invalid_offers.append((negotiator, self._current_state.step, response.outcome))
+        return SAOResponse(response.response, None, response.data), False
+    return response, False
 
 
 class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapter]):
@@ -259,6 +292,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self.private_scoring_ufun = private_scoring_ufun
         self.single_price = single_price
         self._scoring_ufuns: dict[str, OneShotUFun] = {}
+        self.invalid_offers: dict[str, list[tuple[int, str, int, str, Outcome]]] = defaultdict(list)
         if fast:
             compact, no_logs, debug = True, True, False
         self.isolate_agent_exceptions = isolate_agent_exceptions and not debug
@@ -2493,6 +2527,39 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         record = super()._contract_record(contract)
         # record["executed_at"] = self.current_step
         return record
+
+    def on_negotiation_start(self, info: NegotiationInfo):
+        """Attaches the invalid-offer recorder to the negotiation's mechanism (no effect on the negotiation)."""
+        mechanism = info.mechanism
+        if mechanism is not None and hasattr(mechanism, "_safe_counter") and not hasattr(mechanism, "_scml_invalid_offers"):
+            mechanism._scml_invalid_offers = []
+            mechanism._safe_counter = types.MethodType(_recording_safe_counter, mechanism)
+        return super().on_negotiation_start(info)
+
+    def on_negotiation_end(self, info: NegotiationInfo):
+        """Moves the offers the mechanism discarded as invalid into `invalid_offers` and the world log.
+
+        Remarks:
+            - An offer outside the negotiation's issues (e.g. a price other than the allowed one) is discarded by
+              the mechanism before the partner sees it; if its sender gave no valid offer, the negotiation ends.
+              This only records that it happened: `invalid_offers[agent_id]` gets
+              `(simulation step, negotiation id, negotiation round, partner id, offer)`, the world log gets a
+              warning, and the agent can read its own records through `awi.invalid_offers`.
+        """
+        mechanism = info.mechanism
+        records = getattr(mechanism, "_scml_invalid_offers", None)
+        if records:
+            owners = {n.id: (n.owner.id if n.owner is not None else "Unknown") for n in mechanism.negotiators}
+            for negotiator, round_, outcome in records:
+                owner = owners.get(negotiator.id, negotiator.owner.id if negotiator.owner is not None else "Unknown")
+                partner = next((o for o in owners.values() if o != owner), "Unknown")
+                self.invalid_offers[owner].append((self.current_step, mechanism.id, round_, partner, outcome))
+                self.logwarning(
+                    f"Invalid offer {outcome} from {owner} to {partner} in negotiation {mechanism.id} "
+                    f"(round {round_}) was discarded: it is outside the negotiation issues"
+                )
+            records.clear()
+        return super().on_negotiation_end(info)
 
     def call(self, agent, method, *args, **kwargs):
         """Calls an agent method (see `World.call`).
