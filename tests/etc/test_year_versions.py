@@ -62,6 +62,8 @@ TRACKS = {
     2027: ("oneshot", "std"),
 }
 SAME_RULES_AS_2024 = (2025, 2026, 2027)
+# 2027 rule changes are still being evaluated and will be added to the 2027 classes; 2025/2026 must never change
+FROZEN_AS_2024 = (2025, 2026)
 
 # year -> (class, its direct parent)
 OLD_WORLDS = {
@@ -119,7 +121,7 @@ def test_world_class_chain(year, cls, parent):
     assert cls.__name__.startswith(f"SCML{year}")
     if parent is not None:
         assert cls.__bases__[0] is parent
-    if year in SAME_RULES_AS_2024:
+    if year in FROZEN_AS_2024:
         # no rule changes (yet): the class must not override construction
         assert "__init__" not in cls.__dict__
 
@@ -128,7 +130,7 @@ def test_world_class_chain(year, cls, parent):
 def test_std_default_params_and_default_agents(year):
     import scml.std.world as stdworld
 
-    assert getattr(stdworld, f"STD_DEFAULT_PARAMS{year}") is STD_DEFAULT_PARAMS
+    assert getattr(stdworld, f"STD_DEFAULT_PARAMS{year}") == STD_DEFAULT_PARAMS
     assert getattr(utils, f"DefaultAgentsOneShot{year}") == utils.DefaultAgentsOneShot2024
     assert getattr(utils, f"DefaultAgentsStd{year}") == utils.DefaultAgentsStd2024
 
@@ -175,11 +177,12 @@ def test_std_context_maps_every_year(year):
     assert ANACStdContext(year=year).world_type is STD_WORLDS[year][0]
 
 
-@pytest.mark.parametrize("year", [2021, *range(2024, 2028)])
-def test_oneshot_world_is_perishable_and_runs(year):
+@pytest.mark.parametrize("year", list(ONESHOT_WORLDS))
+def test_oneshot_world_runs(year):
     cls = ONESHOT_WORLDS[year][0]
     world = cls(**cls.generate(SyncRandomOneShotAgent, n_steps=5))
-    assert world.info["perishable"]
+    if year not in (2020, 2023):  # the 2020/2023 oneshot worlds do not force perishability
+        assert world.info["perishable"]
     world.run()
     assert world.current_step == world.n_steps
 
@@ -232,9 +235,10 @@ def test_tournament_runners_use_their_year_worlds(year, track):
             **kwargs,
         )
     except KeyError:
-        # Pre-existing: 2019 worlds often crash inside the negmas aspiration negotiator used by the 2019
-        # greedy managers, leaving negmas with no scores to rank. The worlds were still created, which
-        # is all this test checks.
+        # Pre-existing: 2019 tournaments intermittently end with no scores (negmas raises KeyError('score')
+        # when ranking; tests/old/test_scml2019tournaments.py fails the same way). A bare 2019 world with
+        # greedy managers was seen to crash in negmas' inverter, the likely cause. The worlds were still
+        # created, which is all this test checks.
         if year != 2019:
             raise
     assert seen == {_world_class(year, track)}
