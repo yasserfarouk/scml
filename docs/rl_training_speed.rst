@@ -1,9 +1,11 @@
 Training RL agents faster
 =========================
 
-Each step of an RL environment (``OneShotEnv`` / ``StdEnv``) advances a full
-SCML world by one negotiation round, so almost all the cost of training is
-the simulation itself. This page explains how to get the most out of it.
+Each step of an RL environment runs a full SCML world until the agent's next
+decision (``OneShotEnv``, which asks the policy when a deployed agent would) or
+by one negotiation round (``StdEnv``, and ``OneShotEnv(deployment_timing=False)``),
+so almost all the cost of training is the simulation itself. This page explains
+how to get the most out of it.
 
 What the environments already do
 --------------------------------
@@ -31,10 +33,13 @@ trusted (built-in agents and the learner itself), so the per-call time limit
 is not needed. The responses are the same either way: observations, rewards,
 contracts and scores are identical for the same seeds and actions. Only the
 per-call time limit is no longer enforced; the time limits of the negotiation
-and of the world still apply.
-This gives about 1.3 to 1.6 times more environment steps per second
+and of the world still apply (``OneShotEnv`` with its default deployment timing
+removes the wall-clock limits of its worlds, because the world waits for the learner).
+This gave about 1.3 to 1.6 times more environment steps per second
 (measured with ``benchmarks/ab_rl.py`` on the built-in OneShot, supplier and
-standard environments).
+standard environments, with one step per negotiation round; a step of
+``OneShotEnv`` now answers one policy call, so its steps per second are not
+directly comparable).
 
 Turn it off if your training context contains partner agents that may be
 slow or never return (a hanging call would then block training instead of
