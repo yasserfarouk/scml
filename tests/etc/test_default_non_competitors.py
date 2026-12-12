@@ -1,7 +1,8 @@
 """Background (non-competitor) agents of the ANAC runners, config generators and CLI tournament commands.
 
 Pins every year's effective default (2021-2027, OneShot and Std) to the agents those tournaments really used
-before the generators honoured the caller's list, and checks that a caller's list is now used.
+before the generators honoured the caller's list, except std 2027, whose tournament setup uses only the greedy
+agent (`DefaultAgentsStd2027`), and checks that a caller's list is now used.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from scml.std.agents import GreedyStdAgent, RandomStdAgent, StdDoNothingAgent, S
 
 ONESHOT_DEFAULT = ("GreedyOneShotAgent", "RandDistOneShotAgent", "EqualDistOneShotAgent")
 STD_DEFAULT = ("GreedyStdAgent", "RandomStdAgent", "SyncRandomStdAgent")
+STD_DEFAULT_2027 = ("GreedyStdAgent",)
 STD_OLD_DEFAULT = ("DecentralizingAgent", "MarketAwareIndDecentralizingAgent", "SatisficerAgent")
 
 # what each runner's worlds contained before the fix (captured with configs_only on master 3c52f42)
@@ -26,7 +28,9 @@ EFFECTIVE_BEFORE_FIX = {
     "anac2025_oneshot": set(ONESHOT_DEFAULT),
     "anac2026_oneshot": set(ONESHOT_DEFAULT),
     **{f"anac{y}_std": set(STD_OLD_DEFAULT) for y in (2021, 2022, 2023)},
-    **{f"anac{y}_std": set(STD_DEFAULT) for y in (2024, 2025, 2026, 2027)},
+    **{f"anac{y}_std": set(STD_DEFAULT) for y in (2024, 2025, 2026)},
+    # 2027 std tournament setup: greedy background only (a deliberate change, not a pin of earlier behaviour)
+    "anac2027_std": set(STD_DEFAULT_2027),
 }
 
 
@@ -71,7 +75,7 @@ def test_oneshot_year_defaults_are_pinned(year):
 
 @pytest.mark.parametrize("year", range(2024, 2028))
 def test_std_year_defaults_are_pinned(year):
-    expected = (GreedyStdAgent, RandomStdAgent, SyncRandomStdAgent)
+    expected = (GreedyStdAgent,) if year == 2027 else (GreedyStdAgent, RandomStdAgent, SyncRandomStdAgent)
     assert tuple(getattr(U, f"DefaultAgentsStd{year}")) == expected
     assert tuple(U.default_non_competitors(year, oneshot=False)) == expected
 
@@ -121,4 +125,5 @@ def test_cli_tournament_passes_background_agents(monkeypatch, year, ttype, given
     if given:
         assert short == [given if ttype == "oneshot" else "RandomStdAgent"]
     else:
-        assert tuple(short) == (ONESHOT_DEFAULT if ttype == "oneshot" else STD_DEFAULT)
+        expected = ONESHOT_DEFAULT if ttype == "oneshot" else (STD_DEFAULT_2027 if year == 2027 else STD_DEFAULT)
+        assert tuple(short) == expected
