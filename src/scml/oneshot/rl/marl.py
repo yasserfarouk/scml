@@ -40,11 +40,12 @@ from scml.oneshot.context import ANACOneShotContext, BaseContext, world_type_mat
 from scml.oneshot.rl.action import ActionManager
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
+from scml.oneshot.rl.env import is_std_context, use_fast_simulator
 from scml.oneshot.rl.multi_env import OneShotMAEnv
 from scml.oneshot.rl.observation import ObservationManager
 from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
 from scml.oneshot.rl.reward import RewardFunction
-from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
+from scml.oneshot.rl.single_price import make_single_price_context
 
 try:  # PettingZoo is optional: the adapter only subclasses ParallelEnv when it is installed
     from pettingzoo import ParallelEnv as _ParallelEnvBase
@@ -122,12 +123,6 @@ def make_marl_context(
     return context_type(year=year, **kwargs)  # type: ignore[call-arg]
 
 
-def is_std_context(context: BaseContext) -> bool:
-    """Whether the context generates standard-track worlds."""
-    world_type = getattr(context, "world_type", None)
-    return world_type is not None and world_type.__module__.startswith("scml.std")
-
-
 def _default_managers(context: BaseContext, obs_params: dict[str, Any], action_params: dict[str, Any]):
     if is_std_context(context):
         from scml.std.rl import FlexibleActionManager as StdActionManager
@@ -171,8 +166,10 @@ def make_marl_env(
                context is read from its world type; std worlds use `StdMAEnv` and the std flexible managers.
         fast: Use the fast simulator (`scml.oneshot.rl.fastsim.FastOneShotMAEnv`, ~25x more simulated days per
               second, and the policy is queried exactly when a deployed `OneShotRLAgent` is). It supports
-              single-price (2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it is
-              available and supports the context, and `OneShotMAEnv` otherwise. ``True`` raises if it cannot.
+              single-price (2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it
+              supports the context, and `OneShotMAEnv` otherwise. ``True`` raises `ValueError` if it cannot.
+              ``"fast"``/``"standard"`` are aliases of ``True``/``False``. See `scml.oneshot.rl.make_rl_env` for
+              the single-agent counterpart.
         deployment_timing: Run the world normally and ask each policy to act exactly when a deployed agent is
                            asked (turn-based: one active agent per step; see `OneShotMAEnv`). Not used by the
                            fast simulator, which always has deployment timing.
@@ -205,12 +202,12 @@ def make_marl_env(
         action_manager = default_action
     elif not isinstance(action_manager, ActionManager):
         action_manager = action_manager(context)
-    if fast:
-        fast_type = _fast_env_type(context, required=fast is True)
-        if fast_type is not None:
-            return fast_type(
-                action_managers=action_manager, observation_managers=observation_manager, reward_functions=reward_function, context=context
-            )
+    if use_fast_simulator(context, fast):
+        from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
+
+        return FastOneShotMAEnv(
+            action_managers=action_manager, observation_managers=observation_manager, reward_functions=reward_function, context=context
+        )
     env_type = OneShotMAEnv
     if is_std_context(context):
         from scml.std.rl.multi_env import StdMAEnv
@@ -224,21 +221,6 @@ def make_marl_env(
         check_context=check_context,
         deployment_timing=deployment_timing,
     )
-
-
-def _fast_env_type(context: BaseContext, required: bool) -> type | None:
-    """The fast multi-agent simulator's environment type if it is available and supports `context`."""
-    try:
-        from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
-    except ImportError as e:
-        if required:
-            raise ImportError("The fast multi-agent simulator is not available in this version of scml") from e
-        return None
-    if is_std_context(context) or not is_single_price_context(context):
-        if required:
-            raise ValueError("The fast simulator supports single-price (2027) OneShot contexts only")
-        return None
-    return FastOneShotMAEnv
 
 
 class PettingZooParallelEnv(_ParallelEnvBase):  # type: ignore[misc,valid-type]
@@ -471,7 +453,8 @@ def train_shared_policy(
         seed: Random seed (also seeds the worlds).
         algorithm_params: Passed to the algorithm (default for PPO: ``n_steps=256, batch_size=256``).
         verbose: Verbosity of the algorithm.
-        **marl_env_params: Passed to `make_marl_env` (e.g. ``n_agents=4, n_steps=20``).
+        **marl_env_params: Passed to `make_marl_env` (e.g. ``n_agents=4, n_steps=20, fast="auto"``: ``fast``
+                           chooses the fast or the standard simulator).
 
     Returns:
         The trained stable-baselines3 model. Deploy it with ``OneShotRLAgent(**rl_agent_params(model))``.
@@ -504,7 +487,8 @@ def train_best_response(
 
     The gain of this best response over `against` itself (both evaluated with `SingleAgentView` or
     `evaluate_single_factory`) estimates how exploitable `against` is. With ``against=None`` the others act
-    randomly. The arguments are those of `train_shared_policy`.
+    randomly. The arguments are those of `train_shared_policy` (pass ``fast=True``/``False``/``"auto"`` to choose the
+    simulator, as in `make_marl_env`).
     """
     cls = _sb3_algorithm(algorithm)
     env = SingleAgentView(make_env() if make_env is not None else make_marl_env(**marl_env_params), others=against, agent=agent)
