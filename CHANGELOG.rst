@@ -4,6 +4,12 @@ Changelog
 Unreleased
 ----------
 
+* bugfix: std RL contexts now generate proper (non-perishable) std worlds: ``LimitedPartnerNumbersStdContext`` and the
+  ``Supplier*StdContext``/``Consumer*StdContext`` contexts generated OneShot worlds (and the supplier/consumer ones
+  ignored their level and partner numbers), ``FixedPartnerNumbersStdContext`` (``StdEnv``'s default) and
+  ``RepeatingStdContext`` generated perishable worlds, and the ``MiddleMan*StdContext`` contexts could not be
+  constructed (they now place the agent in the middle level of three-level worlds). ``year`` maps to the std world of
+  that year (``STD_YEAR_WORLDS``).
 * **RL training behaviour change:** ``OneShotEnv`` now asks the policy exactly when a deployed ``OneShotRLAgent``
   asks its model (when it responds to its partners' offers and makes first proposals), instead of at every negotiation
   step (about twice per round, the first time before the partners' offers arrived). Each ``step()`` answers one such
