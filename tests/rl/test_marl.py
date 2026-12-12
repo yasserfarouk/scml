@@ -688,10 +688,6 @@ def test_policy_behaves_the_same_in_env_and_deployment():
 # ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FlexibleObservationManager encodes std offers (more prices, larger quantities) outside its space (observation.py)",
-)
 def test_std_observations_are_in_space():
     env = make_env("std-same-level")
 

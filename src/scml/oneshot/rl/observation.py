@@ -218,6 +218,11 @@ class FlexibleObservationManager(BaseObservationManager):
         )
         if self.continuous:
             v = np.minimum(np.maximum(v, 0.0), 1.0)
+        else:
+            # saturate values the space cannot represent (e.g. std worlds with more prices or larger quantities)
+            if self._dims is None:
+                self._dims = self.get_dims()
+            v = np.minimum(np.maximum(v, 0), np.asarray(self._dims, dtype=v.dtype) - 1)
 
         if self._previous_offers:
             for _ in current_offers:
