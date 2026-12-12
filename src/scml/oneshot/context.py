@@ -179,7 +179,8 @@ def _rule_groups() -> list[tuple[type[SCMLBaseWorld], ...]]:
         (SCML2023OneShotWorld,),
         (SCML2024OneShotWorld, SCML2025OneShotWorld, SCML2026OneShotWorld),
         (SCML2027OneShotWorld,),
-        (SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld, SCML2027StdWorld),
+        (SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld),
+        (SCML2027StdWorld,),
     ]
 
 
@@ -190,7 +191,7 @@ def rule_group(world_type: type[SCMLBaseWorld]) -> tuple[type[SCMLBaseWorld], ..
     Remarks:
         - The year of `world_type` is that of the closest ANAC year class among its bases (so a subclass of
           `SCML2027OneShotWorld` is a 2027 world even though `SCML2027OneShotWorld` derives from the 2026 world).
-        - Same-rule years: OneShot 2021-2022, 2023, 2024-2026 and 2027; std 2024-2027.
+        - Same-rule years: OneShot 2021-2022, 2023, 2024-2026 and 2027; std 2024-2026 and 2027.
         - ``None`` if `world_type` has no ANAC year class among its bases.
     """
     groups = _rule_groups()
@@ -229,8 +230,15 @@ def year_generate_defaults(world_type: type[SCMLBaseWorld], n_processes: Any = 2
         - For SCML 2027 OneShot worlds these are `SCML2027_ONESHOT_GENERATE_RULES` and, for two-level
           worlds, the per-level `SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS` (what ``SCML2027OneShotWorld.generate``
           uses by default, i.e. the competition's worlds).
+        - For SCML 2027 std worlds these are `SCML2027_STD_GENERATE_RULES`.
         - Empty for other world types.
     """
+    # checked by name first: importing scml.std here while scml.oneshot is being imported would be circular
+    if any(cls.__name__ == "SCML2027StdWorld" for cls in world_type.__mro__):
+        from scml.std.world import SCML2027_STD_GENERATE_RULES, SCML2027StdWorld
+
+        if issubclass(world_type, SCML2027StdWorld):
+            return dict(SCML2027_STD_GENERATE_RULES)
     if not issubclass(world_type, SCML2027OneShotWorld):
         return {}
     defaults: dict[str, Any] = dict(SCML2027_ONESHOT_GENERATE_RULES)

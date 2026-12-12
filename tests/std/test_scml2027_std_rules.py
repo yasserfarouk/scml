@@ -1,0 +1,90 @@
+"""SCML 2027 std rules: the year class applies them, contexts generate and accept only 2027 worlds."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+from scml.oneshot.context import rule_group, world_type_matches
+from scml.std.agents import GreedyStdAgent
+from scml.std.context import ANACStdContext
+from scml.std.world import (
+    SCML2027_STD_GENERATE_RULES,
+    SCML2027_STD_WORLD_RULES,
+    SCML2024StdWorld,
+    SCML2025StdWorld,
+    SCML2026StdWorld,
+    SCML2027StdWorld,
+)
+
+EXPECTED_WORLD_RULES = {
+    "conserve_inventory": True,
+    "price_range_anchor": "catalog",
+    "price_range_fraction": 0.25,
+    "idle_line_cost": 0.2,
+    "private_scoring_ufun": True,
+    "isolate_agent_exceptions": True,
+}
+
+
+def _seed(s=0):
+    random.seed(s)
+    np.random.seed(s)
+
+
+def test_2027_rule_values():
+    assert SCML2027_STD_WORLD_RULES == EXPECTED_WORLD_RULES
+    assert SCML2027_STD_GENERATE_RULES == {"cap_exogenous_quantities": True}
+
+
+def test_2027_world_applies_its_rules_even_when_passed_others():
+    _seed()
+    cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5)
+    assert cfg["info"]["cap_exogenous_quantities"] is True
+    cfg |= {"conserve_inventory": False, "price_range_fraction": 0.1, "idle_line_cost": 0.0}
+    world = SCML2027StdWorld(**cfg)
+    for k, v in EXPECTED_WORLD_RULES.items():
+        assert getattr(world, k) == v, k
+    world.run()
+
+
+def test_2027_generate_default_can_be_overridden():
+    _seed()
+    cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5, cap_exogenous_quantities=False)
+    assert cfg["info"]["cap_exogenous_quantities"] is False
+
+
+@pytest.mark.parametrize("cls", [SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld])
+def test_earlier_years_keep_the_2024_rules(cls):
+    _seed()
+    world = cls(**cls.generate(agent_types=[GreedyStdAgent], n_steps=5))
+    assert not world.conserve_inventory
+    assert world.price_range_anchor == "trading"
+    assert world.idle_line_cost == 0.0
+    assert world.price_range_fraction == pytest.approx(0.1)
+
+
+def test_2027_std_is_its_own_rule_group():
+    assert rule_group(SCML2027StdWorld) == (SCML2027StdWorld,)
+    assert rule_group(SCML2024StdWorld) == (SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld)
+    assert not world_type_matches(SCML2024StdWorld, SCML2027StdWorld, same_year_rules=True)
+    assert not world_type_matches(SCML2027StdWorld, SCML2026StdWorld, same_year_rules=True)
+
+
+def test_2024_and_2027_std_contexts_reject_each_others_worlds():
+    c24, c27 = ANACStdContext(year=2024), ANACStdContext(year=2027)
+    assert c27.world_type is SCML2027StdWorld
+    assert c27.cap_exogenous_quantities and not c24.cap_exogenous_quantities
+    assert not c24.contains_context(c27) and not c27.contains_context(c24)
+    assert c27.contains_context(c27)
+    _seed()
+    w27, a27 = c27.generate()
+    assert isinstance(w27, SCML2027StdWorld) and w27.info["cap_exogenous_quantities"]
+    assert c27.is_valid_world(w27, agent_ids=(a27[0].id,))
+    assert not c24.is_valid_world(w27, agent_ids=(a27[0].id,))
+    _seed()
+    w24, a24 = c24.generate()
+    assert c24.is_valid_world(w24, agent_ids=(a24[0].id,))
+    assert not c27.is_valid_world(w24, agent_ids=(a24[0].id,))

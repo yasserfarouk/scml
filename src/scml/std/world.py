@@ -13,6 +13,8 @@ __all__ = [
     "STD_DEFAULT_PARAMS2025",
     "STD_DEFAULT_PARAMS2026",
     "STD_DEFAULT_PARAMS2027",
+    "SCML2027_STD_WORLD_RULES",
+    "SCML2027_STD_GENERATE_RULES",
     "PLACEHOLDER_AGENT_PREFIX",
 ]
 
@@ -194,7 +196,44 @@ class SCML2026StdWorld(SCML2025StdWorld):
     pass
 
 
-class SCML2027StdWorld(SCML2026StdWorld):
-    """The SCML-standard simulation as used in SCML 2027 (same rules as SCML 2026)"""
+SCML2027_STD_WORLD_RULES: dict[str, Any] = {
+    # input units used in production leave the stock (2024: the stock only grew, so one purchase fed production forever)
+    "conserve_inventory": True,
+    # the unit-price range is fixed around the catalog price (2024: around the trading price, which ratcheted down)
+    "price_range_anchor": "catalog",
+    # +-25% around the catalog price: about 12 negotiable prices instead of about 5
+    "price_range_fraction": 0.25,
+    # a middle-level factory pays 0.2 x its output's catalog price per idle line per day (never trading must not pay)
+    "idle_line_cost": 0.2,
+    # scores use the world's private copy of each agent's utility function
+    "private_scoring_ufun": True,
+    # an exception in one agent does not abort the world (see SCMLBaseWorld)
+    "isolate_agent_exceptions": True,
+}
+"""World parameters that `SCML2027StdWorld` always uses (they override anything passed)."""
 
-    pass
+SCML2027_STD_GENERATE_RULES: dict[str, Any] = {
+    # no factory gets more exogenous supply or demand in a day than it has production lines
+    "cap_exogenous_quantities": True,
+}
+"""Defaults that `SCML2027StdWorld.generate` uses unless the caller passes the parameter."""
+
+
+class SCML2027StdWorld(SCML2026StdWorld):
+    """The SCML-standard simulation as used in SCML 2027.
+
+    Remarks:
+        - World rules (always applied): `SCML2027_STD_WORLD_RULES`.
+        - Generated-world defaults (overridable by passing the parameter to `generate`): `SCML2027_STD_GENERATE_RULES`.
+        - Everything else is as in SCML 2026 (= 2024).
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs |= SCML2027_STD_WORLD_RULES
+        super().__init__(*args, **kwargs)
+
+    @classmethod
+    def generate(cls, *args, **kwargs) -> dict[str, Any]:
+        for k, v in SCML2027_STD_GENERATE_RULES.items():
+            kwargs.setdefault(k, v)
+        return super().generate(*args, **kwargs)
