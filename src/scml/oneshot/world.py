@@ -277,10 +277,6 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self.agent_storage_cost: dict[str, list[float]] = {}
         self.agent_shortfall_penalty: dict[str, list[float]] = {}
         kwargs["log_to_file"] = not no_logs
-        if no_logs:
-            # negmas defaults to saving detailed simulation/negotiation/offer tables in the log
-            # folder, rewriting them after every step, even when no logs are requested.
-            kwargs.setdefault("saved_details_level", 0)
         if compact:
             kwargs["event_file_name"] = None
             kwargs["event_types"] = []
