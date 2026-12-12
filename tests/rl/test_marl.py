@@ -573,7 +573,6 @@ def test_several_rl_agents_with_a_shared_policy_in_one_world(levels):
     assert world.current_step == world.n_steps
 
 
-@pytest.mark.xfail(strict=True, reason="replace_agents maps params by type name: same-type agents all get the last params (world.py)")
 def test_same_type_rl_agents_with_different_policies():
     CountingModel.calls = {}
     context = ANACOneShotContext(placeholder_types=(OneShotRLAgent,) * 2, n_steps=20)
