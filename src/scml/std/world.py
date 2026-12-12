@@ -56,6 +56,7 @@ class StdWorld(SCMLBaseWorld):
         quantity_multiplier=STD_DEFAULT_PARAMS["quantity_multiplier"],
         conserve_inventory: bool = False,
         price_range_anchor: str = "trading",
+        idle_line_cost: float = 0.0,
         **kwargs,
     ):
         """
@@ -68,11 +69,18 @@ class StdWorld(SCMLBaseWorld):
                                 (+-`price_range_fraction`) is built. "trading" (default, SCML 2024 behaviour)
                                 uses the current trading price, so the range drifts with past agreements;
                                 "catalog" keeps it fixed around the catalog price (rounded, not truncated).
+            idle_line_cost: Daily cost of every production line left idle, as a fraction of the catalog price of
+                            the factory's output product. The default (0) keeps the SCML 2024 behaviour in which
+                            a factory that never trades keeps its balance unchanged. Bankrupt factories are not
+                            charged.
         """
+        if idle_line_cost < 0:
+            raise ValueError(f"idle_line_cost must be non-negative (got {idle_line_cost})")
         if price_range_anchor not in ("trading", "catalog"):
             raise ValueError(f"price_range_anchor must be 'trading' or 'catalog' (got {price_range_anchor})")
         self.conserve_inventory = conserve_inventory
         self.price_range_anchor = price_range_anchor
+        self.idle_line_cost = idle_line_cost
         super().__init__(
             *args,
             price_range_fraction=price_range_fraction,  # type: ignore
@@ -86,7 +94,9 @@ class StdWorld(SCMLBaseWorld):
         )
         self.bulletin_board.record("settings", self.conserve_inventory, "conserve_inventory")
         self.bulletin_board.record("settings", self.price_range_anchor, "price_range_anchor")
+        self.bulletin_board.record("settings", self.idle_line_cost, "idle_line_cost")
         if self.info is not None:
+            self.info["idle_line_cost"] = self.idle_line_cost
             self.info["conserve_inventory"] = self.conserve_inventory
             self.info["price_range_anchor"] = self.price_range_anchor
 
@@ -101,17 +111,25 @@ class StdWorld(SCMLBaseWorld):
         return unit_price, time, quantity
 
     def simulation_step(self, stage=0):
-        if stage == 0 or self.perishable or not self.conserve_inventory:
+        if stage == 0:
             return super().simulation_step(stage)
-        before = {aid: self._inventory_input[aid] for aid in self.agent_profiles}
-        bought = {aid: self._input_quantity[aid] for aid in self.agent_profiles}
+        conserve = self.conserve_inventory and not self.perishable
+        if conserve:
+            before = {aid: self._inventory_input[aid] for aid in self.agent_profiles}
+            bought = {aid: self._input_quantity[aid] for aid in self.agent_profiles}
         result = super().simulation_step(stage)
+        if not conserve and self.idle_line_cost <= 0:
+            return result
         for aid, profile in self.agent_profiles.items():
             if not self.penalize_bankrupt_for_future_contracts and self.is_bankrupt[aid]:
                 continue
             producible = int(round(self._productivity[aid] * profile.n_lines))
-            # stock at the end of the day = stock at its start + what was received - what was used in production
-            self._inventory_input[aid] = max(0, before[aid] + bought[aid] - producible)
+            if conserve:
+                # stock at the end of the day = stock at its start + what was received - what was used in production
+                self._inventory_input[aid] = max(0, before[aid] + bought[aid] - producible)
+            if self.idle_line_cost > 0 and not self.is_bankrupt[aid] and self._profits[aid]:
+                idle = max(0, profile.n_lines - producible)
+                self._profits[aid][-1] -= self.idle_line_cost * idle * float(self.catalog_prices[profile.output_product])
         return result
 
     @classmethod
