@@ -290,9 +290,6 @@ def test_n_agents_per_process_wrong_length_warns(world_type):
         world_type.generate(a, n_agents_per_process=[2, 3, 4], n_processes=2, n_steps=3)
 
 
-XFAIL_2027 = pytest.mark.xfail(strict=True, reason="2027 generate reads n_processes, not agent_processes (fixed in the next commit)")
-
-
 def _2027_two_level_markup(config):
     from scml.oneshot.world import SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS
 
@@ -303,9 +300,9 @@ def _2027_two_level_markup(config):
     "kwargs,two_levels",
     [
         ({"agent_processes": [0, 0, 1, 1]}, True),
-        pytest.param({"agent_processes": [0, 1, 2]}, False, marks=XFAIL_2027),
+        ({"agent_processes": [0, 1, 2]}, False),
         ({"agent_processes": [0, 1, 2], "n_processes": None}, False),
-        pytest.param({"agent_processes": [0, 0, 1], "n_processes": None}, True, marks=XFAIL_2027),
+        ({"agent_processes": [0, 0, 1], "n_processes": None}, True),
         ({"n_agents_per_process": [2, 2], "n_processes": 2}, True),
         ({"n_agents_per_process": [2, 2, 2], "n_processes": 3}, False),
     ],

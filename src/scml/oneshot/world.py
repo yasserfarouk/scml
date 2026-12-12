@@ -3341,7 +3341,13 @@ class SCML2027OneShotWorld(SCML2026OneShotWorld):
     def generate(cls, *args, **kwargs) -> dict[str, Any]:
         for k, v in SCML2027_ONESHOT_GENERATE_RULES.items():
             kwargs.setdefault(k, v)
-        n = kwargs.get("n_processes", 2)
+        n = kwargs.get("n_processes")
+        # explicit placement (agent_processes, the third positional argument) defines the number of levels
+        processes = kwargs.get("agent_processes", args[2] if len(args) > 2 else None)
+        if processes is not None:
+            n = len({int(_) for _ in processes})
+        elif n is None:
+            n = 2
         if isinstance(n, tuple) and len(n) == 2 and n[0] == n[1]:
             n = n[0]
         if n == 2:
