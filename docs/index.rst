@@ -10,6 +10,7 @@ Contents
    usage
    tutorials
    marl
+   rl_training_speed
    faq
 
    .. modules/scmloneshot
