@@ -1,4 +1,5 @@
 import random
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import gymnasium as gym
@@ -20,7 +21,26 @@ except ImportError:  # negmas is too old to have a global seed
         return None
 
 
-__all__ = ["OneShotEnv"]
+__all__ = ["OneShotEnv", "make_vector_env"]
+
+
+def _disable_per_step_details(world: SCMLBaseWorld, world_params: dict[str, Any]) -> None:
+    """Stops a world created without logs from saving negotiation/simulation details every step.
+
+    Remarks:
+        - negmas always assigns a log folder to a world (even with ``no_logs=True``) so, unless told
+          otherwise, it rewrites its simulation, negotiation and offer tables (parquet/csv) to disk
+          after *every* simulation step. In an RL environment (where the world is stepped once per
+          negotiation round) this dominated the cost of ``step()``.
+        - These tables are only written to disk. Nothing in the simulation reads them so contracts,
+          scores, observations and rewards are not affected.
+        - Nothing is changed if the world was asked to log (``no_logs=False`` with ``fast=False``) or
+          if ``saved_details_level`` was given explicitly in the context's ``world_params``.
+    """
+    if "saved_details_level" in world_params or not getattr(world, "_no_logs", False):
+        return
+    if hasattr(world, "_saved_details_level"):
+        world._saved_details_level = 0  # type: ignore[attr-defined]
 
 
 class OneShotEnv(gym.Env):
@@ -105,6 +125,7 @@ class OneShotEnv(gym.Env):
             params=(self._agent_params,),
         )
         assert len(agents) == 1
+        _disable_per_step_details(self._world, getattr(self._context, "world_params", None) or {})
         self._agent = agents[0]
         if self._extra_checks:
             assert self._world in self._context
@@ -151,3 +172,67 @@ register(
     entry_point="scml.oneshot.rl.env:OneShotEnv",
     max_episode_steps=None,
 )
+
+
+def make_vector_env(
+    make_env: Callable[[], gym.Env] | Sequence[Callable[[], gym.Env]],
+    n_envs: int | None = None,
+    asynchronous: bool = True,
+    **kwargs,
+) -> gym.vector.VectorEnv:
+    """
+    Creates a gymnasium vector environment running several SCML environments (in parallel if `asynchronous`).
+
+    Args:
+        make_env: A callable that creates a *new* environment every time it is called (with its own
+                  observation/action managers), or a list of such callables (one per environment).
+        n_envs: Number of environments. Required if `make_env` is a single callable.
+        asynchronous: If `True`, use `gymnasium.vector.AsyncVectorEnv` (one process per environment),
+                      otherwise use `gymnasium.vector.SyncVectorEnv` (all environments in this process).
+        **kwargs: Passed to the vector environment's constructor.
+
+    Returns:
+        The vector environment. Seed all its environments with ``venv.reset(seed=seed)`` (environment
+        ``i`` gets seed ``seed + i``).
+
+    Remarks:
+        - Every environment needs its own observation and action managers because
+          `FlexibleObservationManager` keeps the previously received offers. Construct them
+          inside `make_env` rather than sharing instances.
+        - With ``asynchronous=True`` each `make_env` is pickled and sent to a new process
+          (spawned on macOS/Windows) so it must be picklable: use a module-level function or a
+          `functools.partial` of one, not a lambda or a local function.
+        - Example::
+
+              from functools import partial
+
+              from scml.oneshot.context import FixedPartnerNumbersOneShotContext
+              from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv
+              from scml.oneshot.rl.env import make_vector_env
+
+
+              def make_env(context_type=FixedPartnerNumbersOneShotContext):
+                  context = context_type()
+                  return OneShotEnv(
+                      action_manager=FlexibleActionManager(context=context),
+                      observation_manager=FlexibleObservationManager(context=context),
+                      context=context,
+                  )
+
+
+              if __name__ == "__main__":  # needed for multiprocessing on macOS/Windows
+                  venv = make_vector_env(partial(make_env), n_envs=8)
+                  obs, info = venv.reset(seed=42)
+                  obs, rewards, terminated, truncated, info = venv.step(venv.action_space.sample())
+    """
+    if callable(make_env):
+        if n_envs is None:
+            raise ValueError("n_envs must be given when make_env is a single callable")
+        fns = [make_env] * n_envs
+    else:
+        fns = list(make_env)
+        if n_envs is not None and n_envs != len(fns):
+            raise ValueError(f"Got {len(fns)} environment makers but {n_envs=}")
+    if asynchronous:
+        return gym.vector.AsyncVectorEnv(fns, **kwargs)
+    return gym.vector.SyncVectorEnv(fns, **kwargs)
