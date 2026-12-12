@@ -39,7 +39,7 @@ from negmas.sao.common import SAOResponse
 from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import BaseContext, FixedPartnerNumbersOneShotContext
 from scml.oneshot.rl.action import ActionManager
-from scml.oneshot.rl.env import _use_sync_calls
+from scml.oneshot.rl.env import _disable_per_step_details, _use_sync_calls
 from scml.oneshot.rl.observation import ObservationManager
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
 
@@ -287,7 +287,9 @@ class OneShotMAEnv:
         self._world, agents = self._context.generate(types=self._agent_types, params=self._agent_params)
         if len(agents) != len(self.possible_agents):
             raise RuntimeError(f"The context generated {len(agents)} controlled agents instead of {len(self.possible_agents)}")
-        _use_sync_calls(self._world, getattr(self._context, "world_params", None) or {}, self._sync_calls)
+        world_params = getattr(self._context, "world_params", None) or {}
+        _disable_per_step_details(self._world, world_params)
+        _use_sync_calls(self._world, world_params, self._sync_calls)
         if self._extra_checks:
             assert self._context.is_valid_world(self._world, types=self._agent_types)  # type: ignore[call-arg]
         self._agents = dict(zip(self.possible_agents, self._match_agents(agents), strict=True))
