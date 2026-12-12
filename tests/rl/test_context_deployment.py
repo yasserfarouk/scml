@@ -13,8 +13,8 @@ import warnings
 import numpy as np
 import pytest
 
-from scml.oneshot.agents import GreedyOneShotAgent
-from scml.oneshot.context import ConsumerContext, SupplierContext
+from scml.oneshot.agents import GreedyOneShotAgent, Placeholder
+from scml.oneshot.context import ConsumerContext, GeneralContext, SupplierContext
 from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotRLAgent
 from scml.oneshot.world import SCML2024OneShotWorld
 
@@ -73,3 +73,53 @@ def test_same_type_rl_agents_on_both_levels_each_run_their_model(seed):
     assert set(rl) == {0, 1}, "an RL agent fell back to its fallback agent"
     assert rl[0]._valid_index == 0 and rl[1]._valid_index == 1
     assert _CountingModel.calls.get("supplier", 0) > 0 and _CountingModel.calls.get("consumer", 0) > 0
+
+
+# ---------------------------------------------------------------------------------------------
+# generate()
+# ---------------------------------------------------------------------------------------------
+
+
+class _PlaceholderA(Placeholder):
+    pass
+
+
+class _PlaceholderB(Placeholder):
+    pass
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_generate_returns_agents_in_types_order(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    # distinct placeholder types: same-type placeholders get mapped by world.replace_agents (owned elsewhere)
+    context = GeneralContext(placeholder_types=(_PlaceholderA, _PlaceholderB), placeholder_levels=(1, 0), n_processes=2)
+    world, agents = context.generate()
+    assert [type(a) for a in agents] == [_PlaceholderA, _PlaceholderB]
+    assert [world.agent_profiles[a.id].input_product for a in agents] == [1, 0]
+    assert world.info["placeholder_indices"] and len(world.info["placeholder_indices"]) == 2
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_generate_returns_only_the_controlled_agent_when_its_type_is_a_non_competitor(seed):
+    """Asking for a built-in type used to also return the non-competitor agents of that type."""
+    random.seed(seed)
+    np.random.seed(seed)
+    world, agents = GeneralContext().generate(types=(GreedyOneShotAgent,))
+    assert len(agents) == 1 and isinstance(agents[0], GreedyOneShotAgent)
+
+
+def test_generate_with_more_types_than_placeholders_raises_a_clear_error():
+    with pytest.raises(ValueError, match="placeholder"):
+        GeneralContext().generate(types=(Placeholder, Placeholder))
+
+
+def test_too_many_placeholders_on_one_level_raise_a_clear_error():
+    context = GeneralContext(placeholder_types=(Placeholder,) * 3, placeholder_levels=(0, 0, 0), n_agents_per_process=2, n_processes=2)
+    with pytest.raises(ValueError, match="Cannot put 3 placeholder"):
+        context.generate()
+
+
+def test_extract_context_params_with_a_fixed_number_of_agents_per_process():
+    p = GeneralContext(n_agents_per_process=4).extract_context_params(True)
+    assert (p.nsuppliers, p.nconsumers) == (4, 4)

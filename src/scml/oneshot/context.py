@@ -952,15 +952,30 @@ class BaseContext(Context, ABC):
         if types is None:
             types = self.placeholder_types
             params = self.placeholder_params
-        if isinstance(types, OneShotAgent):
+        if isinstance(types, type):
             types = (types,)  # type: ignore
         if isinstance(params, dict):
             params = (params,)
+        types = tuple(types) if types else ()
+        if len(types) != len(self.placeholder_types):
+            raise ValueError(
+                f"{self.__class__.__name__} has {len(self.placeholder_types)} placeholder(s) ({self.placeholder_types}) but "
+                f"{len(types)} type(s) were given ({types}). Pass `placeholder_types` with one entry per agent to generate."
+            )
+        if params is not None and len(params) != len(types):
+            raise ValueError(f"Got {len(types)} types but {len(params)} params")
         world = self.make(types, params, name)
-        ids = []
-        if types:
+        if not types:
+            return world, ()  # type: ignore
+        indices = (getattr(world, "info", None) or {}).get("placeholder_indices", None)
+        if indices is not None and len(indices) == len(types):
+            # the i-th returned agent is the one created for the i-th type (not the world order)
+            agent_ids = [aid for aid in world.agents if not is_system_agent(aid)]
+            ids = [agent_ids[i] for i in indices]
+        else:
             ids = [id for id, a in world.agents.items() if isinobject(a._obj, types)]  # type: ignore
-            assert len(ids) == len(types), f"Found the following agent of type {types=}: {ids=}"
+        if len(ids) != len(types):
+            raise ValueError(f"Expected {len(types)} agents of types {types} in the generated world but found {ids}")
         agents = tuple(world.agents[id]._obj for id in ids)  # type: ignore
         return world, agents  # type: ignore
 
@@ -1066,7 +1081,7 @@ class GeneralContext(BaseContext):
         app = self.n_agents_per_process
         if not isinstance(app, Iterable):
             nsuppliers = nconsumers = app
-        if isinstance(app, tuple) and len(app) == 2:
+        elif isinstance(app, tuple) and len(app) == 2:
             nsuppliers = nconsumers = app[0] if min_values else app[-1]
         else:
             assert isinstance(app, Sequence)
@@ -1149,10 +1164,17 @@ class GeneralContext(BaseContext):
         return super().contains_context(context, raise_on_failure, warn_on_failure, n_tests)
 
     def _assign_types(self, n_processes, types, params, levels, n_agents_per_process):
+        """Assigns the placeholder `types` to random agents on their `levels`; other agents get `non_competitors` types.
+
+        Returns:
+            agent types, agent processes, agent params and, for every placeholder (in `types` order), the
+            index of the agent it was assigned to.
+        """
         n_agents = sum(n_agents_per_process)
         perlevel = defaultdict(list)
-        for i, t, p in zip(levels, types, params, strict=False):
-            perlevel[i].append((t, p))
+        for k, (i, t, p) in enumerate(zip(levels, types, params, strict=True)):
+            perlevel[i].append((k, t, p))
+        placeholder_indices = [-1] * len(types)
 
         agent_types = list(random.choices(self.non_competitors, k=n_agents))
         agent_params: list[dict[str, Any]] = [{} for _ in agent_types]
@@ -1166,17 +1188,31 @@ class GeneralContext(BaseContext):
             nxt += n_agents_per_process[level]
         for i, tp in perlevel.items():
             first, last = rngs[i]
-            assert last - first + 1 >= len(tp), f"Cannot put agents of type {tp=} in level {i} which has only {last - first + 1} agents"
+            if last - first < len(tp):
+                raise ValueError(f"Cannot put {len(tp)} placeholder agents in level {i} which has only {last - first} agents")
 
             random.shuffle(tp)
             selected = list(range(first, last))
             random.shuffle(selected)
             selected = selected[: len(tp)]
-            for indx, (my_type, my_params) in zip(selected, tp, strict=False):
+            for indx, (k, my_type, my_params) in zip(selected, tp, strict=True):
                 agent_types[indx] = my_type
+                placeholder_indices[k] = indx
                 if params:
                     agent_params[indx]["controller_params"] = my_params
-        return agent_types, agent_processes, agent_params
+        return agent_types, agent_processes, agent_params, placeholder_indices
+
+    def _make_config_with_placeholders(self, n_processes, types, params, levels, n_agents_per_process) -> dict[str, Any]:
+        """Makes a config and records the agent index of every placeholder in ``config["info"]["placeholder_indices"]``.
+
+        Remarks:
+            - ``config["info"]["placeholder_indices"][i]`` is the index (in ``config["agent_params"]``) of the agent
+              created for ``placeholder_types[i]``. `generate` uses it to return the agents in `types` order.
+        """
+        agent_types, agent_processes, agent_params, indices = self._assign_types(n_processes, types, params, levels, n_agents_per_process)
+        config = self.make_predefined_config(agent_types, agent_processes, agent_params, n_agents_per_process)
+        config.setdefault("info", {})["placeholder_indices"] = [int(_) for _ in indices]
+        return config
 
     def _distribute_agents(self, n_types):
         n_processes = intin(self.n_processes)
@@ -1200,10 +1236,7 @@ class GeneralContext(BaseContext):
         if not levels:
             levels = tuple(random.randint(0, n_processes - 1) for _ in types)
 
-        return self.make_predefined_config(
-            *self._assign_types(n_processes, types, params, levels, n_agents_per_process),
-            n_agents_per_process,  # type: ignore
-        )
+        return self._make_config_with_placeholders(n_processes, types, params, levels, n_agents_per_process)
 
     def is_valid_world(  # type: ignore
         self,
@@ -1638,10 +1671,7 @@ class LimitedPartnerNumbersContext(GeneralContext):
                 f"\n {n_suppliers=}, {n_competitors=}, {n_consumers=}"
             )
 
-        return self.make_predefined_config(
-            *self._assign_types(n_processes, types, params, levels, n_agents_per_process),
-            n_agents_per_process,  # type: ignore
-        )
+        return self._make_config_with_placeholders(n_processes, types, params, levels, n_agents_per_process)
 
     def find_test_agents(
         self,
