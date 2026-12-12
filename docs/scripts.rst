@@ -11,8 +11,22 @@ The set of supported commands are:
 ===============       ===================================================================
 tournament2019        Runs a tournament with SCML2019 settings
 tournament2020        Runs a tournament with SCML2020 settings
-run2019               Runs a 2019 tournament
-run2020               Runs a 2020 tournament
+tournament2021        Runs a tournament with SCML2021 settings
+tournament2022        Runs a tournament with SCML2022 settings
+tournament2023        Runs a tournament with SCML2023 settings
+tournament2024        Runs a tournament with SCML2024 settings
+tournament2025        Runs a tournament with SCML2025 settings
+tournament2026        Runs a tournament with SCML2026 settings
+tournament2027        Runs a tournament with SCML2027 settings
+run2019               Runs a single SCML2019 world simulation
+run2020               Runs a single SCML2020 world simulation
+run2021               Runs a single SCML2021 world simulation
+run2022               Runs a single SCML2022 world simulation
+run2023               Runs a single SCML2023 world simulation
+run2024               Runs a single SCML2024 world simulation
+run2025               Runs a single SCML2025 world simulation
+run2026               Runs a single SCML2026 world simulation
+run2027               Runs a single SCML2027 world simulation
 version               Prints SCML version (and NegMAS version)
 ===============       ===================================================================
 
