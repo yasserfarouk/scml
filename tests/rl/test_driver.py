@@ -46,7 +46,7 @@ def _deployed_observations(context, seed, policy):
     np.random.seed(seed)
     om, am = _managers(context)
     world, agents = context.generate(
-        types=(OneShotRLAgent,), params=(dict(models=[model], observation_managers=[om], action_managers=[am]),)
+        types=(OneShotRLAgent,), params=({"models": [model], "observation_managers": [om], "action_managers": [am]},)
     )
     world.mechanisms["negmas.sao.SAOMechanism"]["sync_calls"] = True
     world.run()
@@ -83,13 +83,14 @@ def test_env_asks_the_policy_exactly_as_deployment(context):
     assert total == pytest.approx(score - start)
 
 
-def test_slow_learner_does_not_change_the_episode():
+@pytest.mark.parametrize("sync_calls", [True, False])
+def test_slow_learner_does_not_change_the_episode(sync_calls):
     """Wall-clock limits are removed: a learner pausing between actions gets the same episode."""
-    context = SupplierContext(n_steps=5, world_params=dict(time_limit=0.5, neg_step_time_limit=0.01, neg_time_limit=0.05))
+    context = SupplierContext(n_steps=5, world_params={"time_limit": 0.5, "neg_step_time_limit": 0.01, "neg_time_limit": 0.05})
 
     def run(pause):
         om, am = _managers(context)
-        env = OneShotEnv(am, om, context=context, extra_checks=False)
+        env = OneShotEnv(am, om, context=context, extra_checks=False, sync_calls=sync_calls)
         policy = _deterministic_policy(env.action_space)
         obs, _ = env.reset(seed=3)
         trace, terminated = [], False
@@ -136,10 +137,11 @@ def test_agent_errors_reach_the_learner_even_when_the_world_isolates_them():
     env.close()
 
 
-def test_close_mid_episode_stops_the_world_thread():
+@pytest.mark.parametrize("sync_calls", [True, False])
+def test_close_mid_episode_stops_the_world_thread(sync_calls):
     context = SupplierContext(n_steps=50)
     om, am = _managers(context)
-    env = OneShotEnv(am, om, context=context)
+    env = OneShotEnv(am, om, context=context, sync_calls=sync_calls)
     before = threading.active_count()
     env.reset(seed=2)
     env.step(env.action_space.sample())
@@ -172,7 +174,7 @@ def test_driver_serves_several_controlled_agents():
 
     def params():
         om, am = FlexibleObservationManager(context), FlexibleActionManager(context)
-        return dict(models=[None], observation_managers=[om], action_managers=[am])
+        return {"models": [None], "observation_managers": [om], "action_managers": [am]}
 
     world, agents = context.generate(types=(OneShotRLAgent, OneShotRLAgent), params=(params(), params()))
     ids = [a.id for a in agents]
