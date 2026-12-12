@@ -326,7 +326,6 @@ def test_2027_oneshot_single_strategy_keeps_generate_defaults():
     assert _2027_two_level_markup(config)
 
 
-@pytest.mark.xfail(strict=True, reason="SCMLBaseWorld.__init__ names every agent with the world's name (fixed in the next commit)")
 @pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
 def test_world_with_one_agent_params_dict_for_all_agents(world_type):
     """`agent_params` with one entry for several agents: each agent gets its own name (was the world's `name`)."""
