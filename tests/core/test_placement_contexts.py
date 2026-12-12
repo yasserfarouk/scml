@@ -38,14 +38,7 @@ def _placed(world, cls):
     "levels",
     [
         (0, 1),
-        pytest.param(
-            (1, 0),
-            marks=pytest.mark.xfail(
-                strict=False,
-                reason="same-type placeholders listed out of level order need config['info']['placeholder_indices'] "
-                "(recorded by contexts in the rl-contexts-review branch)",
-            ),
-        ),
+        (1, 0),
         (0, 0),
         (1, 1),
     ],

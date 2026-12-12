@@ -22,7 +22,7 @@ Single strategy worlds (one strategy controls *every* factory, no built-in fille
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -376,9 +376,14 @@ class AllFactoriesContext(BaseContext):
         raise_on_failure: bool = False,
         warn_on_failure: bool = False,
         types: tuple[str | type[OneShotAgent], ...] | None = None,
+        agent_ids: Sequence[str] | None = None,
     ) -> bool:
-        """A world is valid if it has `agents_per_level` factories per level and every factory runs one of `types`."""
-        _ = warn_on_failure
+        """A world is valid if it has `agents_per_level` factories per level and every factory runs one of `types`.
+
+        Remarks:
+            - `agent_ids` (see `BaseContext.is_valid_world`) is accepted for compatibility: every factory is checked.
+        """
+        _ = warn_on_failure, agent_ids
         if types is None:
             types = self.placeholder_types
         classes = tuple({get_class(_) for _ in types})
