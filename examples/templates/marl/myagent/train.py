@@ -6,6 +6,7 @@ Usage (from the folder containing ``myagent``)::
     python -m myagent.train                       # self-play: one policy controls N_AGENTS factories per world
     python -m myagent.train --timesteps 2000      # a quick smoke run
     python -m myagent.train --mode single         # baseline: single-agent RL (one controlled factory per world)
+    python -m myagent.train --simulator standard  # train in real worlds instead of the fast simulator
 
 The saved policy is loaded by MyAgent (myagent.py).
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from scml.oneshot.rl.marl import train_best_response, train_shared_policy
 
-from .common import ALGORITHM, MODEL_PATH, N_AGENTS, TRAINING_DAYS, make_env
+from .common import ALGORITHM, MODEL_PATH, N_AGENTS, SIMULATOR, TRAINING_DAYS, make_env
 
 
 def train(
@@ -32,6 +33,7 @@ def train(
     seed: int = 0,
     path: Path | str = MODEL_PATH,
     verbose: int = 0,
+    simulator: str = SIMULATOR,
 ):
     """
     Trains and saves a policy.
@@ -47,13 +49,14 @@ def train(
         seed: Random seed.
         path: Where to save the policy.
         verbose: Verbosity of the training algorithm.
+        simulator: ``fast``, ``standard`` or ``auto`` (see `common.SIMULATOR`), for both modes.
     """
     start = time.perf_counter()
     if mode == "selfplay":
         model = train_shared_policy(
             timesteps,
             algorithm=ALGORITHM,
-            make_env=partial(make_env, n_agents, n_days),
+            make_env=partial(make_env, n_agents, n_days, simulator),
             n_envs=n_envs,
             n_cpus=n_cpus,
             seed=seed,
@@ -64,7 +67,7 @@ def train(
             None,
             timesteps,
             algorithm=ALGORITHM,
-            make_env=partial(make_env, 1, n_days),
+            make_env=partial(make_env, 1, n_days, simulator),
             seed=seed,
             algorithm_params={"n_steps": 256, "batch_size": 256},
             verbose=verbose,
@@ -74,7 +77,7 @@ def train(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     model.save(path)
-    print(f"Trained ({mode}, {timesteps} steps) in {time.perf_counter() - start:.0f}s and saved to {path}")
+    print(f"Trained ({mode}, {simulator} simulator, {timesteps} steps) in {time.perf_counter() - start:.0f}s and saved to {path}")
     return model
 
 
@@ -89,8 +92,9 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=MODEL_PATH)
     parser.add_argument("--verbose", type=int, default=0)
+    parser.add_argument("--simulator", choices=("auto", "fast", "standard"), default=SIMULATOR, help="training simulator (both modes)")
     a = parser.parse_args(argv)
-    train(a.timesteps, a.mode, a.agents, a.days, a.envs, a.cpus, a.seed, a.out, a.verbose)
+    train(a.timesteps, a.mode, a.agents, a.days, a.envs, a.cpus, a.seed, a.out, a.verbose, a.simulator)
 
 
 if __name__ == "__main__":
