@@ -1,0 +1,81 @@
+# SCML 2027 Agent Skeleton (OneShot, multi-agent RL)
+
+## What this template does
+
+The MARL track is **evaluated like the normal OneShot competition**: your agent controls **one factory** of
+a standard 2027 world, next to built-in agents and other teams' agents. Multi-agent RL is the **training
+method**: during training one policy controls several factories of the same world at once (self-play with a
+shared policy). The hope is that a policy trained against copies of itself learns an equilibrium-like
+strategy that is hard to exploit and still scores well when it is the only learner in the world.
+
+So the template:
+
+1. **trains** a single policy by self-play: `N_AGENTS` factories of every training world are controlled by
+   it (stable-baselines3 PPO with parameter sharing through PettingZoo/SuperSuit);
+2. **deploys** it as `MyAgent`, an ordinary `OneShotRLAgent` controlling one factory;
+3. **evaluates** it as the competition does: one factory in normal 2027 worlds, against built-in agents,
+   against past winners, and by its exploitability (how much a best response trained against it gains).
+
+In 2027 every negotiation has a single unit price, so the policy only decides quantities (the price-free
+observation and action managers of `scml.oneshot.rl.price_free`).
+
+## Files
+
+- `myagent/myagent.py`: the agent you submit (`MyAgent`). It loads `models/policy.zip`.
+- `myagent/common.py`: settings shared by training and the agent: number of controlled factories, days per
+  training world, observation/action managers, algorithm, model path. Most of your work happens here.
+- `myagent/train.py`: trains and saves the policy (self-play, or a single-agent baseline with `--mode single`).
+- `myagent/evaluate.py`: evaluates the saved policy in one factory of normal 2027 worlds.
+- `myagent/helpers/runner.py`: a small ANAC 2027 tournament (not needed for submission).
+- `myagent/report/`: put your 2-4 page report here (see the earlier templates for latex/docx skeletons).
+
+## Using the skeleton
+
+1. Create a virtual environment and install scml with the MARL extras:
+
+   ```bash
+   python -m venv .venv && source .venv/bin/activate
+   pip install "scml[marl]"          # scml + stable-baselines3 + pettingzoo + supersuit
+   ```
+
+2. Rename `MyAgent` (class) and `myagent` (folder) to your agent's name.
+
+3. Smoke test (about a minute):
+
+   ```bash
+   python -m myagent.train --timesteps 2048 --days 10
+   python -m myagent.evaluate --worlds 2 --days 10
+   ```
+
+4. Train for real (hours on a laptop; use `--envs` / `--cpus` to run several worlds in parallel):
+
+   ```bash
+   python -m myagent.train --timesteps 2000000 --envs 4 --cpus 4
+   python -m myagent.train --mode single --timesteps 2000000 --out myagent/models/single.zip  # baseline
+   python -m myagent.evaluate --worlds 32 --baseline myagent/models/single.zip
+   python -m myagent.evaluate --worlds 32 --winners 2025      # partners are the 2025 winners (pip install scml-agents)
+   python -m myagent.evaluate --exploitability 200000
+   ```
+
+   `evaluate` places every candidate in the same factory of the same worlds, so the scores are directly
+   comparable. It also reports worlds in which an RL agent used its **fallback** agent instead of the policy
+   (that happens when the managers do not accept the world); such scores are not the policy's.
+
+5. Ideas: change the observation manager (`common.observation_manager`, any `ObservationManager` works), the
+   reward (`make_marl_env(reward_function=...)`), the number of self-play factories, train a population
+   (per-agent policies, e.g. with RLlib: `examples/marl/rllib_selfplay.py` in the scml repository) or mix
+   self-play with built-in partners.
+
+## Submission
+
+Zip the `myagent` folder (renamed, **including `models/policy.zip`** and the report PDF) into
+`your-team-name_your-agent-name.zip` and submit it. The agent needs `stable-baselines3` at run time (it loads
+the policy with it); do not depend on other training-only packages in `myagent.py`.
+
+## Agent information
+
+- Agent Name: my-agent-name
+- Team Name: my-team-name
+- Contact Email: <my-email@some-server.xyz>
+- Affiliation: Institute, Department
+- Country: country-name
