@@ -220,3 +220,12 @@ def test_fast_and_real_world_observations_are_identical(context_type, seed, monk
     monkeypatch.setattr(fs, "default_single_price_managers", managers)
     assert isinstance(agent._obs_managers[0], PriceFreeSituationObservationManager)
     fs._replay(world, agent, log, mechanisms)
+
+
+def test_module_docstring_example():
+    import doctest
+
+    import scml.oneshot.rl.situation as situation
+
+    result = doctest.testmod(situation, optionflags=doctest.ELLIPSIS)
+    assert result.attempted > 0 and result.failed == 0
