@@ -440,7 +440,7 @@ method to train the model. The two learned models are then returned.
             )
 
         models = []
-        for as_supplier in (False, True):
+        for as_supplier in (True, False):  # the order of the managers in MyAgent below
             suffix = "supplier" if as_supplier else "consumer"
             print(f"Training as {suffix}")
             # create a gymnasium environment for training
@@ -465,7 +465,7 @@ We can now train our models
 
 .. raw:: html
 
-    <pre style="white-space:pre;overflow-x:auto;line-height:normal;font-family:Menlo,'DejaVu Sans Mono',consolas,'Courier New',monospace">Training as consumer
+    <pre style="white-space:pre;overflow-x:auto;line-height:normal;font-family:Menlo,'DejaVu Sans Mono',consolas,'Courier New',monospace">Training as supplier
     </pre>
 
 
@@ -481,7 +481,7 @@ We can now train our models
 
 .. raw:: html
 
-    <pre style="white-space:pre;overflow-x:auto;line-height:normal;font-family:Menlo,'DejaVu Sans Mono',consolas,'Courier New',monospace">Training as supplier
+    <pre style="white-space:pre;overflow-x:auto;line-height:normal;font-family:Menlo,'DejaVu Sans Mono',consolas,'Courier New',monospace">Training as consumer
     </pre>
 
 
@@ -510,6 +510,11 @@ observation manager to the base ``OneShotRLAgent`` alongside the model.
 
       It is possible to use different observation managers for differnt models.
       Make sure that the context used to train the model is the same as the one used for the observation manager.
+      The i-th model is used with the i-th observation and action managers, so keep the same order
+      (here the supplier model first). When the agent starts in a world, it uses the first model whose
+      managers' contexts accept its own position in that world (level, numbers of partners and competitors,
+      world parameters); the types of the other agents do not matter. If none does, it falls back to
+      ``GreedyOneShotAgent``.
 
 .. code:: ipython3
 
@@ -590,7 +595,7 @@ Firstly, we need to save the models to some known location:
         return path
 
 
-    def load_models(models, n=2, path=MODEL_PATH):
+    def load_models(path=MODEL_PATH, n=2):
         # load the models
         return [A2C.load(path / f"{i}model") for i in range(n)]
 
