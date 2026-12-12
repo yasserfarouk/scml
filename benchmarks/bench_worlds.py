@@ -41,6 +41,22 @@ KINDS = {
 }
 
 
+def add_scml_agents_kinds(years=(2024, 2025)) -> list[str]:
+    """Adds `oneshot-agents` / `std-agents` kinds: finalists of the given years from `scml-agents` plus the defaults.
+
+    Remarks:
+        - Needs `scml_agents` importable (e.g. ``PYTHONPATH=path/to/scml-agents``).
+    """
+    from scml_agents import get_agents
+
+    added = []
+    for track, (wcls, defaults) in (("oneshot", KINDS["oneshot"]), ("std", KINDS["std"])):
+        agents = [a for y in years for a in get_agents(y, track=track, finalists_only=True, as_class=True)]
+        KINDS[f"{track}-agents"] = (wcls, tuple(agents) + tuple(defaults))
+        added.append(f"{track}-agents")
+    return added
+
+
 def seed_all(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -102,7 +118,7 @@ def fingerprint(world) -> dict:
           because negmas/SCML iterate over sets of string ids in a few places.
     """
     stats = {k: [_canon(x) for x in v] for k, v in sorted(world.stats.items()) if k not in VOLATILE}
-    scores = {k: float(v) for k, v in sorted(world.scores().items())}
+    scores = {k: _canon(float(v)) for k, v in sorted(world.scores().items())}
     h = lambda o: hashlib.sha256(json.dumps(o, sort_keys=True).encode()).hexdigest()  # noqa: E731
     return {
         "n_contracts": len(world.saved_contracts),
@@ -165,6 +181,7 @@ def main() -> None:
     p.add_argument("--top", type=int, default=50)
     p.add_argument("--prof-out", default=None)
     p.add_argument("--fingerprint", default=None, help="write seeded-result fingerprints to this json file")
+    p.add_argument("--scml-agents", action="store_true", help="fingerprint worlds of scml-agents finalists (2024, 2025) only")
     args = p.parse_args()
     if os.environ.get("PYTHONHASHSEED") != "0":
         os.environ["PYTHONHASHSEED"] = "0"
@@ -172,7 +189,8 @@ def main() -> None:
 
     if args.fingerprint:
         out = {}
-        for kind in KINDS:
+        kinds = add_scml_agents_kinds() if args.scml_agents else list(KINDS)
+        for kind in kinds:
             for n in (20, 50):
                 for s in range(3):
                     w, _, _ = run_world(kind, n, 100 + s)
