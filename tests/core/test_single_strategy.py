@@ -259,3 +259,13 @@ def test_all_factories_context_in_marl_env(oneshot):
         _, _, _, _, infos = env.step(actions)
     p = context.extract_context_params(True, level=0)
     assert (p.nsuppliers, p.nconsumers, p.perishable) == (0, 2, oneshot)
+
+
+def test_centralized_names_are_exported():
+    import scml.oneshot as oneshot
+    from scml.oneshot import centralized
+
+    for name in centralized.__all__:
+        assert getattr(oneshot, name) is getattr(centralized, name)
+        assert name in oneshot.__all__
+    assert not any(t.endswith("CentralizedProxy") for t in oneshot.builtin_agent_types(as_str=True))
