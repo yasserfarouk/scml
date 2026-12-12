@@ -20,11 +20,12 @@ import numpy as np
 import pytest
 from negmas import ResponseType, SAOMechanism, SAOResponse
 
+from scml.oneshot.agents import EqualDistOneShotAgent, GreedyOneShotAgent, RandDistOneShotAgent
 from scml.oneshot.context import ANACOneShotContext, ConsumerContext, SupplierContext
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.fastsim.engine import FastSim
 from scml.oneshot.rl.fastsim.market import FastMarket, day_utility
-from scml.oneshot.rl.fastsim.partners import FastPartner
+from scml.oneshot.rl.fastsim.partners import FastGreedy, FastPartner, FastSyncRandom
 from scml.oneshot.rl.price_free import default_single_price_managers
 from scml.oneshot.rl.single_price import make_single_price_context
 from scml.oneshot.ufun import OneShotUFun
@@ -57,9 +58,63 @@ class _RecordingRLAgent(OneShotRLAgent):
                 "day": self.awi.current_step,
                 "steps": sorted({s.step for s in states.values()}),
                 "responses": {k: (v.response, v.outcome) for k, v in responses.items()},
+                "awi": _awi_members(self.awi),
             }
         )
         return responses
+
+
+_AWI_MEMBERS = (
+    "current_step",
+    "n_steps",
+    "relative_time",
+    "level",
+    "n_competitors",
+    "my_suppliers",
+    "my_consumers",
+    "needed_sales",
+    "needed_supplies",
+    "total_sales",
+    "total_supplies",
+    "current_exogenous_input_quantity",
+    "current_exogenous_input_price",
+    "current_exogenous_output_quantity",
+    "current_exogenous_output_price",
+    "current_disposal_cost",
+    "current_shortfall_penalty",
+    "current_storage_cost",
+    "production_capacities",
+    "current_balance",
+    "current_score",
+    "allow_zero_quantity",
+    "is_first_level",
+    "is_last_level",
+)
+
+
+def _awi_members(awi) -> dict[str, Any]:
+    values: dict[str, Any] = {k: getattr(awi, k) for k in _AWI_MEMBERS}
+    values["sales"] = {k: v for k, v in awi.sales.items() if v}
+    values["supplies"] = {k: v for k, v in awi.supplies.items() if v}
+    values["trading_prices"] = [float(x) for x in awi.trading_prices]
+    values["exogenous_contract_summary"] = [(float(a), float(b)) for a, b in awi.exogenous_contract_summary]
+    for side in ("input", "output"):
+        issues = getattr(awi, f"current_{side}_issues")
+        values[f"{side}_issues"] = [(int(i.min_value), int(i.max_value)) for i in issues]
+    values["offers"] = dict(awi.current_offers)
+    values["running"] = sorted(awi.current_states)
+    values["penalty_multipliers"] = (float(awi.penalty_multiplier(True, None)), float(awi.penalty_multiplier(False, None)))
+    return values
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, (int, float, np.integer, np.floating)) and isinstance(b, (int, float, np.integer, np.floating)):
+        return bool(np.isclose(float(a), float(b), rtol=1e-12, atol=1e-12))
+    return a == b
 
 
 def _random_model(seed: int, nvec: np.ndarray, log: list):
@@ -186,6 +241,9 @@ def _replay(world, agent, log, mechanisms):
             f"call {call}: {(awi.current_step, sim.round)=} {record=}"
         )
         assert np.array_equal(obs, expected_obs), f"call {call} (day {awi.current_step}, round {sim.round}):\n{obs=}\n{expected_obs=}"
+        members = _awi_members(awi)
+        diff = {k: (members[k], v) for k, v in record["awi"].items() if not _same(members[k], v)}
+        assert not diff, f"call {call}: AWI members differ (fast, world): {diff}"
         _decode_seed(call)
         responses = am.decode(awi, action)
         got = {k: (v.response, v.outcome) for k, v in responses.items()}
@@ -206,6 +264,125 @@ def test_replay_parity(context_type, seed, monkeypatch):
         assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
     assert np.allclose(sim.trading_prices, world.trading_prices), f"{sim.trading_prices=} {world.trading_prices=}"
     assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
+
+
+# ---------------------------------------------------------------------------------------------- partner parity
+
+
+def _rng_state():
+    return random.getstate(), np.random.get_state()
+
+
+def _set_rng_state(state):
+    random.setstate(state[0])
+    np.random.set_state(state[1])
+
+
+def _as_tuple(r):
+    return (r.response, tuple(r.outcome) if r.outcome is not None else None)
+
+
+class _Checks:
+    n = 0
+    failures: list = []
+
+
+def _check(name, expected, got, context):
+    _Checks.n += 1
+    if expected != got:
+        _Checks.failures.append((name, context, expected, got))
+
+
+class _CheckedSyncRandomMixin:
+    def init(self):
+        super().init()  # type: ignore[misc]
+        # from the initialized agent: mismatch_max is already scaled by n_lines
+        self._port = FastSyncRandom.from_agent(self, self.awi, self.awi._world.neg_n_steps)  # type: ignore[attr-defined]
+
+    def first_proposals(self):
+        self._port.negotiators = set(self.negotiators)  # type: ignore[attr-defined]
+        state = _rng_state()
+        expected = self._port.first_proposals()
+        _set_rng_state(state)
+        got = super().first_proposals()  # type: ignore[misc]
+        _check(type(self).__name__ + ".first_proposals", expected, got, self.awi.current_step)  # type: ignore[attr-defined]
+        return got
+
+    def counter_all(self, offers, states):
+        self._port.negotiators = set(self.negotiators)  # type: ignore[attr-defined]
+        state = _rng_state()
+        expected = {k: _as_tuple(v) for k, v in self._port.counter_all(dict(offers), states).items()}
+        _set_rng_state(state)
+        got = super().counter_all(offers, states)  # type: ignore[misc]
+        _check(type(self).__name__ + ".counter_all", expected, {k: _as_tuple(v) for k, v in got.items()}, offers)
+        return got
+
+
+class _CheckedRandDist(_CheckedSyncRandomMixin, RandDistOneShotAgent):
+    pass
+
+
+class _CheckedEqualDist(_CheckedSyncRandomMixin, EqualDistOneShotAgent):
+    pass
+
+
+class _CheckedGreedy(GreedyOneShotAgent):
+    def init(self):
+        super().init()
+        self._port = FastGreedy.from_agent(self, self.awi, self.awi._world.neg_n_steps)  # type: ignore[attr-defined]
+        self._port.init()
+
+    def before_step(self):
+        super().before_step()
+        self._port.before_step()
+
+    def on_negotiation_success(self, contract, mechanism):
+        super().on_negotiation_success(contract, mechanism)
+        selling = contract.annotation["product"] == self.awi.my_output_product
+        partner = contract.annotation["buyer"] if selling else contract.annotation["seller"]
+        a = contract.agreement
+        self._port.on_agreement(partner, (a["quantity"], a["time"], a["unit_price"]), selling)
+
+    def propose(self, negotiator_id, state, source=None):
+        rng = _rng_state()
+        expected = self._port.propose(negotiator_id, state.step)
+        _set_rng_state(rng)
+        got = super().propose(negotiator_id, state, source)
+        _check("Greedy.propose", expected, got, (negotiator_id, state.step))
+        return got
+
+    def respond(self, negotiator_id, state, source=None):
+        expected = self._port.respond(negotiator_id, state.current_offer, state.step)
+        got = super().respond(negotiator_id, state, source)
+        _check("Greedy.respond", expected, got, (negotiator_id, state.step, state.current_offer))
+        return got
+
+
+_CHECKED = {RandDistOneShotAgent: _CheckedRandDist, EqualDistOneShotAgent: _CheckedEqualDist, GreedyOneShotAgent: _CheckedGreedy}
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_partner_parity(context_type, seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    context = make_single_price_context(context_type, n_steps=20)
+    config = context.make_config()
+    placeholders = tuple(context.placeholder_types)
+    for p in config["agent_params"]:
+        t = p.get("controller_type", None)
+        if t is None:
+            continue
+        if issubclass(t, placeholders):
+            t = GreedyOneShotAgent
+        p["controller_type"] = _CHECKED.get(t, t)
+    params = context.world_params | config
+    params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
+    world = context.world_type(**params, one_offer_per_step=False)
+    _Checks.n, _Checks.failures = 0, []
+    world.run()
+    assert _Checks.n > 100, _Checks.n
+    assert not _Checks.failures, f"{len(_Checks.failures)} of {_Checks.n} decisions differ, e.g. {_Checks.failures[:3]}"
 
 
 # ---------------------------------------------------------------------------------------------- rules
@@ -235,3 +412,121 @@ def test_day_utility_matches_ufun():
         u, producible, *_ = day_utility(ins, outs, ex_qin, ex_pin, ex_qout, ex_pout, pc, dc, sp, 0.0, isc, osc, isc, 10, balance)
         assert u == pytest.approx(expected.utility, abs=1e-9)
         assert producible == expected.producible
+
+
+# ---------------------------------------------------------------------------------------------- environment and deployment
+
+
+def test_env_passes_gymnasium_checks():
+    from gymnasium.utils.env_checker import check_env
+
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+
+    check_env(FastOneShotEnv(), skip_render_check=True)
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+def test_env_episodes(context_type):
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+
+    env = FastOneShotEnv(context=make_single_price_context(context_type, n_steps=20))
+    env.action_space.seed(0)
+    obs, _ = env.reset(seed=0)
+    episodes = steps = 0
+    rewards = 0.0
+    while episodes < 3:
+        assert env.observation_space.contains(obs)
+        obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+        rewards += reward
+        steps += 1
+        assert not truncated
+        if terminated:
+            sim = env.sim
+            assert sim is not None and sim.day == sim.market.n_steps
+            # the rewards add up to the change of the agent's score
+            assert rewards == pytest.approx(info["score"] - 1.0)
+            episodes += 1
+            rewards = 0.0
+            obs, _ = env.reset()
+    assert steps > 3
+
+
+def test_env_rejects_multi_price_contexts():
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+
+    with pytest.raises(ValueError):
+        FastOneShotEnv(context=ANACOneShotContext())
+
+
+def test_policy_trained_on_fast_env_deploys_with_default_managers():
+    """The fast env's spaces are those of a deployed OneShotRLAgent's defaults; such an agent runs its model in a real world."""
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+
+    env = FastOneShotEnv()
+    om, am = (f() for f in default_single_price_managers())
+    assert env.observation_space == om.make_space()
+    assert env.action_space == am.make_space()
+    seen = []
+
+    def model(obs):
+        seen.append(obs)
+        assert env.observation_space.contains(obs)
+        return np.ones(env.action_space.shape, dtype=np.int64)
+
+    context = make_single_price_context(ANACOneShotContext, n_steps=20)
+    config = context.world_type.replace_agents(context.make_config(), context.placeholder_types, (OneShotRLAgent,), ({"models": [model]},))
+    world = context.world_type(**(context.world_params | config), one_offer_per_step=False)
+    (agent,) = [a._obj for a in world.agents.values() if isinstance(a._obj, OneShotRLAgent)]  # type: ignore[attr-defined]
+    world.run()
+    assert not agent.has_no_valid_model()
+    assert seen
+
+
+# ---------------------------------------------------------------------------------------------- distributions
+
+
+def _market_stats(scores: dict[str, float], levels: dict[str, int], n_agreements: int, n_negotiations: int):
+    return (
+        float(np.mean([s for a, s in scores.items() if levels[a] == 0])),
+        float(np.mean([s for a, s in scores.items() if levels[a] == 1])),
+        n_agreements / max(1, n_negotiations),
+    )
+
+
+def test_distributions_match_real_worlds():
+    """Partners-only markets: the same worlds run in real worlds and in the fast simulator give the same statistics.
+
+    The schedule and the partner ports are exact, so only the order of random draws differs; per-world results
+    differ, their means over worlds must agree within sampling noise.
+    """
+    real, fast = [], []
+    for seed in range(8):
+        random.seed(seed)
+        np.random.seed(seed)
+        context = make_single_price_context(ANACOneShotContext, n_steps=20)
+        config = context.make_config()
+        placeholders = tuple(context.placeholder_types)
+        for p in config["agent_params"]:
+            if issubclass(p.get("controller_type", object), placeholders):
+                p["controller_type"] = GreedyOneShotAgent
+        params = context.world_params | config
+        params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
+        world = context.world_type(**params, one_offer_per_step=False)
+        market = FastMarket.from_world(world)
+        world.run()
+        levels = {a: int(lv) for a, lv in zip(market.agent_ids, market.levels, strict=True)}
+        contracts = [c for c in world.saved_contracts if c["product_name"] == "p1"]
+        n_negotiations = sum(int((market.levels == 0).sum() * (market.levels == 1).sum()) for _ in range(market.n_steps))
+        scores = {a: s for a, s in world.scores().items() if a in levels}
+        real.append(_market_stats(scores, levels, len(contracts), n_negotiations))
+        sim = FastSim(market)
+        sim.reset()
+        assert sim.done
+        fast.append(_market_stats({a: sim.score(i) for i, a in enumerate(market.agent_ids)}, levels, sim.n_agreements, n_negotiations))
+    real_a, fast_a = np.asarray(real), np.asarray(fast)
+    diff = fast_a - real_a
+    se = diff.std(axis=0, ddof=1) / np.sqrt(len(diff))
+    for j, name in enumerate(("level-0 score", "level-1 score", "agreement rate")):
+        assert abs(diff[:, j].mean()) <= 3 * se[j] + 0.01, (
+            f"{name}: real {real_a[:, j].mean():.4f} fast {fast_a[:, j].mean():.4f} (se {se[j]:.4f})"
+        )
