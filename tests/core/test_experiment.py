@@ -50,3 +50,18 @@ def test_run_config_world_type_by_name():
     )
     assert not r["failed_run"], r["exception"]
     assert r["world_type"] == "SCML2024OneShotWorld"
+
+
+def test_run_config_default_scml2020_world():
+    from scml.scml2020 import RandomAgent
+
+    r = run_config(
+        {"agent_types": [RandomAgent], "n_steps": 3, "n_processes": 2, "compact": True, "no_logs": True, "_label": "x"},
+        funcs=["welfare_all", "bankruptcy_rate"],
+    )
+    assert not r["failed_run"], r["exception"]
+    assert "world_type" not in r
+    assert r["_label"] == "x"
+    assert isinstance(r["welfare_all"], float | int)
+    assert 0 <= r["bankruptcy_rate"] <= 1
+    assert r["n_steps"] == 3
