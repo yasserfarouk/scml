@@ -88,13 +88,14 @@ class _PlaceholderB(Placeholder):
     pass
 
 
+@pytest.mark.parametrize("same_placeholder_type", [False, True])
 @pytest.mark.parametrize("seed", range(5))
-def test_generate_returns_agents_in_types_order(seed):
+def test_generate_returns_agents_in_types_order(seed, same_placeholder_type):
     random.seed(seed)
     np.random.seed(seed)
-    # distinct placeholder types: same-type placeholders get mapped by world.replace_agents (owned elsewhere)
-    context = GeneralContext(placeholder_types=(_PlaceholderA, _PlaceholderB), placeholder_levels=(1, 0), n_processes=2)
-    world, agents = context.generate()
+    placeholders = (Placeholder, Placeholder) if same_placeholder_type else (_PlaceholderA, _PlaceholderB)
+    context = GeneralContext(placeholder_types=placeholders, placeholder_levels=(1, 0), n_processes=2)
+    world, agents = context.generate(types=(_PlaceholderA, _PlaceholderB))
     assert [type(a) for a in agents] == [_PlaceholderA, _PlaceholderB]
     assert [world.agent_profiles[a.id].input_product for a in agents] == [1, 0]
     assert world.info["placeholder_indices"] and len(world.info["placeholder_indices"]) == 2
