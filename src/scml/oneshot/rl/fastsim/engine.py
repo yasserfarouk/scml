@@ -1,0 +1,379 @@
+"""
+`FastSim`: a fast simulator of single-price, two-level OneShot worlds for RL training.
+
+It keeps only the game rules and replaces negmas' worlds and mechanisms by plain python state:
+
+- **Days** follow `SCML2024OneShotWorld.simulation_step`: exogenous contracts of the day, single price per
+  product taken from the trading prices at the start of the day, negotiations, then profits (`day_utility`,
+  identical to `OneShotUFun`), bankruptcy and the trading-price update.
+- **Negotiations** follow the schedule that `SAOMechanism` (``one_offer_per_step=False``, ``check_offers``,
+  ``end_on_no_response``) produces with synchronous OneShot agents, as a deployed `OneShotRLAgent`
+  experiences it in a competition world: in each round ``r`` (``0 .. neg_n_steps - 1``) every buyer moves
+  first on all its running negotiations (round 0: first proposals), then every seller responds to the
+  buyers' offers of that round. A move is accept (agreement), end, or a counter offer; a missing,
+  ``None`` or invalid counter offer (wrong quantity range, day or price) ends the negotiation, as
+  ``check_offers`` and ``end_on_no_response`` do. Negotiations still running after the last round time out.
+- **Agents** are the RL agent (its moves come from `act`) and fast partner ports (see `partners`).
+
+The simulator pauses whenever the RL agent has to move (`needs_action`); the RL agent then reads its
+`FastAWI` (`rl_awi`) exactly as a deployed agent reads its `OneShotAWI`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Generator
+from typing import Any
+
+import numpy as np
+from negmas import ResponseType, SAOResponse, make_issue, make_os
+
+from .awi import FastAWI, FastNMI, FastState
+from .market import FastMarket, day_utility
+from .partners import FastPartner, make_fast_partner
+
+__all__ = ["FastSim"]
+
+ACCEPT, REJECT, END = ResponseType.ACCEPT_OFFER, ResponseType.REJECT_OFFER, ResponseType.END_NEGOTIATION
+
+PartnerFactory = Callable[[type, FastAWI, int, dict[str, Any]], FastPartner]
+
+
+class FastSim:
+    """
+    A fast single-price OneShot simulator (see the module docstring).
+
+    Args:
+        market: The episode's static data (`FastMarket.from_context` or `FastMarket.from_world`).
+        partner_factory: Creates the partner of each non-RL agent from its real type, AWI, number of
+                         negotiation rounds and parameters. Defaults to the fast ports.
+
+    Remarks:
+        - Call `reset` to start, then `act` with the RL agent's responses while `needs_action` is true.
+        - Without an RL agent (``market.rl_index is None``), `reset` runs the whole episode.
+    """
+
+    def __init__(self, market: FastMarket, partner_factory: PartnerFactory | None = None):
+        self.market = market
+        self.partner_factory = partner_factory or make_fast_partner
+        self.rl_index = market.rl_index
+        self.awis = [FastAWI(self, i) for i in range(market.n_agents)]
+        self._ids = market.agent_ids
+        self._index = {aid: i for i, aid in enumerate(self._ids)}
+        n_steps = market.neg_n_steps
+        self._rel = [(r + 1) / (n_steps + 1) for r in range(n_steps)]
+
+    # ------------------------------------------------------------------ public API
+    @property
+    def rl_awi(self) -> FastAWI | None:
+        return self.awis[self.rl_index] if self.rl_index is not None else None
+
+    @property
+    def needs_action(self) -> bool:
+        """True while the simulation waits for the RL agent's move."""
+        return self._pending is not None
+
+    @property
+    def done(self) -> bool:
+        return self._done
+
+    @property
+    def is_first_move(self) -> bool:
+        """True if the pending RL move is a first proposal (no offers to respond to)."""
+        return self._pending == "propose"
+
+    def reset(self) -> None:
+        """Starts a new episode on the same market and runs it to the first RL move (or to its end)."""
+        m = self.market
+        n = m.n_agents
+        self.day = 0
+        self.round = 0
+        self.balances = m.initial_balances.astype(float)
+        self.profits: list[list[float]] = [[] for _ in range(n)]
+        self.is_bankrupt = np.zeros(n, dtype=bool)
+        self.trading_prices = m.catalog_prices.astype(float).copy()
+        self._betas_sum = m.catalog_quantities.astype(float).copy()
+        self.sold = np.zeros(n, dtype=np.int64)
+        self.bought = np.zeros(n, dtype=np.int64)
+        self.partners: list[FastPartner | None] = [None] * n
+        for i in range(n):
+            if i == self.rl_index:
+                continue
+            t = m.controller_types[i]
+            assert t is not None
+            self.partners[i] = self.partner_factory(t, self.awis[i], m.neg_n_steps, m.controller_params[i])
+        for p in self.partners:
+            if p is not None:
+                p.init()
+        self.raw_issues = self._make_issues(0)
+        self.issues: list[Any] = [self.raw_issues] + [None] * (m.n_products - 1)
+        self._done = False
+        self._pending: str | None = None
+        self._responses: dict[str, SAOResponse] | None = None
+        self._loop = self._run()
+        self._advance()
+
+    def act(self, responses: dict[str, SAOResponse]) -> None:
+        """Applies the RL agent's responses (partner id -> `SAOResponse`) and runs to its next move (or the end)."""
+        if self._pending is None:
+            raise RuntimeError("The simulation is not waiting for an RL action")
+        self._responses = responses
+        self._advance()
+
+    def run(self) -> None:
+        """Runs the episode to its end (only without an RL agent)."""
+        if self.rl_index is not None:
+            raise RuntimeError("run() is for markets without an RL agent; use act()")
+        if not hasattr(self, "_loop"):
+            self.reset()
+
+    def score(self, i: int) -> float:
+        return float(self.balances[i] / self.market.initial_balances[i])
+
+    # ------------------------------------------------------------------ views used by FastAWI
+    def offers_for(self, i: int) -> dict[str, Any]:
+        result = {}
+        for k in self._negs_of[i]:
+            if self._running[k] and self._started[k]:
+                result[self._partner_id(i, k)] = self._offer[k]
+        return result
+
+    def states_for(self, i: int) -> dict[str, FastState]:
+        result = {}
+        r = self.round
+        for k in self._negs_of[i]:
+            if not self._running[k]:
+                continue
+            started = self._started[k]
+            result[self._partner_id(i, k)] = FastState(r, self._rel[r] if started else 0.0, self._offer[k], started, True)
+        return result
+
+    def nmis_for(self, i: int) -> dict[str, FastNMI]:
+        result = {}
+        states = self.states_for(i)
+        for k in self._negs_of[i]:
+            if not self._running[k]:
+                continue
+            pid = self._partner_id(i, k)
+            b, s = self._buyer[k], self._seller[k]
+            annotation = {"buyer": self._ids[b], "seller": self._ids[s], "product": self._product, "sim_step": self.day}
+            result[pid] = FastNMI(self._os, states[pid], annotation, self.market.neg_n_steps)
+        return result
+
+    def secured(self, i: int, selling: bool) -> dict[str, int]:
+        result: dict[str, int] = {}
+        for k in self._negs_of[i]:
+            a = self._agreement[k]
+            if a is None:
+                continue
+            if selling == (self._seller[k] == i):
+                pid = self._partner_id(i, k)
+                result[pid] = result.get(pid, 0) + a[0]
+        return result
+
+    # ------------------------------------------------------------------ internals
+    def _partner_id(self, i: int, k: int) -> str:
+        return self._ids[self._seller[k]] if self._buyer[k] == i else self._ids[self._buyer[k]]
+
+    def _make_issues(self, product: int):
+        m = self.market
+        v = int(m.single_prices(self.trading_prices)[product])
+        step = min(self.day, m.n_steps - 1)
+        return [
+            make_issue(m.quantity_range, name="quantity"),
+            make_issue((step, step), name="time"),
+            make_issue((v, v), name="unit_price"),
+        ]
+
+    def _advance(self) -> None:
+        try:
+            self._pending = next(self._loop) if self._responses is None else self._loop.send(self._responses)
+        except StopIteration:
+            self._pending = None
+            self._done = True
+        self._responses = None
+
+    def _begin_day(self) -> None:
+        m = self.market
+        for product in range(1, m.n_products):
+            self.issues[product] = self._make_issues(product)
+        self._product = 1
+        self._os = make_os(self.issues[1])
+        self._v = int(self.issues[1][2].min_value)
+        self._qmin, self._qmax = m.quantity_range
+        buyers = [i for i in range(m.n_agents) if m.levels[i] == 1 and not self.is_bankrupt[i]]
+        sellers = [i for i in range(m.n_agents) if m.levels[i] == 0 and not self.is_bankrupt[i]]
+        self._buyers, self._sellers = buyers, sellers
+        self._buyer: list[int] = []
+        self._seller: list[int] = []
+        self._negs_of: list[list[int]] = [[] for _ in range(m.n_agents)]
+        for b in buyers:
+            for s in sellers:
+                k = len(self._buyer)
+                self._buyer.append(b)
+                self._seller.append(s)
+                self._negs_of[b].append(k)
+                self._negs_of[s].append(k)
+        n = len(self._buyer)
+        self._running = [True] * n
+        self._started = [False] * n
+        self._offer: list[Any] = [None] * n
+        self._agreement: list[Any] = [None] * n
+        self.sold[:] = 0
+        self.bought[:] = 0
+        self._contracts: list[list[tuple[int, float, bool]]] = [[] for _ in range(m.n_agents)]
+        for i, p in enumerate(self.partners):
+            if p is not None:
+                p.negotiators = {self._partner_id(i, k) for k in self._negs_of[i]}
+                p.before_step()
+
+    def _valid(self, outcome: Any) -> bool:
+        if outcome is None:
+            return False
+        try:
+            q, t, p = outcome
+        except (TypeError, ValueError):
+            return False
+        return self._qmin <= q <= self._qmax and t == self.day and p == self._v
+
+    def _agree(self, k: int, outcome: tuple) -> None:
+        b, s = self._buyer[k], self._seller[k]
+        q = int(outcome[0])
+        self._running[k] = False
+        self._agreement[k] = outcome
+        self.bought[b] += q
+        self.sold[s] += q
+        self._contracts[b].append((q, outcome[2], False))
+        self._contracts[s].append((q, outcome[2], True))
+        pb, ps = self.partners[b], self.partners[s]
+        if pb is not None:
+            pb.on_agreement(self._ids[s], outcome, selling=False)
+        if ps is not None:
+            ps.on_agreement(self._ids[b], outcome, selling=True)
+
+    def _apply(self, i: int, negs: list[int], responses: dict[str, Any], first: bool) -> None:
+        """Applies agent i's move on `negs` (first: proposals given as outcomes, else `SAOResponse`s)."""
+        for k in negs:
+            r = responses.get(self._partner_id(i, k), None)
+            self._started[k] = True
+            if first:
+                outcome = r
+                if not self._valid(outcome):
+                    self._running[k] = False
+                    continue
+                self._offer[k] = tuple(outcome)
+                continue
+            if r is None or r.response == END:
+                self._running[k] = False
+                continue
+            if r.response == ACCEPT:
+                if self._offer[k] is None:
+                    self._running[k] = False
+                    continue
+                self._agree(k, self._offer[k])
+                continue
+            if r.response == REJECT:
+                outcome = r.outcome
+                if not self._valid(outcome):
+                    self._running[k] = False
+                    continue
+                self._offer[k] = tuple(outcome)
+                continue
+            # any other response (e.g. NO_RESPONSE) ends the negotiation (end_on_no_response)
+            self._running[k] = False
+
+    def _move(self, i: int, first: bool) -> Generator[str, Any, None]:
+        negs = [k for k in self._negs_of[i] if self._running[k]]
+        if not negs:
+            return
+        if i == self.rl_index:
+            if first:
+                # only the first negotiation of the agent was started when its first proposals are asked for
+                self._started[negs[0]] = True
+            responses = yield ("propose" if first else "respond")
+            if first:
+                responses = {pid: (None if r is None or r.response == END else r.outcome) for pid, r in (responses or {}).items()}
+            self._apply(i, negs, responses or {}, first)
+            return
+        partner = self.partners[i]
+        assert partner is not None
+        if first:
+            proposals = partner.first_proposals([self._partner_id(i, k) for k in negs])
+            self._apply(i, negs, proposals or {}, first)
+            return
+        rel = self._rel[self.round]
+        offers, states = {}, {}
+        for k in negs:
+            pid = self._partner_id(i, k)
+            offers[pid] = self._offer[k]
+            states[pid] = FastState(self.round, rel, self._offer[k], True, True)
+        self._apply(i, negs, partner.counter_all(offers, states) or {}, first)
+
+    def _run(self) -> Generator[str, Any, None]:
+        m = self.market
+        while self.day < m.n_steps:
+            self._begin_day()
+            for r in range(m.neg_n_steps):
+                self.round = r
+                for b in self._buyers:
+                    yield from self._move(b, first=r == 0)
+                for s in self._sellers:
+                    yield from self._move(s, first=False)
+            self.round = m.neg_n_steps - 1
+            for k in range(len(self._running)):
+                self._running[k] = False
+            self._end_day()
+            self.day += 1
+
+    def _end_day(self) -> None:
+        m = self.market
+        d = self.day
+        sold_q = np.zeros(m.n_products)
+        sold_p = np.zeros(m.n_products)
+        for i in range(m.n_agents):
+            if self.is_bankrupt[i] and not m.penalize_bankrupt_for_future_contracts:
+                continue
+            inputs = [(q, p) for q, p, is_out in self._contracts[i] if not is_out]
+            outputs = [(q, p) for q, p, is_out in self._contracts[i] if is_out]
+            iscale, oscale = m.penalty_scales(i, self.trading_prices)
+            u, *_ = day_utility(
+                inputs,
+                outputs,
+                int(m.ex_qin[i, d]),
+                float(m.ex_pin[i, d]),
+                int(m.ex_qout[i, d]),
+                float(m.ex_pout[i, d]),
+                float(m.costs[i]),
+                float(m.disposal_costs[i, d]),
+                float(m.shortfall_penalties[i, d]),
+                float(m.storage_costs[i, d]),
+                iscale,
+                oscale,
+                iscale,
+                int(m.n_lines[i]),
+                float(self.balances[i]),
+            )
+            self.profits[i].append(u)
+            self.balances[i] += u
+            if self.balances[i] < m.bankruptcy_limit:
+                self.is_bankrupt[i] = True
+            # negotiated sales (the buyer side counts each contract once)
+            for q, p, is_out in self._contracts[i]:
+                if is_out and q > 0:
+                    sold_q[self._product] += q
+                    sold_p[self._product] += q * p
+        # exogenous contracts are executed too
+        sold_q += m.exogenous_summary[d, :, 0]
+        sold_p += m.exogenous_summary[d, :, 1]
+        self._update_trading_prices(sold_q, sold_p)
+
+    def _update_trading_prices(self, sold_q: np.ndarray, sold_p: np.ndarray) -> None:
+        m = self.market
+        has_trade = sold_q > 0
+        real = np.divide(sold_p, sold_q, out=np.zeros_like(sold_p), where=has_trade)
+        tp, bs, disc = self.trading_prices, self._betas_sum, m.trading_price_discount
+        new_tp = tp.copy()
+        new_bs = bs.copy()
+        new_tp[has_trade] = tp[has_trade] * bs[has_trade] * disc + real[has_trade] * sold_q[has_trade]
+        new_bs[has_trade] = bs[has_trade] * disc + sold_q[has_trade]
+        new_tp[has_trade] /= new_bs[has_trade]
+        self.trading_prices, self._betas_sum = new_tp, new_bs
