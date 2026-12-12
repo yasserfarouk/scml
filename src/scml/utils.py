@@ -18,7 +18,7 @@ from negmas.serialization import deserialize, serialize
 from negmas.tournaments import TournamentResults, WorldRunResults, tournament
 
 from scml.oneshot.agent import OneShotAgent
-from scml.oneshot.agents import (
+from scml.oneshot.agents import (  # noqa: F401 (kept importable from scml.utils)
     GreedyOneShotAgent,
     SingleAgreementAspirationAgent,
     SyncRandomOneShotAgent,
@@ -146,11 +146,9 @@ DefaultAgents2023 = (
 # The non-competitors that ``anac2021_oneshot`` uses by default.
 DefaultAgentsOneShot2021 = DefaultAgentsOneShot
 
-DefaultAgentsOneShot2022 = DefaultAgentsOneShot2023 = (
-    GreedyOneShotAgent,
-    SingleAgreementAspirationAgent,
-    SyncRandomOneShotAgent,
-)
+# anac2022_oneshot/anac2023_oneshot always ran with DefaultAgentsOneShot (their config generator replaced any
+# other list), so that is what these names hold.
+DefaultAgentsOneShot2022 = DefaultAgentsOneShot2023 = DefaultAgentsOneShot
 
 DefaultAgentsOneShot2024 = DefaultAgentsOneShot
 DefaultAgentsStd2024 = DefaultAgentsStd
@@ -475,21 +473,36 @@ def anac_config_generator(
 anac_config_generator_std_old = anac_config_generator
 
 
-def anac_config_generator_oneshot(*args, **kwargs):
+def default_non_competitors(year: int | None, oneshot: bool) -> tuple:
+    """The background (non-competitor) agents of a year's OneShot or (2024+) Std tournaments.
+
+    Returns `DefaultAgentsOneShot<year>` or `DefaultAgentsStd<year>`, falling back to `DefaultAgentsOneShot` /
+    `DefaultAgentsStd` for years without their own list.
+    """
+    base = "DefaultAgentsOneShot" if oneshot else "DefaultAgentsStd"
+    return globals().get(f"{base}{year}", globals()[base])
+
+
+def _with_default_non_competitors(args, kwargs, oneshot: bool):
+    """Uses the caller's non_competitors if given, otherwise the year's default list."""
+    year = kwargs.get("year", args[0] if args else None)
     if len(args) >= 5:
-        args = tuple(list(args[:4]) + [DefaultAgentsOneShot] + list(args[5:]))
-    else:
-        kwargs["non_competitors"] = DefaultAgentsOneShot
+        if args[4] is None:
+            args = tuple(list(args[:4]) + [default_non_competitors(year, oneshot)] + list(args[5:]))
+    elif kwargs.get("non_competitors") is None:
+        kwargs["non_competitors"] = default_non_competitors(year, oneshot)
+    return args, kwargs
+
+
+def anac_config_generator_oneshot(*args, **kwargs):
+    args, kwargs = _with_default_non_competitors(args, kwargs, oneshot=True)
     kwargs["oneshot_world"] = True
     kwargs["std_world"] = False
     return anac_config_generator(*args, **kwargs)
 
 
 def anac_config_generator_std_new(*args, **kwargs):
-    if len(args) >= 5:
-        args = tuple(list(args[:4]) + [DefaultAgentsStd] + list(args[5:]))
-    else:
-        kwargs["non_competitors"] = DefaultAgentsStd
+    args, kwargs = _with_default_non_competitors(args, kwargs, oneshot=False)
     kwargs["std_world"] = True
     kwargs["oneshot_world"] = False
 
@@ -2100,7 +2113,7 @@ def anac2021_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2021, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -2539,7 +2552,7 @@ def anac2022_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2022, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -3017,7 +3030,7 @@ def anac2023_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2023, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -3152,7 +3165,7 @@ def anac2024_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2024, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -3289,7 +3302,7 @@ def anac2024_std(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2024, oneshot=False)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["std_world"] = True
@@ -3426,7 +3439,7 @@ def anac2025_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2025, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -3563,7 +3576,7 @@ def anac2025_std(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2025, oneshot=False)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["std_world"] = True
@@ -3700,7 +3713,7 @@ def anac2026_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2026, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -3837,7 +3850,7 @@ def anac2026_std(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2026, oneshot=False)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["std_world"] = True
@@ -3974,7 +3987,7 @@ def anac2027_oneshot(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2027, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
@@ -4111,7 +4124,7 @@ def anac2027_std(
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
     if non_competitors is None:
-        non_competitors = DefaultAgentsOneShot
+        non_competitors = default_non_competitors(2027, oneshot=False)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["std_world"] = True
