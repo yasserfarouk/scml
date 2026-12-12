@@ -476,11 +476,10 @@ def test_validation_errors():
         OneShotMAEnv(am, [om], context=context, check_context=False)
     with pytest.raises(ValueError, match="agent types"):
         OneShotMAEnv(am, om, context=context, agent_types=(Placeholder,), check_context=False)
-    # the context does not record which factory each placeholder is: keys cannot be matched to factories
-    with pytest.raises(ValueError, match="same type"):
-        OneShotMAEnv(am, om, context=context, agent_params=({"name": "x"}, {"name": "y"}), check_context=False).reset(seed=0)
-    with pytest.raises(ValueError, match="same type"):
-        OneShotMAEnv(am, om, context=context, agent_types=(PlaceholderA, PlaceholderB), check_context=False).reset(seed=0)
+    # contexts record which factory each placeholder is: same-type placeholders may get different types
+    env = OneShotMAEnv(am, om, context=context, agent_types=(PlaceholderB, PlaceholderA), check_context=False)
+    env.reset(seed=0)
+    assert [type(env.controlled_agents[agent_key(i)]) for i in range(2)] == [PlaceholderB, PlaceholderA]
 
 
 def test_same_type_placeholders_with_recorded_indices_map_exactly():
