@@ -13,6 +13,19 @@ Unreleased
   the thread pool that enforces per-call time limits). Observations, rewards, contracts and scores are unchanged.
   Pass ``sync_calls=False`` to the environment to enforce per-call time limits; a ``sync_calls`` value in the
   context's ``world_params`` takes precedence. Worlds, contexts, tournaments and deployed RL agents are not affected.
+* SCML 2025 and 2026: adding ``SCML2025World``/``SCML2026World``, ``SCML2025OneShotWorld``/``SCML2026OneShotWorld``,
+  ``SCML2025StdWorld``/``SCML2026StdWorld``, ``STD_DEFAULT_PARAMS2025``/``STD_DEFAULT_PARAMS2026``, the
+  ``anac2025_oneshot``/``anac2025_std``/``anac2026_oneshot``/``anac2026_std`` tournament runners (with their config and
+  world generators), ``DefaultAgentsOneShot2025/2026`` and ``DefaultAgentsStd2025/2026``, and ``year=2025``/``2026`` in
+  the ANAC and limited-partner contexts. Both years use the 2024 rules unchanged. Every track now forms the chain
+  2024 -> 2025 -> 2026 -> 2027 (the 2027 classes derive from the 2026 ones).
+* ``scml run2025``/``run2026``/``tournament2025``/``tournament2026`` are now real commands that use their own year's
+  classes and runners (``run2025``/``tournament2025`` used to be aliases of the 2024 commands).
+* Adding ``DefaultAgents2020`` and ``DefaultAgentsOneShot2021`` (the non-competitors the 2020 std/collusion and 2021
+  oneshot runners use by default) and exporting every year's default-agent tuples and ``anac2021/2022/2023_tournament``
+  from ``scml.utils``.
+* bugfix: ``scml run2020``..``run2023`` (std) crashed with ``KeyError: 'partners'`` after the simulation, and
+  ``scml tournament2020`` turned its default non-competitors into one invalid type name.
 
 
 0.8.4 (2026.09.01)
