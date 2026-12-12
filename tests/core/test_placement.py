@@ -29,7 +29,6 @@ from scml.oneshot.world import SCML2024OneShotWorld, SCML2027OneShotWorld
 from scml.std.agents import GreedyStdAgent, RandomStdAgent, SyncRandomStdAgent
 from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
 
-BUG = pytest.mark.xfail(strict=True, reason="placement bug in generate (fixed in the next commit)")
 ONESHOT_WORLDS = [SCML2024OneShotWorld, SCML2027OneShotWorld]
 STD_WORLDS = [SCML2024StdWorld, SCML2027StdWorld]
 ALL_WORLDS = ONESHOT_WORLDS + STD_WORLDS
@@ -67,7 +66,6 @@ def test_agent_processes_in_level_order(world_type):
     assert _placement(config) == [(a, 0), (b, 0), (b, 1), (a, 1)]
 
 
-@BUG
 @pytest.mark.parametrize("world_type", ALL_WORLDS)
 def test_agent_processes_unsorted_are_honoured(world_type):
     a, b, c = _agents_for(world_type)
@@ -82,7 +80,6 @@ def test_agent_processes_unsorted_are_honoured(world_type):
     assert placement == [(b, 0), (a, 0), (a, 1), (c, 2)]
 
 
-@BUG
 @pytest.mark.parametrize("world_type", ALL_WORLDS)
 def test_agent_processes_params_follow_their_agents(world_type):
     a, b, c = _agents_for(world_type)
@@ -94,7 +91,6 @@ def test_agent_processes_params_follow_their_agents(world_type):
     assert got == [(b, "agent1", 0), (a, "agent3", 0), (a, "agent0", 1), (c, "agent2", 2)]
 
 
-@BUG
 @pytest.mark.parametrize("world_type", ALL_WORLDS)
 def test_agent_processes_world_matches_config(world_type):
     a, b, c = _agents_for(world_type)
@@ -109,7 +105,6 @@ def test_agent_processes_world_matches_config(world_type):
     assert world.n_processes == 3
 
 
-@pytest.mark.xfail(strict=False, reason="placement bug in generate (fixed in the next commit)")
 @pytest.mark.parametrize("world_type", ALL_WORLDS)
 def test_agent_processes_defines_n_processes(world_type):
     a, b, _ = _agents_for(world_type)
@@ -119,7 +114,6 @@ def test_agent_processes_defines_n_processes(world_type):
     assert [prof.level for prof in config["profiles"]] == [0, 1, 2]
 
 
-@BUG
 @pytest.mark.parametrize("world_type", ALL_WORLDS)
 def test_agent_processes_inconsistent_n_processes_raises(world_type):
     a, b, _ = _agents_for(world_type)
@@ -127,7 +121,6 @@ def test_agent_processes_inconsistent_n_processes_raises(world_type):
         world_type.generate([a, b, a], agent_processes=[0, 1, 2], n_processes=2, n_steps=5)
 
 
-@BUG
 @pytest.mark.parametrize(
     "processes,match",
     [
@@ -157,12 +150,11 @@ def test_agent_processes_with_random_types_raises(world_type):
         world_type.generate([a, b], agent_processes=[0, 1], random_agent_types=True, n_steps=5)
 
 
-@BUG
 @pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
 def test_params_length_mismatch_raises(world_type):
     a, b, _ = _agents_for(world_type)
     with pytest.raises(ValueError, match="agent_params"):
-        world_type.generate([a, b], agent_params=[{}], agent_processes=[0, 1], n_steps=5)
+        world_type.generate([a, b], agent_params=[{}, {}, {}], agent_processes=[0, 1], n_steps=5)
 
 
 @pytest.mark.parametrize("world_type", ALL_WORLDS)
@@ -172,7 +164,6 @@ def test_single_type_fills_every_factory(world_type):
     assert _placement(config) == [(a, 0), (a, 0), (a, 1), (a, 1), (a, 1)]
 
 
-@BUG
 @pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
 def test_single_type_given_as_string(world_type):
     from negmas.helpers import get_full_type_name
@@ -193,7 +184,6 @@ def test_single_type_params_are_copied_per_agent(world_type):
     assert params == {"controller_params": {"x": [1]}}, "the caller's params must not be modified"
 
 
-@BUG
 @pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
 def test_shared_params_dict_does_not_alias_types(world_type):
     a, b, _ = _agents_for(world_type)
@@ -203,7 +193,6 @@ def test_shared_params_dict_does_not_alias_types(world_type):
     assert shared == {}, "the caller's params must not be modified"
 
 
-@BUG
 @pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
 def test_fixed_order_when_types_match_agent_count(world_type):
     """With `random_agent_types=False` and one type per factory, types are used in order (as documented)."""
@@ -257,7 +246,6 @@ def test_generation_is_reproducible_with_seeds(world_type):
     ]
 
 
-@BUG
 @settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(
     processes=st.lists(st.integers(0, 3), min_size=2, max_size=9),
@@ -284,3 +272,12 @@ def test_hypothesis_agent_processes_placement(processes, oneshot, data):
     assert len(config["catalog_prices"]) == n_processes + 1
     # the config is level-sorted (the world assumes it)
     assert [prof.level for prof in config["profiles"]] == sorted(processes)
+
+
+@pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
+def test_deep_chain_in_short_world(world_type):
+    """More processes than steps used to crash the catalog price calculation."""
+    a, _, _ = _agents_for(world_type)
+    config = world_type.generate(a, n_processes=4, n_agents_per_process=1, n_steps=2)
+    assert len(config["catalog_prices"]) == 5
+    assert all(p > 0 for p in config["catalog_prices"])
