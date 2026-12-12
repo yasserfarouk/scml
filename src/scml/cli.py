@@ -20,7 +20,7 @@ import pandas as pd
 import yaml
 from click_aliases import ClickAliasedGroup
 from negmas import save_stats
-from negmas.helpers import humanize_time, unique_name
+from negmas.helpers import get_full_type_name, humanize_time, unique_name
 from negmas.helpers.inout import load
 from negmas.tournaments import TournamentResults
 from rich import print
@@ -78,6 +78,7 @@ from scml.utils import (
     anac2026_std,
     anac2027_oneshot,
     anac2027_std,
+    default_non_competitors,
 )
 
 try:
@@ -131,6 +132,14 @@ DEFAULT_STD_NONCOMPETITORS = [
     "scml.std.agents.RandomStdAgent",
     "scml.std.agents.SyncRandomStdAgent",
 ]
+
+
+def _default_noncompetitor_names(year: int, oneshot: bool) -> str:
+    """The year's default background agents for a tournament command, as the ';'-separated --non-competitors value.
+
+    These are the agents the year's tournaments actually use (see `scml.utils.default_non_competitors`).
+    """
+    return ";".join(get_full_type_name(_) for _ in default_non_competitors(year, oneshot))
 
 
 def get_range(x, x_min, x_max):
@@ -2813,7 +2822,7 @@ def tournament2021(
     if not competitors:
         competitors = DEFAULT_ONESHOT if oneshot else DEFAULT_STD_OLD
     if not non_competitors:
-        non_competitors = ";".join(DEFAULT_ONESHOT_NONCOMPETITORS) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS_OLD)
+        non_competitors = _default_noncompetitor_names(2021, True) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS_OLD)
     if len(output) == 0 or output == "none":
         output = None
     if output:
@@ -2905,7 +2914,7 @@ def tournament2021(
                     non_competitors[i] = ("scml.scml2020.agents.") + cp
 
     if non_competitors is None:
-        non_competitors = DEFAULT_ONESHOT_NONCOMPETITORS if ttype == "oneshot" else DEFAULT_2021_NONCOMPETITORS
+        non_competitors = default_non_competitors(2021, True) if ttype == "oneshot" else DEFAULT_2021_NONCOMPETITORS
         non_competitor_params = tuple({} for _ in range(len(non_competitors)))
     print(f"Tournament will be run between {len(all_competitors)} agents: ")
     pprint(all_competitors)
@@ -3093,7 +3102,7 @@ def tournament2022(
     if not competitors:
         competitors = DEFAULT_ONESHOT if oneshot else DEFAULT_STD_OLD
     if not non_competitors:
-        non_competitors = ";".join(DEFAULT_ONESHOT_NONCOMPETITORS) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS_OLD)
+        non_competitors = _default_noncompetitor_names(2022, True) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS_OLD)
     if len(output) == 0 or output == "none":
         output = None
     if output:
@@ -3370,7 +3379,7 @@ def tournament2023(
     if not competitors:
         competitors = DEFAULT_ONESHOT if oneshot else DEFAULT_STD_OLD
     if not non_competitors:
-        non_competitors = ";".join(DEFAULT_ONESHOT_NONCOMPETITORS) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS_OLD)
+        non_competitors = _default_noncompetitor_names(2023, True) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS_OLD)
     if len(output) == 0 or output == "none":
         output = None
     if output:
@@ -3462,7 +3471,7 @@ def tournament2023(
                     non_competitors[i] = ("scml.scml2020.agents.") + cp
 
     if non_competitors is None:
-        non_competitors = DEFAULT_ONESHOT_NONCOMPETITORS if ttype == "oneshot" else DEFAULT_2021_NONCOMPETITORS
+        non_competitors = default_non_competitors(2023, True) if ttype == "oneshot" else DEFAULT_2021_NONCOMPETITORS
         non_competitor_params = tuple({} for _ in range(len(non_competitors)))
     print(f"Tournament will be run between {len(all_competitors)} agents: ")
     pprint(all_competitors)
@@ -3668,7 +3677,7 @@ def _run_anac_tournament(
     if not competitors:
         competitors = DEFAULT_ONESHOT if oneshot else DEFAULT_STD
     if not non_competitors:
-        non_competitors = ";".join(DEFAULT_ONESHOT_NONCOMPETITORS) if oneshot else ";".join(DEFAULT_STD_NONCOMPETITORS)
+        non_competitors = _default_noncompetitor_names(year, oneshot)
     if len(output) == 0 or output == "none":
         output = None
     if output:
@@ -3762,7 +3771,7 @@ def _run_anac_tournament(
                     non_competitors[i] = ("scml.std.agents.") + cp
 
     if non_competitors is None:
-        non_competitors = DEFAULT_ONESHOT_NONCOMPETITORS if ttype == "oneshot" else DEFAULT_STD_NONCOMPETITORS
+        non_competitors = default_non_competitors(year, ttype == "oneshot")
         non_competitor_params = tuple({} for _ in range(len(non_competitors)))
     print(f"Tournament will be run between {len(all_competitors)} agents: ")
     pprint(all_competitors)
