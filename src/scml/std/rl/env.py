@@ -24,15 +24,31 @@ class StdEnv(OneShotEnv):
         agent_params: dict[str, Any] | None = None,
         extra_checks: bool = True,
         skip_after_negotiations: bool = True,
+        debug: bool = False,
     ):
+        # OneShotEnv has a different parameter order (render_mode comes last) so pass everything by name
         super().__init__(
-            action_manager,
-            observation_manager,
-            reward_function,
-            render_mode,
-            context,
-            agent_type,
-            agent_params,
-            extra_checks,
-            skip_after_negotiations,
+            action_manager=action_manager,
+            observation_manager=observation_manager,
+            reward_function=reward_function,
+            context=context,
+            agent_type=agent_type,  # type: ignore[arg-type]
+            agent_params=agent_params,
+            extra_checks=extra_checks,
+            skip_after_negotiations=skip_after_negotiations,
+            render_mode=render_mode,
+            debug=debug,
         )
+
+    def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[Any, dict[str, Any]]:
+        # OneShotEnv checks the world against the context's placeholder types (the oneshot `Placeholder`
+        # for std contexts) while the world contains `agent_type`. Check against `agent_type` instead.
+        extra_checks = self._extra_checks
+        self._extra_checks = False
+        try:
+            result = super().reset(seed=seed, options=options)
+        finally:
+            self._extra_checks = extra_checks
+        if extra_checks:
+            assert self._context.is_valid_world(self._world, types=(self._agent_type,))  # type: ignore[call-arg]
+        return result
