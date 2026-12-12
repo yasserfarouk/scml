@@ -288,3 +288,42 @@ def test_n_agents_per_process_wrong_length_warns(world_type):
     a, _, _ = _agents_for(world_type)
     with pytest.warns(UserWarning, match="n_agents_per_process"):
         world_type.generate(a, n_agents_per_process=[2, 3, 4], n_processes=2, n_steps=3)
+
+
+XFAIL_2027 = pytest.mark.xfail(strict=True, reason="2027 generate reads n_processes, not agent_processes (fixed in the next commit)")
+
+
+def _2027_two_level_markup(config):
+    from scml.oneshot.world import SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS
+
+    return list(config["info"]["profit_means"]) == list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS)
+
+
+@pytest.mark.parametrize(
+    "kwargs,two_levels",
+    [
+        ({"agent_processes": [0, 0, 1, 1]}, True),
+        pytest.param({"agent_processes": [0, 1, 2]}, False, marks=XFAIL_2027),
+        ({"agent_processes": [0, 1, 2], "n_processes": None}, False),
+        pytest.param({"agent_processes": [0, 0, 1], "n_processes": None}, True, marks=XFAIL_2027),
+        ({"n_agents_per_process": [2, 2], "n_processes": 2}, True),
+        ({"n_agents_per_process": [2, 2, 2], "n_processes": 3}, False),
+    ],
+)
+def test_2027_oneshot_generate_defaults_apply_with_placement(kwargs, two_levels):
+    """The 2027 generate() defaults (profiles, two-level markup) must survive placement arguments."""
+    from scml.oneshot.world import SCML2027_ONESHOT_GENERATE_RULES
+
+    n = len(kwargs["agent_processes"]) if "agent_processes" in kwargs else sum(kwargs["n_agents_per_process"])
+    config = SCML2027OneShotWorld.generate([GreedyOneShotAgent] * n, n_steps=3, **kwargs)
+    for k, v in SCML2027_ONESHOT_GENERATE_RULES.items():
+        assert config["info"][k] == v, k
+    assert _2027_two_level_markup(config) == two_levels
+
+
+def test_2027_oneshot_single_strategy_keeps_generate_defaults():
+    from scml.oneshot.world import SCML2027_ONESHOT_GENERATE_RULES
+
+    config = SCML2027OneShotWorld.single_strategy_config(GreedyOneShotAgent, n_steps=3, agent_processes=[0, 1, 1])
+    assert all(config["info"][k] == v for k, v in SCML2027_ONESHOT_GENERATE_RULES.items())
+    assert _2027_two_level_markup(config)
