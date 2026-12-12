@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from scml.oneshot.common import OneShotProfile
+from scml.oneshot.common import SYSTEM_BUYER_ID, SYSTEM_SELLER_ID, OneShotProfile
 
 if TYPE_CHECKING:
     from .engine import FastSim
@@ -75,10 +75,12 @@ class FastAWI:
         self._id = m.agent_ids[index]
         self.agent = _AgentProxy(self._id)
         self._level = int(m.levels[index])
-        self._suppliers = [m.agent_ids[j] for j in m.suppliers_of(index)]
-        self._consumers = [m.agent_ids[j] for j in m.consumers_of(index)]
+        # as the real AWI: the system agents are the partners of the first and last levels
+        self._suppliers = [m.agent_ids[j] for j in m.suppliers_of(index)] if self._level > 0 else [SYSTEM_SELLER_ID]
+        self._consumers = [m.agent_ids[j] for j in m.consumers_of(index)] if self._level < m.n_products - 2 else [SYSTEM_BUYER_ID]
         self._profile: OneShotProfile = m.profiles[index]
         self._capacities = [int(m.n_lines[m.levels == lv].sum()) for lv in range(m.n_products - 1)]
+        self._n_competitors = int((m.levels == self._level).sum()) - 1
 
     # ------------------------------------------------------------------ static information
     @property
@@ -159,7 +161,7 @@ class FastAWI:
 
     @property
     def n_competitors(self) -> int:
-        return int((self._sim.market.levels == self._level).sum()) - 1
+        return self._n_competitors
 
     @property
     def catalog_prices(self) -> np.ndarray:
@@ -182,10 +184,7 @@ class FastAWI:
 
     @property
     def exogenous_contract_summary(self) -> list[tuple[int, int]]:
-        if not self._sim.market.publish_exogenous_summary:
-            return []
-        s = self._sim.market.exogenous_summary[self._sim.day]
-        return [(a, b) for a, b in s]
+        return self._sim.exogenous_summary
 
     @property
     def current_exogenous_input_quantity(self) -> int:
