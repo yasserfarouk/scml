@@ -9,6 +9,7 @@ Contents
    installation
    usage
    tutorials
+   placement
    marl
    rl_training_speed
    faq
