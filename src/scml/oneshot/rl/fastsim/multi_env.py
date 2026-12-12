@@ -1,0 +1,256 @@
+"""
+`FastOneShotMAEnv`: a PettingZoo-parallel-style environment controlling several agents of a single-price (SCML 2027)
+OneShot world, backed by `FastSim`.
+
+It mirrors `OneShotMAEnv` (agent keys ``agent_0, agent_1, ...`` in the order of the context's placeholders, dicts of
+observations, rewards, terminations, truncations and infos, inactive agents) with the fast simulator's schedule: one
+environment step is one half-round of negotiation (all buyers move, then all sellers), and the agents acting in it
+are those that a deployed `OneShotRLAgent` would be called for at that point of a competition world.
+"""
+
+from __future__ import annotations
+
+import copy
+import random
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+from gymnasium import spaces
+
+from scml.oneshot.agents import Placeholder
+from scml.oneshot.context import ANACOneShotContext, BaseContext
+from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.multi_env import agent_key
+from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
+from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
+
+from .engine import FastSim
+from .market import FastMarket
+
+__all__ = ["FastOneShotMAEnv"]
+
+
+def _per_agent(x: Any, n: int, name: str) -> list:
+    if isinstance(x, (list, tuple)):
+        if len(x) != n:
+            raise ValueError(f"{name} has {len(x)} values but the context controls {n} agents")
+        return list(x)
+    return [x] * n
+
+
+class FastOneShotMAEnv:
+    """
+    A fast multi-agent environment for single-price OneShot worlds (see the module docstring).
+
+    Args:
+        action_managers: One action manager for all agents or one per agent (default: `make_action_manager(context)`).
+        observation_managers: One observation manager for all agents or one per agent (default:
+                              `make_observation_manager(context)`). Every agent gets its own copy, renewed at `reset`.
+        reward_functions: One reward function for all agents or one per agent (default: the score change).
+        context: A single-price context with one placeholder per controlled agent (default:
+                 ``ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * n_agents)``).
+        n_agents: Number of controlled agents. Only used if `context` is `None`.
+        max_regenerations: How many worlds to generate at `reset` to find one in which an agent has to act.
+        render_mode: Not used.
+
+    Remarks:
+        - Agents are keyed ``agent_0``, ``agent_1``, ... in the order of the context's placeholders (honouring its
+          `placeholder_levels`), as in `OneShotMAEnv`. ``infos[agent]["agent_id"]`` is the agent's id in the episode.
+        - An agent that does not act in a step is *inactive*: its action (if given) is ignored, it receives its last
+          observation again and ``infos[agent]["active"]`` is `False`. Actions must be given for all active agents.
+        - Differences from `OneShotMAEnv` (to match deployed agents): buyers and sellers act in alternate steps
+          (a seller sees the offers buyers made in the same round), offers are already visible when partners move
+          first, the last day is played and the offer histories start empty.
+        - All agents terminate together at the end of the simulation; `truncations` are always `False`.
+    """
+
+    metadata = {"name": "scml_oneshot_fast_marl_v0", "render_modes": []}
+
+    def __init__(
+        self,
+        action_managers: ActionManager | Sequence[ActionManager] | None = None,
+        observation_managers: ObservationManager | Sequence[ObservationManager] | None = None,
+        reward_functions: RewardFunction | Sequence[RewardFunction] | None = None,
+        context: BaseContext | None = None,
+        n_agents: int = 2,
+        max_regenerations: int = 100,
+        render_mode=None,
+    ):
+        if context is None:
+            context = make_single_price_context(ANACOneShotContext, placeholder_types=(Placeholder,) * n_agents)
+        if not is_single_price_context(context):
+            raise ValueError("FastOneShotMAEnv simulates single-price worlds only: use a 2027 context")
+        n = len(context.placeholder_types)
+        if n < 1:
+            raise ValueError("The context has no placeholder types: nothing to control")
+        self._context = context
+        if action_managers is None:
+            action_managers = make_action_manager(context)
+        if observation_managers is None:
+            observation_managers = make_observation_manager(context)
+        if reward_functions is None:
+            reward_functions = DefaultRewardFunction()
+        self._action_managers: list[ActionManager] = _per_agent(action_managers, n, "action_managers")
+        self._obs_templates: list[ObservationManager] = [
+            self._fresh(o) for o in _per_agent(observation_managers, n, "observation_managers")
+        ]
+        self._obs_managers: list[ObservationManager] = [self._fresh(o) for o in self._obs_templates]
+        self._reward_functions: list[RewardFunction] = _per_agent(reward_functions, n, "reward_functions")
+        self._max_regenerations = max_regenerations
+        self.render_mode = render_mode
+        self.possible_agents: list[str] = [agent_key(i) for i in range(n)]
+        self.agents: list[str] = []
+        self.action_spaces: dict[str, spaces.Space] = {
+            k: m.make_space() for k, m in zip(self.possible_agents, self._action_managers, strict=True)
+        }
+        self.observation_spaces: dict[str, spaces.Space] = {
+            k: m.make_space() for k, m in zip(self.possible_agents, self._obs_managers, strict=True)
+        }
+        self._sim: FastSim | None = None
+        self._index: dict[str, int] = {}
+        self._last_obs: dict[str, np.ndarray] = {}
+
+    @staticmethod
+    def _fresh(manager: ObservationManager) -> ObservationManager:
+        return copy.deepcopy(manager, memo={id(manager.context): manager.context})
+
+    # ------------------------------------------------------------------ PettingZoo ParallelEnv API
+    @property
+    def num_agents(self) -> int:
+        return len(self.agents)
+
+    @property
+    def max_num_agents(self) -> int:
+        return len(self.possible_agents)
+
+    def observation_space(self, agent: str) -> spaces.Space:
+        return self.observation_spaces[agent]
+
+    def action_space(self, agent: str) -> spaces.Space:
+        return self.action_spaces[agent]
+
+    @property
+    def unwrapped(self) -> FastOneShotMAEnv:
+        return self
+
+    @property
+    def sim(self) -> FastSim | None:
+        """The simulation of the current episode."""
+        return self._sim
+
+    @property
+    def controlled_agents(self) -> dict[str, int]:
+        """Maps each agent key to the index (in `sim.market`) of the agent it controls in the current episode."""
+        return dict(self._index)
+
+    @property
+    def active_agents(self) -> list[str]:
+        """The agents that must act in the next step."""
+        if self._sim is None:
+            return []
+        pending = self._sim.pending
+        return [k for k in self.possible_agents if self._index[k] in pending]
+
+    def observation_manager(self, agent: str) -> ObservationManager:
+        return self._obs_managers[self.possible_agents.index(agent)]
+
+    def action_manager(self, agent: str) -> ActionManager:
+        return self._action_managers[self.possible_agents.index(agent)]
+
+    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+        _ = options
+        if seed is not None:
+            random.seed(seed)
+            np.random.seed(seed % (2**32))
+            for i, k in enumerate(self.possible_agents):
+                self.action_spaces[k].seed((seed + i) % (2**32))
+                self.observation_spaces[k].seed((seed + i) % (2**32))
+        n = len(self.possible_agents)
+        for _ in range(self._max_regenerations):
+            market = FastMarket.from_context(self._context)
+            if len(market.rl_indices) != n:
+                raise RuntimeError(f"The context generated {len(market.rl_indices)} controlled agents instead of {n}")
+            sim = FastSim(market)
+            sim.reset()
+            if sim.needs_action:
+                break
+        else:
+            raise RuntimeError(f"No generated world needed an action in {self._max_regenerations} tries")
+        self._sim = sim
+        self._index = dict(zip(self.possible_agents, market.rl_indices, strict=True))
+        self._obs_managers = [self._fresh(o) for o in self._obs_templates]
+        self.agents = list(self.possible_agents)
+        observations = {}
+        for i, k in enumerate(self.possible_agents):
+            awi = sim.awis[self._index[k]]
+            if self._index[k] in sim.pending:
+                observations[k] = self._obs_managers[i].make_first_observation(awi)  # type: ignore[arg-type]
+            else:
+                # informative only: encoded by a throw-away copy so that the agent's history starts at its first decision
+                observations[k] = self._fresh(self._obs_managers[i]).make_first_observation(awi)  # type: ignore[arg-type]
+        self._last_obs = dict(observations)
+        return observations, self._infos()
+
+    def step(self, actions: dict[str, Any]):
+        sim = self._sim
+        if sim is None or not self.agents:
+            raise RuntimeError("step() called on a finished episode. Call reset() first")
+        unknown = set(actions) - set(self.agents)
+        if unknown:
+            raise ValueError(f"Actions given for unknown agents {unknown}. Known agents are {self.agents}")
+        active = self.active_agents
+        missing = [k for k in active if k not in actions]
+        if missing:
+            raise ValueError(f"No action given for active agents {missing}")
+        before = {k: self._reward_functions[i].before_action(sim.awis[self._index[k]]) for i, k in enumerate(self.possible_agents)}  # type: ignore[arg-type]
+        decoded: dict[str, dict] = {}
+        for k in active:
+            i = self.possible_agents.index(k)
+            decoded[k] = self._action_managers[i].decode(sim.awis[self._index[k]], np.asarray(actions[k]))  # type: ignore[arg-type]
+        sim.act_all({self._index[k]: responses for k, responses in decoded.items()})
+        rewards = {
+            k: float(self._reward_functions[i](sim.awis[self._index[k]], decoded.get(k, {}), before[k]))  # type: ignore[arg-type]
+            for i, k in enumerate(self.possible_agents)
+        }
+        terminated = sim.done
+        if not terminated:
+            pending = sim.pending
+            for i, k in enumerate(self.possible_agents):
+                if self._index[k] in pending:
+                    self._last_obs[k] = self._obs_managers[i].encode(sim.awis[self._index[k]])  # type: ignore[arg-type]
+        observations = dict(self._last_obs)
+        infos = self._infos()
+        terminations = dict.fromkeys(self.possible_agents, terminated)
+        truncations = dict.fromkeys(self.possible_agents, False)
+        if terminated:
+            self.agents = []
+        return observations, rewards, terminations, truncations, infos
+
+    def render(self):
+        return None
+
+    def close(self):
+        self._sim = None
+
+    def state(self) -> np.ndarray:
+        """A global state: the concatenation of all agents' latest observations."""
+        return np.concatenate([np.asarray(self._last_obs[k]).flatten() for k in self.possible_agents])
+
+    def _infos(self) -> dict[str, dict]:
+        sim = self._sim
+        assert sim is not None
+        pending = sim.pending
+        return {
+            k: {
+                "agent_id": sim.market.agent_ids[i],
+                "level": int(sim.market.levels[i]),
+                "step": sim.day,
+                "round": sim.round,
+                "active": i in pending,
+                "score": sim.score(i),
+            }
+            for k, i in self._index.items()
+        }
