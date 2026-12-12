@@ -159,7 +159,7 @@ def test_generators_exist_and_world_generators_are_named_functions(year, track):
     assert f"anac{year}_{track}" in utils.__all__
 
 
-ONESHOT_CONTEXTS = (ANACContext, ANACOneShotContext, LimitedPartnerNumbersOneShotContext, LimitedPartnerNumbersStdContext)
+ONESHOT_CONTEXTS = (ANACContext, ANACOneShotContext, LimitedPartnerNumbersOneShotContext)
 
 
 @pytest.mark.parametrize(
@@ -167,14 +167,15 @@ ONESHOT_CONTEXTS = (ANACContext, ANACOneShotContext, LimitedPartnerNumbersOneSho
     [(c, y) for c in ONESHOT_CONTEXTS for y in ONESHOT_WORLDS],
 )
 def test_oneshot_contexts_map_every_year(context_type, year):
-    # 2020 (no oneshot track) maps to the base world; LimitedPartnerNumbersStdContext maps years to oneshot worlds
+    # 2020 (no oneshot track) maps to the base world
     expected = SCMLBaseWorld if year == 2020 else ONESHOT_WORLDS[year][0]
     assert context_type(year=year).world_type is expected
 
 
+@pytest.mark.parametrize("context_type", [ANACStdContext, LimitedPartnerNumbersStdContext])
 @pytest.mark.parametrize("year", list(STD_WORLDS))
-def test_std_context_maps_every_year(year):
-    assert ANACStdContext(year=year).world_type is STD_WORLDS[year][0]
+def test_std_context_maps_every_year(year, context_type):
+    assert context_type(year=year).world_type is STD_WORLDS[year][0]
 
 
 @pytest.mark.parametrize("year", list(ONESHOT_WORLDS))
