@@ -35,6 +35,8 @@ from scml.oneshot.world import (
     SCML2022OneShotWorld,
     SCML2023OneShotWorld,
     SCML2024OneShotWorld,
+    SCML2025OneShotWorld,
+    SCML2026OneShotWorld,
     SCML2027OneShotWorld,
 )
 from scml.scml2019 import FactoryManager, SCML2019World
@@ -52,7 +54,7 @@ from scml.scml2020.world import (
     SCML2022World,
     SCML2023World,
 )
-from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
+from scml.std.world import SCML2024StdWorld, SCML2025StdWorld, SCML2026StdWorld, SCML2027StdWorld
 from scml.utils import (
     DefaultAgents,
     DefaultAgents2022,
@@ -70,6 +72,10 @@ from scml.utils import (
     anac2023_std,
     anac2024_oneshot,
     anac2024_std,
+    anac2025_oneshot,
+    anac2025_std,
+    anac2026_oneshot,
+    anac2026_std,
     anac2027_oneshot,
     anac2027_std,
 )
@@ -1860,6 +1866,8 @@ def _run_anac_world(
         )
     world_type = {
         2024: (SCML2024OneShotWorld, SCML2024StdWorld),
+        2025: (SCML2025OneShotWorld, SCML2025StdWorld),
+        2026: (SCML2026OneShotWorld, SCML2026StdWorld),
         2027: (SCML2027OneShotWorld, SCML2027StdWorld),
     }[year][0 if oneshot else 1]
     if time <= 0:
@@ -2081,13 +2089,25 @@ def _run_anac_world(
         save_run_info(world.name, log_dir, "world")
 
 
-@main.command(aliases=["run2025"], help="Run an 2024/2025 world simulation")  # type: ignore
+@main.command(help="Run an SCML 2024 world simulation")  # type: ignore
 @_run_anac_world_options
 def run2024(**kwargs):
     _run_anac_world(2024, **kwargs)
 
 
-@main.command(help="Run an SCML 2027 world simulation (same rules as 2024)")  # type: ignore
+@main.command(help="Run an SCML 2025 world simulation (same rules as 2024)")  # type: ignore
+@_run_anac_world_options
+def run2025(**kwargs):
+    _run_anac_world(2025, **kwargs)
+
+
+@main.command(help="Run an SCML 2026 world simulation (same rules as 2025)")  # type: ignore
+@_run_anac_world_options
+def run2026(**kwargs):
+    _run_anac_world(2026, **kwargs)
+
+
+@main.command(help="Run an SCML 2027 world simulation (same rules as 2026)")  # type: ignore
 @_run_anac_world_options
 def run2027(**kwargs):
     _run_anac_world(2027, **kwargs)
@@ -3738,6 +3758,8 @@ def _run_anac_tournament(
     pprint(non_competitors)
     runner = {
         2024: (anac2024_oneshot, anac2024_std),
+        2025: (anac2025_oneshot, anac2025_std),
+        2026: (anac2026_oneshot, anac2026_std),
         2027: (anac2027_oneshot, anac2027_std),
     }[year][1 if ttype == "std" else 0]
     parallelism = "parallel" if parallel else "serial"
@@ -3783,13 +3805,25 @@ def _run_anac_tournament(
     save_run_info(name, results.path, "tournament")
 
 
-@main.command(aliases=["tournament2025"], help="Runs an SCML2024/2025 tournament")  # type: ignore
+@main.command(help="Runs an SCML2024 tournament")  # type: ignore
 @_run_anac_tournament_options
 def tournament2024(**kwargs):
     _run_anac_tournament(2024, **kwargs)
 
 
-@main.command(help="Runs an SCML2027 tournament (same rules as 2024)")  # type: ignore
+@main.command(help="Runs an SCML2025 tournament (same rules as 2024)")  # type: ignore
+@_run_anac_tournament_options
+def tournament2025(**kwargs):
+    _run_anac_tournament(2025, **kwargs)
+
+
+@main.command(help="Runs an SCML2026 tournament (same rules as 2025)")  # type: ignore
+@_run_anac_tournament_options
+def tournament2026(**kwargs):
+    _run_anac_tournament(2026, **kwargs)
+
+
+@main.command(help="Runs an SCML2027 tournament (same rules as 2026)")  # type: ignore
 @_run_anac_tournament_options
 def tournament2027(**kwargs):
     _run_anac_tournament(2027, **kwargs)
