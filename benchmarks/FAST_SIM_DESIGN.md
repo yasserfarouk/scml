@@ -2,6 +2,17 @@
 
 Status: **proposal, not implemented**. To be approved before building.
 
+On hold (coordinator, 2026-12-12): the game rules are under evaluation and may change for
+2027, and a second rule implementation would have to mirror them. The sim-speed work has
+also replaced the pandas-based `_make_negotiation_record` in `world.py`, so the per-step
+cost below is smaller once that lands.
+
+Note from the marl-tests work: today's `OneShotEnv` does not match deployment exactly.
+Its first observation of a day has no offers, while a deployed `OneShotRLAgent` already
+sees its partners' offers. The number of calls per day differs, and the env never plays the last
+day. A fast simulator must choose whether to match `OneShotEnv` or the deployed agent;
+these are different targets.
+
 ## Why
 
 After the per-step logging fix, one `OneShotEnv.step()` costs ~8 ms, of which the RL
