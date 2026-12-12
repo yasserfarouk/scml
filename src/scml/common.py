@@ -73,16 +73,17 @@ def isin(x: IterableOrInt, y: IterableOrInt):
         x = set(x)
     if isinstance(y, list):
         y = set(y)
+    # tuples are inclusive ranges (min, max)
     if isinstance(x, tuple):
         if isinstance(y, tuple):
-            return y[0] <= x[0] <= y[-1]
+            return y[0] <= x[0] and x[-1] <= y[-1]
         if not isinstance(y, Iterable):
             return x[0] == y == x[-1]
-        x = set(range(x[0], x[-1]))
+        x = set(range(x[0], x[-1] + 1))
     if isinstance(y, tuple):
         if not isinstance(x, Iterable):
             return y[0] <= x <= y[-1]
-        y = set(range(y[0], y[-1]))
+        y = set(range(y[0], y[-1] + 1))
     if not isinstance(x, Iterable):
         x = {x}
     if not isinstance(y, Iterable):
@@ -101,7 +102,7 @@ def isinfloat(x: IterableOrFloat, y: IterableOrFloat):
         y = y.tolist()
     if isinstance(x, tuple):
         if isinstance(y, tuple):
-            return y[0] - EPSILON <= x[0] <= y[-1] + EPSILON
+            return y[0] - EPSILON <= x[0] and x[-1] <= y[-1] + EPSILON
         if not isinstance(y, Iterable):
             return abs(x[0] - y) < EPSILON and abs(y - x[-1]) < EPSILON
     if isinstance(y, tuple) and not isinstance(x, Iterable):
