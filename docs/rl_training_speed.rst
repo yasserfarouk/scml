@@ -137,9 +137,8 @@ environment as above:
 
     from scml.oneshot.context import ANACOneShotContext
     from scml.oneshot.rl.fastsim import FastOneShotEnv
-    from scml.oneshot.rl.single_price import make_single_price_context
 
-    env = FastOneShotEnv(context=make_single_price_context(ANACOneShotContext))
+    env = FastOneShotEnv(context=ANACOneShotContext(year=2027))
     # train, e.g. PPO("MlpPolicy", env).learn(...)
 
 Deploy the trained model with ``OneShotRLAgent(models=[model])``. In a
