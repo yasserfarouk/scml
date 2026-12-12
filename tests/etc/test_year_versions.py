@@ -133,7 +133,11 @@ def test_std_default_params_and_default_agents(year):
 
     assert getattr(stdworld, f"STD_DEFAULT_PARAMS{year}") == STD_DEFAULT_PARAMS
     assert getattr(utils, f"DefaultAgentsOneShot{year}") == utils.DefaultAgentsOneShot2024
-    assert getattr(utils, f"DefaultAgentsStd{year}") == utils.DefaultAgentsStd2024
+    if year == 2027:
+        # 2027 std uses only the greedy agent as background (tests/std/test_scml2027_std_rules.py)
+        assert utils.DefaultAgentsStd2027 == (GreedyStdAgent,)
+    else:
+        assert getattr(utils, f"DefaultAgentsStd{year}") == utils.DefaultAgentsStd2024
 
 
 def test_default_agents_name_what_the_runners_use():

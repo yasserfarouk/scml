@@ -41,6 +41,7 @@ from scml.scml2020.agents import (
 )
 from scml.scml2020.world import SCML2020Agent, SCML2020World, is_system_agent
 from scml.std.agent import StdAgent
+from scml.std.agents import GreedyStdAgent
 from scml.std.context import DefaultAgentsStd
 from scml.std.world import STD_DEFAULT_PARAMS, SCML2025StdWorld, SCML2026StdWorld, SCML2027StdWorld
 
@@ -157,7 +158,9 @@ DefaultAgentsStd2025 = DefaultAgentsStd
 DefaultAgentsOneShot2026 = DefaultAgentsOneShot
 DefaultAgentsStd2026 = DefaultAgentsStd
 DefaultAgentsOneShot2027 = DefaultAgentsOneShot
-DefaultAgentsStd2027 = DefaultAgentsStd
+# SCML 2027 std: only the greedy agent as background (the random agents went bankrupt, dragged prices down and
+# delivered goods they never produced)
+DefaultAgentsStd2027 = (GreedyStdAgent,)
 
 
 def integer_cut(
@@ -4065,7 +4068,7 @@ def anac2027_std(
     competitors: Sequence[str | type[StdAgent]],
     competitor_params: Sequence[dict[str, Any]] | None = None,
     agent_names_reveal_type=False,
-    n_configs: int = 5,
+    n_configs: int = 20,
     max_worlds_per_config: int | None = None,
     n_runs_per_world: int = 1,
     min_factories_per_level: int = 4,
@@ -4102,7 +4105,9 @@ def anac2027_std(
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
                                  world's default (type shown). The SCML 2027 runners default to False. Has no
                                  effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
-        n_configs: The number of different world configs (up to competitor assignment) to be generated.
+        n_configs: The number of different world configs (up to competitor assignment) to be generated. 20 by
+                   default for 2027: with every competitor playing every position, that separates agents whose
+                   scores differ by about 0.05 or more (95%).
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
         n_runs_per_world: Number of runs per world. All of these world runs will have identical competitor assignment
