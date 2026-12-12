@@ -823,9 +823,10 @@ def anac_assigner_collusion(
             k = 0
             for _ in range(n_rounds):
                 shuffle(permutation)
+                perm = copy.deepcopy(permutation)
                 for __ in range(n_min):
                     k += 1
-                    perm = copy.deepcopy(permutation)
+                    # rotate cumulatively so that each competitor is measured exactly once per round
                     perm = perm[-1:] + perm[:-1]
                     current_configs.append(_copy_config(perm, current_config, k))
         else:
