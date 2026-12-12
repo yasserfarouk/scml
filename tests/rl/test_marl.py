@@ -12,12 +12,14 @@ import warnings
 from collections.abc import Callable
 from typing import Any
 
+import attrs
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from scml.oneshot import SCML2024OneShotWorld
+from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.agents import GreedyOneShotAgent, OneshotDoNothingAgent, Placeholder, RandDistOneShotAgent
 from scml.oneshot.context import ANACOneShotContext, FixedPartnerNumbersOneShotContext, GeneralContext
 from scml.oneshot.rl import (
@@ -28,8 +30,9 @@ from scml.oneshot.rl import (
     OneShotRLAgent,
     agent_key,
 )
+from scml.std.agents.nothing import StdPlaceholder
 from scml.std.context import ANACStdContext, FixedPartnerNumbersStdContext
-from scml.std.rl import StdMAEnv
+from scml.std.rl import StdMAEnv, StdRLAgent
 
 # strict worlds: a placeholder that is called by mistake must raise instead of silently breaking a negotiation
 WORLD_PARAMS: dict[str, Any] = {
@@ -244,11 +247,25 @@ def test_inactive_agents_repeat_their_last_observation_and_need_no_action():
 
 
 def test_actions_of_inactive_agents_are_ignored():
+    def policy(agent, obs):  # deterministic so that extra actions do not change any random stream
+        return np.random.default_rng(int(np.asarray(obs).sum())).integers(0, env.action_space(agent).nvec)  # type: ignore[attr-defined]
+
+    def run(all_agents: bool):
+        obs, infos = env.reset(seed=1)
+        trace = [obs]
+        while env.agents:
+            actions = {a: policy(a, obs[a]) for a in env.agents if all_agents or infos[a]["active"]}
+            obs, rewards, _, _, infos = env.step(actions)
+            trace.append((obs, rewards))
+        return trace
+
     env = make_env("oneshot-anac-3")
-    obs, infos = env.reset(seed=1)
-    while env.agents:
-        actions = {a: env.action_space(a).sample() for a in env.agents}
-        obs, _, _, _, infos = env.step(actions)
+    only_active, everyone = run(False), run(True)
+    assert len(only_active) == len(everyone)
+    for x, y in zip(only_active[1:], everyone[1:], strict=True):
+        assert x[1] == y[1]
+        for a in env.possible_agents:
+            np.testing.assert_array_equal(x[0][a], y[0][a])
 
 
 @pytest.mark.parametrize("name", ["oneshot-same-level", "oneshot-levels-0-1", "std-same-level"])
@@ -658,8 +675,8 @@ def run_env_and_deployment(make_single_env: Callable[[], OneShotEnv], policy: Ca
 
 @pytest.mark.xfail(
     strict=True,
-    reason="OneShotEnv asks the policy at every negotiation step (also when it is the partner's turn) and skips"
-    " the last day while OneShotRLAgent is asked once all offers arrived, so trajectories differ (env.py/policy.py)",
+    reason="the policy is queried at different moments: OneShotEnv's first observation has no offers while the deployed"
+    " OneShotRLAgent first sees its partners' offers, and OneShotEnv skips the last day (env.py/policy.py)",
 )
 def test_policy_behaves_the_same_in_env_and_deployment():
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)
@@ -693,3 +710,69 @@ def test_std_observations_are_in_space():
 
     for seed in range(3):
         run_episode(env, seed=seed, check=check)
+
+
+def deployment_context(context):
+    """The recipe from docs/marl.rst: a context for the *deployment* managers that accepts any agent type."""
+    return attrs.evolve(context, non_competitors=tuple(context.non_competitors) + (OneShotAgent,))
+
+
+def test_widened_deployment_context_keeps_spaces():
+    context = ANACOneShotContext()
+    wide = deployment_context(context)
+    assert FlexibleObservationManager(wide).make_space() == FlexibleObservationManager(context).make_space()
+    assert FlexibleActionManager(wide).make_space() == FlexibleActionManager(context).make_space()
+
+
+def test_distinct_rl_agent_types_run_their_models_with_a_deployment_context():
+    CountingModel.calls = {}
+    context = ANACOneShotContext(placeholder_types=(RLAgentA, RLAgentB), n_steps=20)
+    wide = deployment_context(ANACOneShotContext())
+    random.seed(0)
+    world, agents = context.generate(types=(RLAgentA, RLAgentB), params=(_deploy_params(wide, "a"), _deploy_params(wide, "b")))
+    world.step()
+    assert [a._valid_index for a in agents] == [0, 0]
+    world.run()
+    assert CountingModel.calls["a"] > 0 and CountingModel.calls["b"] > 0
+
+
+def test_rl_agent_runs_its_model_next_to_unknown_agent_types_with_a_deployment_context():
+    class OtherTeam(OneshotDoNothingAgent):
+        pass
+
+    params = _deploy_params(deployment_context(ANACOneShotContext()), "z")
+
+    class MyRL(OneShotRLAgent):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **(kwargs | params))
+
+    random.seed(0)
+    world = SCML2024OneShotWorld(**SCML2024OneShotWorld.generate([MyRL, OtherTeam], n_steps=20), one_offer_per_step=True)
+    world.step()
+    rl = [a._obj for a in world.agents.values() if isinstance(a._obj, OneShotRLAgent)]
+    assert len(rl) > 1 and all(a._valid_index == 0 for a in rl)
+
+
+@pytest.mark.parametrize("context_type", [ANACStdContext, FixedPartnerNumbersStdContext])
+def test_several_std_rl_agents_with_a_shared_policy_in_one_world(context_type):
+    CountingModel.calls = {}
+    context = context_type(placeholder_types=(StdRLAgent,) * 2, n_steps=20, world_params=WORLD_PARAMS)
+    params = _deploy_params(context, "std")
+    random.seed(0)
+    world, agents = context.generate(types=(StdRLAgent,) * 2, params=(params, params))
+    world.step()
+    assert [a._valid_index for a in agents] == [0, 0]
+    world.run()
+    assert CountingModel.calls["std"] > 0
+    assert world.current_step == world.n_steps
+
+
+def test_std_env_with_std_placeholders():
+    context = FixedPartnerNumbersStdContext(placeholder_types=(StdPlaceholder,) * 2, n_steps=N_STEPS, world_params=WORLD_PARAMS)
+    env = StdMAEnv(
+        FlexibleActionManager(context), FlexibleObservationManager(context), context=context, check_context=False, extra_checks=True
+    )
+    env.reset(seed=0)
+    assert all(isinstance(a, StdPlaceholder) for a in env.controlled_agents.values())
+    run_episode(env, seed=0)
+    assert env.world.current_step == env.world.n_steps
