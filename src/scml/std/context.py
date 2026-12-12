@@ -19,11 +19,12 @@ from scml.oneshot.world import (
     SCML2022OneShotWorld,
     SCML2023OneShotWorld,
     SCML2024OneShotWorld,
+    SCML2027OneShotWorld,
     SCMLBaseWorld,
 )
 from scml.std.agents.greedy import GreedyStdAgent
 from scml.std.agents.rand import RandomStdAgent, SyncRandomStdAgent
-from scml.std.world import STD_DEFAULT_PARAMS, SCML2024StdWorld
+from scml.std.world import STD_DEFAULT_PARAMS, SCML2024StdWorld, SCML2027StdWorld
 
 __all__ = [
     "BaseStdContext",
@@ -115,6 +116,7 @@ class LimitedPartnerNumbersStdContext(LimitedPartnerNumbersOneShotContext):
             self,
             "world_type",
             {
+                2027: SCML2027OneShotWorld,
                 2024: SCML2024OneShotWorld,
                 2023: SCML2023OneShotWorld,
                 2022: SCML2022OneShotWorld,
@@ -135,6 +137,7 @@ class ANACStdContext(GeneralStdContext):
             self,
             "world_type",
             {
+                2027: SCML2027StdWorld,
                 2024: SCML2024StdWorld,
             }[self.year],
         )

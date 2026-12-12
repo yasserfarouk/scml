@@ -35,6 +35,7 @@ from scml.oneshot.world import (
     SCML2022OneShotWorld,
     SCML2023OneShotWorld,
     SCML2024OneShotWorld,
+    SCML2027OneShotWorld,
 )
 from scml.scml2019 import FactoryManager, SCML2019World
 from scml.scml2019.utils19 import (
@@ -51,7 +52,7 @@ from scml.scml2020.world import (
     SCML2022World,
     SCML2023World,
 )
-from scml.std.world import SCML2024StdWorld
+from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
 from scml.utils import (
     DefaultAgents,
     DefaultAgents2022,
@@ -69,6 +70,8 @@ from scml.utils import (
     anac2023_std,
     anac2024_oneshot,
     anac2024_std,
+    anac2027_oneshot,
+    anac2027_std,
 )
 
 try:
@@ -1756,76 +1759,84 @@ def run2023(
         save_run_info(world.name, log_dir, "world")
 
 
-@main.command(aliases=["run2025"], help="Run an 2024/2025 world simulation")  # type: ignore
-@click.option("--steps", default=10, type=int, help="Number of steps.")
-@click.option(
-    "--competitors",
-    default=None,
-    help="A semicolon (;) separated list of agent types to use for the simulation.",
-)
-@click.option(
-    "--log",
-    type=click.Path(file_okay=False, dir_okay=True),
-    default=default_world_path(),
-    help="Default location to save logs (A folder will be created under it)",
-)
-@click.option("--time", "-t", default=-1, type=int, help="Allowed time for the simulation")
-@click.option(
-    "--log-ufuns/--no-ufun-logs",
-    default=False,
-    help="Log ufuns into their own CSV file. Only effective if --debug is given",
-)
-@click.option(
-    "--log-negs/--no-neg-logs",
-    default=True,
-    help="Log all negotiations. Only effective if --debug is given",
-)
-@click.option(
-    "--compact/--debug",
-    default=False,
-    help="If True, effort is exerted to reduce the memory footprint whichincludes reducing logs dramatically.",
-)
-@click.option(
-    "--show-contracts/--no-contracts",
-    default=False,
-    help="Show or do not show all signed contracts",
-)
-@click.option(
-    "--raise-exceptions/--ignore-exceptions",
-    default=True,
-    help="Whether to ignore agent exceptions",
-)
-@click.option(
-    "--oneshot/--std",
-    default=False,
-    help="Whether to run a one-shot game or a standard game",
-)
-@click.option(
-    "--path",
-    default="",
-    help="A path to be added to PYTHONPATH in which all competitors are stored. You can path a : separated list of "
-    "paths on linux/mac and a ; separated list in windows",
-)
-@click.option(
-    "--name",
-    default="",
-    help="World name. Used as the folder name in which it will be saved",
-)
-@click.option(
-    "--world-config",
-    type=click.Path(dir_okay=False, file_okay=True),
-    default=None,
-    multiple=False,
-    help="A file to load extra configuration parameters for world simulations from.",
-)
-@click.option(
-    "--method",
-    type=click.Choice(["guaranteed_profit", "profitable"]),
-    default="profitable",
-    help="The method used for world generation",
-)
-@click_config_file.configuration_option()
-def run2024(
+def _run_anac_world_options(f):
+    decorators = [
+        click.option("--steps", default=10, type=int, help="Number of steps."),
+        click.option(
+            "--competitors",
+            default=None,
+            help="A semicolon (;) separated list of agent types to use for the simulation.",
+        ),
+        click.option(
+            "--log",
+            type=click.Path(file_okay=False, dir_okay=True),
+            default=default_world_path(),
+            help="Default location to save logs (A folder will be created under it)",
+        ),
+        click.option("--time", "-t", default=-1, type=int, help="Allowed time for the simulation"),
+        click.option(
+            "--log-ufuns/--no-ufun-logs",
+            default=False,
+            help="Log ufuns into their own CSV file. Only effective if --debug is given",
+        ),
+        click.option(
+            "--log-negs/--no-neg-logs",
+            default=True,
+            help="Log all negotiations. Only effective if --debug is given",
+        ),
+        click.option(
+            "--compact/--debug",
+            default=False,
+            help="If True, effort is exerted to reduce the memory footprint whichincludes reducing logs dramatically.",
+        ),
+        click.option(
+            "--show-contracts/--no-contracts",
+            default=False,
+            help="Show or do not show all signed contracts",
+        ),
+        click.option(
+            "--raise-exceptions/--ignore-exceptions",
+            default=True,
+            help="Whether to ignore agent exceptions",
+        ),
+        click.option(
+            "--oneshot/--std",
+            default=False,
+            help="Whether to run a one-shot game or a standard game",
+        ),
+        click.option(
+            "--path",
+            default="",
+            help="A path to be added to PYTHONPATH in which all competitors are stored. You can path a : separated list of "
+            "paths on linux/mac and a ; separated list in windows",
+        ),
+        click.option(
+            "--name",
+            default="",
+            help="World name. Used as the folder name in which it will be saved",
+        ),
+        click.option(
+            "--world-config",
+            type=click.Path(dir_okay=False, file_okay=True),
+            default=None,
+            multiple=False,
+            help="A file to load extra configuration parameters for world simulations from.",
+        ),
+        click.option(
+            "--method",
+            type=click.Choice(["guaranteed_profit", "profitable"]),
+            default="profitable",
+            help="The method used for world generation",
+        ),
+        click_config_file.configuration_option(),
+    ]
+    for decorator in reversed(decorators):
+        f = decorator(f)
+    return f
+
+
+def _run_anac_world(
+    year,
     steps,
     time,
     competitors,
@@ -1847,7 +1858,10 @@ def run2024(
             if oneshot
             else (DEFAULT_STD + ";" + ";".join(DEFAULT_STD_NONCOMPETITORS))
         )
-    world_type = SCML2024OneShotWorld if oneshot else SCML2024StdWorld
+    world_type = {
+        2024: (SCML2024OneShotWorld, SCML2024StdWorld),
+        2027: (SCML2027OneShotWorld, SCML2027StdWorld),
+    }[year][0 if oneshot else 1]
     if time <= 0:
         time = None
     kwargs = {"n_steps": steps}
@@ -1865,7 +1879,7 @@ def run2024(
 
     log_dir = _path(log)
 
-    world_name = name if name else unique_name(base=f"scml2024{'oneshot' if oneshot else 'std'}", add_time=True, rand_digits=0)
+    world_name = name if name else unique_name(base=f"scml{year}{'oneshot' if oneshot else 'std'}", add_time=True, rand_digits=0)
     log_dir = log_dir / world_name
     log_dir = log_dir.absolute()
     os.makedirs(log_dir, exist_ok=True)
@@ -2065,6 +2079,18 @@ def run2024(
         print(f"FAILED at step {world.current_step} of {world.n_steps}\n")
     else:
         save_run_info(world.name, log_dir, "world")
+
+
+@main.command(aliases=["run2025"], help="Run an 2024/2025 world simulation")  # type: ignore
+@_run_anac_world_options
+def run2024(**kwargs):
+    _run_anac_world(2024, **kwargs)
+
+
+@main.command(help="Run an SCML 2027 world simulation (same rules as 2024)")  # type: ignore
+@_run_anac_world_options
+def run2027(**kwargs):
+    _run_anac_world(2027, **kwargs)
 
 
 @main.command(help="Runs an SCML2019 tournament")  # type: ignore
@@ -3449,133 +3475,141 @@ def tournament2023(
         save_run_info(name, Path(results.path), "tournament")
 
 
-@main.command(aliases=["tournament2025"], help="Runs an SCML2024/2025 tournament")  # type: ignore
-@click.option(
-    "--name",
-    "-n",
-    default="random",
-    help='The name of the tournament. The special value "random" will result in a random name',
-)
-@click.option(
-    "--steps",
-    "-s",
-    default=10,
-    type=int,
-    help="Number of steps. If passed then --steps-min and --steps-max are ignored",
-)
-@click.option(
-    "--ttype",
-    "--tournament-type",
-    "--tournament",
-    default="std",
-    type=click.Choice(["std", "oneshot"]),
-    help="The config to use. It can be std, or oneshot",
-)
-@click.option(
-    "--timeout",
-    "-t",
-    default=-1,
-    type=int,
-    help="Timeout for every world simulation (0 for infinite)",
-)
-@click.option(
-    "--total-timeout",
-    default=-1,
-    type=int,
-    help="Timeout the whole tournament after the given number of seconds (0 for infinite)",
-)
-@click.option(
-    "--configs",
-    default=5,
-    type=int,
-    help="Number of unique configurations to generate.",
-)
-@click.option("--runs", default=2, help="Number of runs for each configuration")
-@click.option(
-    "--max-runs",
-    default=-1,
-    type=int,
-    help="Maximum total number of runs. Zero or negative numbers mean no limit",
-)
-@click.option(
-    "--competitors",
-    default=None,
-    help="A semicolon (;) separated list of agent types to use for the competition. You"
-    " can also pass the special value default for the default builtin"
-    " agents",
-)
-@click.option(
-    "--non-competitors",
-    default="",
-    help="A semicolon (;) separated list of agent types to exist in the worlds as non-competitors (their scores will not be calculated).",
-)
-@click.option(
-    "--log",
-    "-l",
-    type=click.Path(dir_okay=True, file_okay=False),
-    default=default_tournament_path(),
-    help="Default location to save logs (A folder will be created under it)",
-)
-@click.option(
-    "--world-config",
-    type=click.Path(dir_okay=False, file_okay=True),
-    default=None,
-    multiple=False,
-    help="A file to load extra configuration parameters for world simulations from.",
-)
-@click.option(
-    "--verbosity",
-    default=1,
-    type=int,
-    help="verbosity level (from 0 == silent to 1 == world progress)",
-)
-@click.option(
-    "--log-ufuns/--no-ufun-logs",
-    default=False,
-    help="Log ufuns into their own CSV file. Only effective if --debug is given",
-)
-@click.option(
-    "--log-negs/--no-neg-logs",
-    default=True,
-    help="Log all negotiations. Only effective if --debug is given",
-)
-@click.option(
-    "--compact/--debug",
-    default=True,
-    help="If True, effort is exerted to reduce the memory footprint whichincludes reducing logs dramatically.",
-)
-@click.option(
-    "--raise-exceptions/--ignore-exceptions",
-    default=True,
-    help="Whether to ignore agent exceptions",
-)
-@click.option(
-    "--path",
-    default="",
-    help="A path to be added to PYTHONPATH in which all competitors are stored. You can path a : separated list of "
-    "paths on linux/mac and a ; separated list in windows",
-)
-@click.option(
-    "--cw",
-    default=1,
-    type=int,
-    help="Number of competitors to run at every world simulation. It must "
-    "either be left at default or be a number > 1 and < the number "
-    "of competitors passed using --competitors",
-)
-@click.option(
-    "--parallel/--serial",
-    default=True,
-    help="Run a parallel/serial tournament on a single machine",
-)
-@click.option(
-    "--output",
-    default="",
-    type=str,
-    help="A file to save the final results to",
-)
-@click_config_file.configuration_option()
-def tournament2024(
+def _run_anac_tournament_options(f):
+    decorators = [
+        click.option(
+            "--name",
+            "-n",
+            default="random",
+            help='The name of the tournament. The special value "random" will result in a random name',
+        ),
+        click.option(
+            "--steps",
+            "-s",
+            default=10,
+            type=int,
+            help="Number of steps. If passed then --steps-min and --steps-max are ignored",
+        ),
+        click.option(
+            "--ttype",
+            "--tournament-type",
+            "--tournament",
+            default="std",
+            type=click.Choice(["std", "oneshot"]),
+            help="The config to use. It can be std, or oneshot",
+        ),
+        click.option(
+            "--timeout",
+            "-t",
+            default=-1,
+            type=int,
+            help="Timeout for every world simulation (0 for infinite)",
+        ),
+        click.option(
+            "--total-timeout",
+            default=-1,
+            type=int,
+            help="Timeout the whole tournament after the given number of seconds (0 for infinite)",
+        ),
+        click.option(
+            "--configs",
+            default=5,
+            type=int,
+            help="Number of unique configurations to generate.",
+        ),
+        click.option("--runs", default=2, help="Number of runs for each configuration"),
+        click.option(
+            "--max-runs",
+            default=-1,
+            type=int,
+            help="Maximum total number of runs. Zero or negative numbers mean no limit",
+        ),
+        click.option(
+            "--competitors",
+            default=None,
+            help="A semicolon (;) separated list of agent types to use for the competition. You"
+            " can also pass the special value default for the default builtin"
+            " agents",
+        ),
+        click.option(
+            "--non-competitors",
+            default="",
+            help="A semicolon (;) separated list of agent types to exist in the worlds as non-competitors (their scores will not be calculated).",
+        ),
+        click.option(
+            "--log",
+            "-l",
+            type=click.Path(dir_okay=True, file_okay=False),
+            default=default_tournament_path(),
+            help="Default location to save logs (A folder will be created under it)",
+        ),
+        click.option(
+            "--world-config",
+            type=click.Path(dir_okay=False, file_okay=True),
+            default=None,
+            multiple=False,
+            help="A file to load extra configuration parameters for world simulations from.",
+        ),
+        click.option(
+            "--verbosity",
+            default=1,
+            type=int,
+            help="verbosity level (from 0 == silent to 1 == world progress)",
+        ),
+        click.option(
+            "--log-ufuns/--no-ufun-logs",
+            default=False,
+            help="Log ufuns into their own CSV file. Only effective if --debug is given",
+        ),
+        click.option(
+            "--log-negs/--no-neg-logs",
+            default=True,
+            help="Log all negotiations. Only effective if --debug is given",
+        ),
+        click.option(
+            "--compact/--debug",
+            default=True,
+            help="If True, effort is exerted to reduce the memory footprint whichincludes reducing logs dramatically.",
+        ),
+        click.option(
+            "--raise-exceptions/--ignore-exceptions",
+            default=True,
+            help="Whether to ignore agent exceptions",
+        ),
+        click.option(
+            "--path",
+            default="",
+            help="A path to be added to PYTHONPATH in which all competitors are stored. You can path a : separated list of "
+            "paths on linux/mac and a ; separated list in windows",
+        ),
+        click.option(
+            "--cw",
+            default=1,
+            type=int,
+            help="Number of competitors to run at every world simulation. It must "
+            "either be left at default or be a number > 1 and < the number "
+            "of competitors passed using --competitors",
+        ),
+        click.option(
+            "--parallel/--serial",
+            default=True,
+            help="Run a parallel/serial tournament on a single machine",
+        ),
+        click.option(
+            "--output",
+            default="",
+            type=str,
+            help="A file to save the final results to",
+        ),
+        click_config_file.configuration_option(),
+    ]
+    for decorator in reversed(decorators):
+        f = decorator(f)
+    return f
+
+
+def _run_anac_tournament(
+    year,
     name,
     steps,
     timeout,
@@ -3702,7 +3736,10 @@ def tournament2024(
     pprint(all_competitors)
     print("Non-competitors are: ")
     pprint(non_competitors)
-    runner = anac2024_std if ttype == "std" else anac2024_oneshot
+    runner = {
+        2024: (anac2024_oneshot, anac2024_std),
+        2027: (anac2027_oneshot, anac2027_std),
+    }[year][1 if ttype == "std" else 0]
     parallelism = "parallel" if parallel else "serial"
     prog_callback = print_world_progress if verbosity > 1 else None
     start = perf_counter()
@@ -3744,6 +3781,18 @@ def tournament2024(
     print(f"Finished in {end_time}")
     assert isinstance(results, TournamentResults)
     save_run_info(name, results.path, "tournament")
+
+
+@main.command(aliases=["tournament2025"], help="Runs an SCML2024/2025 tournament")  # type: ignore
+@_run_anac_tournament_options
+def tournament2024(**kwargs):
+    _run_anac_tournament(2024, **kwargs)
+
+
+@main.command(help="Runs an SCML2027 tournament (same rules as 2024)")  # type: ignore
+@_run_anac_tournament_options
+def tournament2027(**kwargs):
+    _run_anac_tournament(2027, **kwargs)
 
 
 @main.command(help="Prints SCML version and NegMAS version")  # type: ignore

@@ -5,8 +5,10 @@ from scml.oneshot.world import PLACEHOLDER_AGENT_PREFIX, SCMLBaseWorld
 __all__ = [
     "StdWorld",
     "SCML2024StdWorld",
+    "SCML2027StdWorld",
     "STD_DEFAULT_PARAMS",
     "STD_DEFAULT_PARAMS2024",
+    "STD_DEFAULT_PARAMS2027",
     "PLACEHOLDER_AGENT_PREFIX",
 ]
 
@@ -30,6 +32,7 @@ STD_DEFAULT_PARAMS = {
     "cap_exogenous_quantities": False,
 }
 STD_DEFAULT_PARAMS2024 = STD_DEFAULT_PARAMS
+STD_DEFAULT_PARAMS2027 = STD_DEFAULT_PARAMS
 
 
 class StdWorld(SCMLBaseWorld):
@@ -102,5 +105,11 @@ class StdWorld(SCMLBaseWorld):
 
 class SCML2024StdWorld(StdWorld):
     """The SCML-standard simulation as used in [SCML 2024](https://scml.cs.brown.edu)"""
+
+    pass
+
+
+class SCML2027StdWorld(SCML2024StdWorld):
+    """The SCML-standard simulation as used in SCML 2027 (same rules as SCML 2024)"""
 
     pass

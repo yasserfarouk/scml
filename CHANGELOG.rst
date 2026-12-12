@@ -1,6 +1,15 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+* SCML 2027: adding ``SCML2027World``, ``SCML2027OneShotWorld``, ``SCML2027StdWorld`` and ``STD_DEFAULT_PARAMS2027``,
+  the ``anac2027_oneshot``/``anac2027_std`` tournament runners (with their config and world generators),
+  ``DefaultAgentsOneShot2027``/``DefaultAgentsStd2027``, ``year=2027`` in the ANAC contexts, and the
+  ``scml run2027``/``scml tournament2027`` commands. The 2027 competition uses the same rules as 2024 (and 2025).
+
+
 0.8.4 (2026.09.01)
 ------------------
 

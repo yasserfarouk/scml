@@ -77,6 +77,7 @@ __all__ = [
     "SCML2022OneShotWorld",
     "SCML2023OneShotWorld",
     "SCML2024OneShotWorld",
+    "SCML2027OneShotWorld",
     "PLACEHOLDER_AGENT_PREFIX",
 ]
 PLACEHOLDER_AGENT_PREFIX = "PlaceHolder__"
@@ -2817,3 +2818,7 @@ class SCML2024OneShotWorld(SCML2023OneShotWorld):
     def __init__(self, *args, **kwargs):
         kwargs["perishable"] = True
         super().__init__(*args, **kwargs)
+
+
+class SCML2027OneShotWorld(SCML2024OneShotWorld):
+    """Oneshot simulation as used in SCML 2027 competition (same rules as SCML 2024)"""
