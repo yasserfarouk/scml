@@ -50,8 +50,10 @@ on its level. The order of ``agent_types`` does not matter: the config is stably
     world = SCML2024OneShotWorld(**config)
 
 **2. Fixed order with counts per level.** Pass ``random_agent_types=False`` (the default),
-``n_agents_per_process`` as a list and exactly one type per factory: the first
-``n_agents_per_process[0]`` types go to level 0 and so on.
+``n_agents_per_process`` as a list with one count per level and exactly one type per factory: the
+first ``n_agents_per_process[0]`` types go to level 0 and so on. A list whose length differs from
+``n_processes`` is *not* a list of counts: it is a pool from which the count of every level is
+sampled (a warning is issued).
 
 .. code-block:: python
 
