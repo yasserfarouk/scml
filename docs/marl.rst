@@ -145,7 +145,8 @@ Known limitations
   (``evaluate_single_factory``), not only training returns.
 - With parameter sharing, agents without running negotiations in a step still appear in the SB3
   ``VecEnv``; their actions are ignored.
-- ``OneShotMAEnv`` still requires placeholders of the same type to share their parameters when you pass
-  ``agent_types``/``agent_params`` (it matches generated agents to keys by type). Deployed agents do not
-  have this limit: each placeholder of a context gets its own parameters, so several ``OneShotRLAgent``
-  instances with different policies can play in one world.
+- Each placeholder gets its own agent type and parameters (``agent_types=`` / ``agent_params=`` of
+  ``OneShotMAEnv``; ``OneShotRLAgent`` instances with different policies in one world). For the
+  environment to know which key controls which factory when same-type placeholders get different
+  types or parameters, the context must record ``placeholder_indices`` (``scml.placement.AllFactoriesContext``
+  does); otherwise ``reset`` raises and you should use a distinct placeholder type for each.
