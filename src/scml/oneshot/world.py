@@ -82,6 +82,9 @@ __all__ = [
 ]
 PLACEHOLDER_AGENT_PREFIX = "PlaceHolder__"
 
+# annotation value types that negmas' `to_flat_dict` keeps unchanged (see `_make_negotiation_record`)
+_FLAT_TYPES = (str, int, float, bool, type(None))
+
 
 def get_n_lines(config: dict[str, Any]) -> tuple[int, int]:
     if "profiles" in config:
@@ -274,6 +277,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self.agent_storage_cost: dict[str, list[float]] = {}
         self.agent_shortfall_penalty: dict[str, list[float]] = {}
         kwargs["log_to_file"] = not no_logs
+        if no_logs:
+            # negmas defaults to saving detailed simulation/negotiation/offer tables in the log
+            # folder, rewriting them after every step, even when no logs are requested.
+            kwargs.setdefault("saved_details_level", 0)
         if compact:
             kwargs["event_file_name"] = None
             kwargs["event_types"] = []
@@ -1761,6 +1768,53 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             if not isinstance(contract.agreement[k], int):
                 contract.agreement[k] = int(contract.agreement[k] + 0.5)
         return contract
+
+    def _make_negotiation_record(self, negotiation: NegotiationInfo) -> dict[str, Any]:
+        """
+        Creates the record of a negotiation saved in `saved_negotiations`.
+
+        Remarks:
+            - Produces exactly the same record as the negmas implementation but avoids
+              flattening the annotation through `pandas.json_normalize` (which dominated
+              the cost of every negotiation end) when the annotation is already flat
+              (all values are plain `str`, `int`, `float`, `bool` or `None`), as SCML
+              annotations always are. Other annotations use the negmas implementation.
+        """
+        annotation = negotiation.annotation if negotiation is not None else None
+        if not annotation or not all(type(_) in _FLAT_TYPES for _ in annotation.values()):
+            return super()._make_negotiation_record(negotiation)
+        mechanism = negotiation.mechanism
+        if mechanism is None:
+            return {}
+        state = mechanism.state
+        running, agreement = state.running, state.agreement
+        partners = negotiation.partners
+        record = {
+            "id": mechanism.id,
+            "partner_ids": [_.id for _ in partners],
+            "partners": [_.name for _ in partners],
+            "partner_types": [_.type_name for _ in partners],
+            "requested_at": negotiation.requested_at,
+            "ended_at": self.current_step,
+            "mechanism_type": mechanism.__class__.__name__,
+            "issues": [str(issue) for issue in negotiation.issues],
+            "final_status": ("running" if running else "succeeded" if agreement is not None else "failed"),
+            "failed": agreement is None,
+            "agreement": str(agreement),
+            "group": negotiation.group,
+            "caller": negotiation.caller.id if negotiation.caller is not None else None,
+        }
+        record.update(annotation)
+        dd = state.asdict()
+        dd = {(k if k not in record else f"{k}_neg"): v for k, v in dd.items()}
+        dd["history"] = [_.asdict() for _ in mechanism.history]
+        if hasattr(mechanism, "negotiator_offers"):
+            dd["offers"] = {
+                n.owner.id if n.owner else n.name: list(mechanism.negotiator_offers(n.id))  # type: ignore
+                for n in mechanism.negotiators
+            }
+        record.update(dd)
+        return record
 
     def on_contract_signed(self, contract: Contract) -> bool:
         contract = self._adjust_contract_types(contract)
