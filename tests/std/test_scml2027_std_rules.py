@@ -23,7 +23,7 @@ from scml.std.world import (
 EXPECTED_WORLD_RULES = {
     "price_range_anchor": "catalog",
     "price_range_fraction": 0.25,
-    "idle_line_cost": 0.2,
+    "idle_line_cost_fraction": 0.2,
     "private_scoring_ufun": True,
     "isolate_agent_exceptions": True,
 }
@@ -43,7 +43,7 @@ def test_2027_world_applies_its_rules_even_when_passed_others():
     _seed()
     cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5)
     assert cfg["info"]["cap_exogenous_quantities"] is True
-    cfg |= {"price_range_fraction": 0.1, "idle_line_cost": 0.0, "private_scoring_ufun": False}
+    cfg |= {"price_range_fraction": 0.1, "idle_line_cost_fraction": 0.0, "private_scoring_ufun": False}
     world = SCML2027StdWorld(**cfg)
     for k, v in EXPECTED_WORLD_RULES.items():
         assert getattr(world, k) == v, k
@@ -62,7 +62,7 @@ def test_earlier_years_keep_the_2024_rules(cls):
     world = cls(**cls.generate(agent_types=[GreedyStdAgent], n_steps=5))
     assert world.conserve_inventory  # a bug fix, not a 2027 rule: on in every year
     assert world.price_range_anchor == "trading"
-    assert world.idle_line_cost == 0.0
+    assert world.idle_line_cost_fraction == 0.0
     assert world.price_range_fraction == pytest.approx(0.1)
 
 
@@ -138,41 +138,42 @@ def _factories(world):
     return [a for a in world.agents.values() if a.id in world.agent_profiles and not is_system_agent(a.id)]
 
 
-@pytest.mark.parametrize("cls,expected", [(SCML2024StdWorld, 0.0), (SCML2027StdWorld, 0.2)])
-def test_agents_read_the_idle_line_cost_from_their_awi(cls, expected):
+@pytest.mark.parametrize("cls,fraction", [(SCML2024StdWorld, 0.0), (SCML2027StdWorld, 0.2)])
+def test_profile_holds_the_factory_idle_line_cost(cls, fraction):
     _seed()
     world = cls(**cls.generate(agent_types=[GreedyStdAgent], n_steps=5, n_processes=3))
     seen_middle = False
     for agent in _factories(world):
         awi = agent.awi
-        assert awi.idle_line_cost == pytest.approx(expected)
         if awi.is_middle_level:
             seen_middle = True
-            assert awi.current_idle_line_cost == pytest.approx(expected * float(awi.catalog_prices[awi.my_output_product]))
+            expected = fraction * float(awi.catalog_prices[awi.my_output_product])
         else:
-            assert awi.current_idle_line_cost == 0.0
+            expected = 0.0
+        assert awi.profile.idle_line_cost == pytest.approx(expected)
+        assert world.info["agent_profiles"][agent.id]["idle_line_cost"] == pytest.approx(expected)
     assert seen_middle
 
 
-def test_current_idle_line_cost_is_what_a_do_nothing_middle_factory_pays():
+def test_do_nothing_middle_factory_pays_its_profile_idle_line_cost_per_line():
     _seed(1)
     world = SCML2027StdWorld(**SCML2027StdWorld.generate(agent_types=[StdDoNothingAgent], n_steps=4, n_processes=3))
     middle = [a for a in _factories(world) if a.awi.is_middle_level]
     assert middle
-    before = {a.id: a.awi.current_balance for a in middle}
-    world.step()
-    for a in middle:
-        expected = a.awi.current_idle_line_cost * a.awi.n_lines
-        assert expected > 0
-        assert before[a.id] - a.awi.current_balance == pytest.approx(expected)
+    for _ in range(2):
+        before = {a.id: a.awi.current_balance for a in middle}
+        world.step()
+        for a in middle:
+            expected = a.awi.profile.idle_line_cost * a.awi.n_lines
+            assert expected > 0
+            assert before[a.id] - a.awi.current_balance == pytest.approx(expected)
 
 
-def test_oneshot_agents_see_no_idle_line_cost():
+def test_oneshot_profiles_have_no_idle_line_cost():
     from scml.oneshot.agents import GreedyOneShotAgent
     from scml.oneshot.world import SCML2024OneShotWorld
 
     _seed()
     world = SCML2024OneShotWorld(**SCML2024OneShotWorld.generate(agent_types=[GreedyOneShotAgent], n_steps=3, n_processes=3))
     for agent in _factories(world):
-        assert agent.awi.idle_line_cost == 0.0
-        assert agent.awi.current_idle_line_cost == 0.0
+        assert agent.awi.profile.idle_line_cost == 0.0

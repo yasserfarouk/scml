@@ -58,7 +58,7 @@ class StdWorld(SCMLBaseWorld):
         quantity_multiplier=STD_DEFAULT_PARAMS["quantity_multiplier"],
         conserve_inventory: bool = True,
         price_range_anchor: str = "trading",
-        idle_line_cost: float = 0.0,
+        idle_line_cost_fraction: float = 0.0,
         **kwargs,
     ):
         """
@@ -71,20 +71,21 @@ class StdWorld(SCMLBaseWorld):
                                 (+-`price_range_fraction`) is built. "trading" (default, SCML 2024 behaviour)
                                 uses the current trading price, so the range drifts with past agreements;
                                 "catalog" keeps it fixed around the catalog price (rounded, not truncated).
-            idle_line_cost: Daily cost of every production line left idle, as a fraction of the catalog price of
-                            the factory's output product. The default (0) keeps the SCML 2024 behaviour in which
-                            a factory that never trades keeps its balance unchanged. Only middle-level factories
-                            (neither first nor last process) are charged: first- and last-level factories have
-                            exogenous contracts and cannot run more lines than those allow. Bankrupt factories are
-                            not charged.
+            idle_line_cost_fraction: Daily cost of every production line left idle, as a fraction of the catalog
+                            price of the factory's output product. The default (0) keeps the SCML 2024 behaviour in
+                            which a factory that never trades keeps its balance unchanged. Only middle-level
+                            factories (neither first nor last process) are charged: first- and last-level factories
+                            have exogenous contracts and cannot run more lines than those allow. Bankrupt factories
+                            are not charged. Each factory's resulting cost per idle line per day, in money, is in its
+                            profile (`awi.profile.idle_line_cost`).
         """
-        if idle_line_cost < 0:
-            raise ValueError(f"idle_line_cost must be non-negative (got {idle_line_cost})")
+        if idle_line_cost_fraction < 0:
+            raise ValueError(f"idle_line_cost_fraction must be non-negative (got {idle_line_cost_fraction})")
         if price_range_anchor not in ("trading", "catalog"):
             raise ValueError(f"price_range_anchor must be 'trading' or 'catalog' (got {price_range_anchor})")
         self.conserve_inventory = conserve_inventory
         self.price_range_anchor = price_range_anchor
-        self.idle_line_cost = idle_line_cost
+        self.idle_line_cost_fraction = idle_line_cost_fraction
         super().__init__(
             *args,
             price_range_fraction=price_range_fraction,  # type: ignore
@@ -98,11 +99,18 @@ class StdWorld(SCMLBaseWorld):
         )
         self.bulletin_board.record("settings", self.conserve_inventory, "conserve_inventory")
         self.bulletin_board.record("settings", self.price_range_anchor, "price_range_anchor")
-        self.bulletin_board.record("settings", self.idle_line_cost, "idle_line_cost")
+        self.bulletin_board.record("settings", self.idle_line_cost_fraction, "idle_line_cost_fraction")
         if self.info is not None:
-            self.info["idle_line_cost"] = self.idle_line_cost
+            self.info["idle_line_cost_fraction"] = self.idle_line_cost_fraction
             self.info["conserve_inventory"] = self.conserve_inventory
             self.info["price_range_anchor"] = self.price_range_anchor
+
+    def _idle_line_cost(self, profile):
+        """Only middle-level factories pay for idle lines: the fraction times the output's catalog price."""
+        middle = profile.input_product > 0 and profile.output_product < self.n_products - 1
+        if not middle:
+            return 0.0
+        return self.idle_line_cost_fraction * float(self.catalog_prices[profile.output_product])
 
     def _make_issues(self, product):
         unit_price, time, quantity = super()._make_issues(product)
@@ -122,7 +130,7 @@ class StdWorld(SCMLBaseWorld):
             before = {aid: self._inventory_input[aid] for aid in self.agent_profiles}
             bought = {aid: self._input_quantity[aid] for aid in self.agent_profiles}
         result = super().simulation_step(stage)
-        if not conserve and self.idle_line_cost <= 0:
+        if not conserve and self.idle_line_cost_fraction <= 0:
             return result
         for aid, profile in self.agent_profiles.items():
             if not self.penalize_bankrupt_for_future_contracts and self.is_bankrupt[aid]:
@@ -131,10 +139,8 @@ class StdWorld(SCMLBaseWorld):
             if conserve:
                 # stock at the end of the day = stock at its start + what was received - what was used in production
                 self._inventory_input[aid] = max(0, before[aid] + bought[aid] - producible)
-            middle = profile.input_product > 0 and profile.output_product < self.n_products - 1
-            if self.idle_line_cost > 0 and middle and not self.is_bankrupt[aid] and self._profits[aid]:
-                idle = max(0, profile.n_lines - producible)
-                self._profits[aid][-1] -= self.idle_line_cost * idle * float(self.catalog_prices[profile.output_product])
+            if profile.idle_line_cost > 0 and not self.is_bankrupt[aid] and self._profits[aid]:
+                self._profits[aid][-1] -= profile.idle_line_cost * max(0, profile.n_lines - producible)
         return result
 
     @classmethod
@@ -202,7 +208,7 @@ SCML2027_STD_WORLD_RULES: dict[str, Any] = {
     # +-25% around the catalog price: about 12 negotiable prices instead of about 5
     "price_range_fraction": 0.25,
     # a middle-level factory pays 0.2 x its output's catalog price per idle line per day (never trading must not pay)
-    "idle_line_cost": 0.2,
+    "idle_line_cost_fraction": 0.2,
     # scores use the world's private copy of each agent's utility function
     "private_scoring_ufun": True,
     # an exception in one agent does not abort the world (see SCMLBaseWorld)

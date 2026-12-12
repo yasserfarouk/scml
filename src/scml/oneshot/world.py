@@ -15,6 +15,7 @@ from typing import Any, Literal
 import networkx as nx
 import numpy as np
 import pandas as pd
+from attrs import evolve
 from matplotlib.axis import Axis
 from negmas import (
     DEFAULT_EDGE_TYPES,
@@ -754,6 +755,9 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             self.agent_processes[agent_id].append(p)
             self.agent_inputs[agent_id].append(p)
             self.agent_outputs[agent_id].append(p + 1)
+            idle_line_cost = self._idle_line_cost(profile)
+            if idle_line_cost != profile.idle_line_cost:
+                profile = evolve(profile, idle_line_cost=idle_line_cost)
             self.agent_profiles[agent_id] = profile
             self.agents[agent_id].profile = profile  # type: ignore
 
@@ -867,6 +871,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                         "disposal_cost_dev": v.disposal_cost_dev,
                         "storage_cost_mean": v.storage_cost_mean,
                         "storage_cost_dev": v.storage_cost_dev,
+                        "idle_line_cost": v.idle_line_cost,
                     }
                     for k, v in self.agent_profiles.items()
                 }
@@ -2600,6 +2605,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self._agent_negotiations[seller]["sell"][buyer] = info
         self._agent_negotiations[buyer]["buy"][seller] = info
         return result
+
+    def _idle_line_cost(self, profile: OneShotProfile) -> float:
+        """Money the factory with this profile pays per idle line per day (none here; see `StdWorld`)."""
+        return 0.0
 
     def _make_issues(self, product) -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:
         """
