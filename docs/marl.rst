@@ -92,7 +92,12 @@ flexible price-aware managers. Options:
 - ``reward_function=``: one for all agents or one per agent (default: the change of the agent's score).
 - ``fast=True``: use ``FastOneShotMAEnv`` (2027 single-price OneShot with built-in partners): about 25x
   more simulated days per second, and the policy is asked for actions exactly when a deployed
-  ``OneShotRLAgent`` is. ``fast="auto"`` uses it whenever it supports the context.
+  ``OneShotRLAgent`` is. ``fast="auto"`` uses it whenever it supports the context and ``OneShotMAEnv``
+  otherwise; ``fast=True`` raises ``ValueError`` when it does not. ``"fast"``/``"standard"`` are aliases of
+  ``True``/``False``. The same switch exists for single-agent RL (``scml.oneshot.rl.make_rl_env``) and is
+  forwarded by ``train_shared_policy``, ``train_best_response`` and ``make_sb3_vec_env``. The MARL template
+  exposes it as ``SIMULATOR`` in ``myagent/common.py`` and ``python -m myagent.train --simulator
+  auto|fast|standard`` (both modes).
 - ``deployment_timing=True``: for worlds the fast simulator does not cover (Std, earlier years, other
   partners), run the real world and ask each policy to act exactly when a deployed agent is asked
   (needs ``scml.oneshot.rl.driver``). Policy calls come one at a time, so each step has one active agent.

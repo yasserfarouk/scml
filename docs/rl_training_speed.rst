@@ -187,6 +187,35 @@ do:
     actions = {k: env.action_space(k).sample() for k in env.active_agents}
     obs, rewards, terminations, truncations, infos = env.step(actions)
 
+Switching between the fast and the standard simulator
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``make_rl_env`` (single agent) and ``make_marl_env`` (several agents) build
+the environment with the fast or the standard simulator from one switch,
+with the same observation and action managers and rewards either way:
+
+.. code:: python
+
+    from scml.oneshot.rl import make_rl_env, make_vector_env
+    from scml.oneshot.rl.marl import make_marl_env
+
+    env = make_rl_env(fast="auto", n_steps=20)  # FastOneShotEnv in 2027 OneShot worlds
+    slow = make_rl_env(fast=False, n_steps=20)  # OneShotEnv: real worlds
+    # OneShotEnv: the fast simulator does not support 2024 worlds
+    old = make_rl_env(fast="auto", year=2024, n_steps=20)
+    multi = make_marl_env(n_agents=3, fast="auto", n_steps=20)  # FastOneShotMAEnv
+    venv = make_vector_env(
+        n_envs=2, asynchronous=False, fast="auto", env_params={"n_steps": 20}
+    )
+
+``fast=True`` (or ``"fast"``) always uses the fast simulator and raises
+``ValueError`` for contexts it does not support (std, years before 2027,
+partners without a fast port); ``fast=False`` (or ``"standard"``) runs real
+worlds; ``fast="auto"`` uses the fast simulator whenever it supports the
+context. Train with the fast simulator for speed and use the standard one for
+other years, the Std track, other partners, or to double-check a policy in
+real worlds.
+
 The simulator is validated against real worlds (``tests/rl/test_fastsim.py``):
 
 - **replay parity:** a deployed agent's calls, observations, decoded actions,
