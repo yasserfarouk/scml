@@ -873,6 +873,13 @@ class SCML2020World(TimeInAgreementMixin, World):
             raise ValueError(
                 f"Length of `agent_processes` ({len(agent_processes)}) must equal the length of `agent_types` ({len(agent_types)})"
             )
+        if agent_processes is not None:
+            # factories are assigned to processes in list order: stably sort agents (and their params) by process
+            order = sorted(range(len(agent_processes)), key=lambda i: agent_processes[i])
+            agent_types = [list(agent_types)[i] for i in order]
+            if agent_params is not None and not isinstance(agent_params, dict):
+                agent_params = [list(agent_params)[i] for i in order]
+            agent_processes = [agent_processes[i] for i in order]
         runner = {
             "profitable": cls.generate_profitable,
             "guaranteed_profit": cls.generate_guaranteed_profit,
