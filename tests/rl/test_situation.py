@@ -229,3 +229,29 @@ def test_module_docstring_example():
 
     result = doctest.testmod(situation, optionflags=doctest.ELLIPSIS)
     assert result.attempted > 0 and result.failed == 0
+
+
+def test_accept_any_agent_type_keeps_the_single_price_world():
+    from scml.oneshot.rl.price_free import PriceFreeActionManager
+    from scml.oneshot.rl.situation import accept_any_agent_type
+
+    for c in (SupplierContext, ConsumerContext, ANACOneShotContext):
+        ctx = make_single_price_context(c)
+        wide = accept_any_agent_type(ctx)
+        assert wide.world_type is ctx.world_type
+        assert PriceFreeActionManager(context=wide).make_space() == PriceFreeActionManager(context=ctx).make_space()
+
+
+def test_any_world_context_accepts_extra_keywords():
+    w, agents = ANACOneShotContext(n_steps=3).generate()
+    assert AnyOneShotWorldContext().is_valid_world(w, agent_ids=[a.id for a in agents])
+
+
+def test_reset_clears_history():
+    o, a = make_situation_managers(2027)
+    env = FastOneShotEnv(action_manager=a, observation_manager=o, context=make_single_price_context(ANACOneShotContext, n_steps=10))
+    first, _ = env.reset(seed=5)
+    for _ in range(10):
+        env.step(env.action_space.sample())
+    o.reset()
+    assert o.situation._day == -1 and not any(o._previous_offers)

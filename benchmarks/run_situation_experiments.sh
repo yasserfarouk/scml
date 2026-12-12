@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs all situation-vs-context experiments (see benchmarks/SITUATION_EXPERIMENTS.md).
-set -euo pipefail
+set -uo pipefail  # no -e: a failed training job must not stop the others or the evaluation
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=1
 JOBS=${JOBS:-4}
@@ -22,7 +22,8 @@ mkdir -p "$OUT/logs"
     for arm in $ARMS2027; do echo "$arm $seed $TIMESTEPS"; done
     for arm in $ARMS2024; do echo "$arm $seed $TIMESTEPS2024"; done
   done
-} | xargs -P "$JOBS" -L 1 sh -c "$PY train --arms \$0 --seeds \$1 --timesteps \$2 --n-envs $N_ENVS > $OUT/logs/\$0_seed\$1.log 2>&1 && echo done \$0 \$1"
+} | xargs -P "$JOBS" -L 1 sh -c "$PY train --arms \$0 --seeds \$1 --timesteps \$2 --n-envs $N_ENVS > $OUT/logs/\$0_seed\$1.log 2>&1 && echo done \$0 \$1 || echo FAILED \$0 \$1 | tee -a $OUT/logs/FAILED"
 
+[ -s "$OUT/logs/FAILED" ] && echo "failed training jobs (see $OUT/logs):" && cat "$OUT/logs/FAILED"
 $PY evaluate --n-worlds "$N_WORLDS" --jobs "$EVAL_JOBS" --checkpoints ${EVAL_N_STEPS:+--n-steps "$EVAL_N_STEPS"} > "$OUT/logs/evaluate.log" 2>&1
 $PY report

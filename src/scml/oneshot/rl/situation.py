@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import random
 import warnings
+from collections import deque
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -481,6 +482,16 @@ class _SituationMixin:
         self.situation.reset()
         return super().make_first_observation(awi)  # type: ignore[misc]
 
+    def reset(self) -> None:
+        """Forgets everything from earlier episodes (the situation summaries and the offer history)."""
+        parent = getattr(super(), "reset", None)
+        if callable(parent):
+            parent()
+        elif self._previous_offers:  # type: ignore[attr-defined]
+            n = len(self._previous_offers)  # type: ignore[attr-defined]
+            self._previous_offers = deque([0] * n, maxlen=n)  # type: ignore[attr-defined]
+        self.situation.reset()
+
     def encode(self, awi: OneShotAWI) -> np.ndarray:
         base = super().encode(awi)  # type: ignore[misc]
         if not self.continuous:  # type: ignore[attr-defined]
@@ -627,8 +638,9 @@ class AnyOneShotWorldContext(ANACOneShotContext):
         raise_on_failure: bool = False,
         warn_on_failure: bool = False,
         types: tuple[str | type[OneShotAgent], ...] | None = None,
+        **kwargs: Any,
     ) -> bool:
-        _ = types
+        _ = types, kwargs  # e.g. agent_ids: any agent of an accepted world is accepted
         reason = ""
         if not getattr(world, "perishable", False):
             reason = "not a OneShot (perishable) world"
@@ -653,7 +665,12 @@ def accept_any_agent_type(context: BaseContext) -> BaseContext:
         A training context rejects worlds containing agent types outside its ``non_competitors`` (other
         teams' agents, other RL agents), and a `OneShotRLAgent` then falls back. The spaces do not change.
     """
-    return attrs.evolve(context, non_competitors=tuple(context.non_competitors) + (OneShotAgent,))  # type: ignore[misc]
+    result = attrs.evolve(context, non_competitors=tuple(context.non_competitors) + (OneShotAgent,))  # type: ignore[misc]
+    # evolve re-runs __attrs_post_init__, which may reset the world type (e.g. the single-price world of
+    # make_single_price_context): keep the original world type and parameters
+    object.__setattr__(result, "world_type", context.world_type)
+    object.__setattr__(result, "world_params", dict(context.world_params))
+    return result
 
 
 def situation_training_context(year: int = 2027, single_price: bool | None = None, **kwargs: Any) -> BaseContext:

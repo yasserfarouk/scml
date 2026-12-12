@@ -384,8 +384,13 @@ def agent_spec(arm: str, run: Path, ckpt: str | None = None):
     models, oms, ams = [], [], []
     for name, ctype in arm_models(arm):
         path = run / (f"{name}_ckpt{ckpt}" if ckpt else name)
-        models.append(_policy(PPO.load(path, device="cpu")))
+        model = PPO.load(path, device="cpu")
+        models.append(_policy(model))
         o, a = arm_managers(arm, deployment=True, context_type=ctype)
+        if o.make_space() != model.observation_space or a.make_space() != model.action_space:
+            raise RuntimeError(
+                f"{arm}/{name}: deployment spaces differ from the trained model's: {o.make_space()} vs {model.observation_space}"
+            )
         oms.append(o)
         ams.append(a)
     return OneShotRLAgent, {"models": models, "observation_managers": oms, "action_managers": ams, "fallback_type": GreedyOneShotAgent}
@@ -514,7 +519,7 @@ def report(out: Path) -> str:
             by_arm[arm][seed].append(r)
         lines.append(f"\n### {year} worlds ({len(greedy)} held-out worlds)\n")
         lines.append(
-            "| arm | seeds | score mean ± sd(seeds) | vs Greedy (paired, ±95% CI) | level 0 | level 1 | few partners (≤4) | many (>4) | fallback |"
+            "| arm | seeds | score mean ± sd(seeds) | vs Greedy (paired, ±95% CI) | level 0 | level 1 | few partners (≤5) | many (>5) | fallback |"
         )
         lines.append("|---|---|---|---|---|---|---|---|---|")
         for arm, seeds in sorted(by_arm.items(), key=lambda kv: -np.mean([r["score"] for s in kv[1].values() for r in s])):
@@ -532,7 +537,7 @@ def report(out: Path) -> str:
             fb = np.mean([r["fallback"] for r in allr])
             lines.append(
                 f"| {arm} | {len(seeds)} | {m:.3f} ± {sd:.3f} | {dm:+.3f} ± {ci:.3f} | {sub(lambda r: r['level'] == 0)} | "
-                f"{sub(lambda r: r['level'] == 1)} | {sub(lambda r: r['n_partners'] <= 4)} | {sub(lambda r: r['n_partners'] > 4)} | {fb:.0%} |"
+                f"{sub(lambda r: r['level'] == 1)} | {sub(lambda r: r['n_partners'] <= 5)} | {sub(lambda r: r['n_partners'] > 5)} | {fb:.0%} |"
             )
         ck = [r for r in rows if r["label"].startswith(f"{year}/") and "@" in r["label"]]
         if ck:
@@ -594,6 +599,7 @@ def main(argv=None):
     s = sub.add_parser("smoke")
     s.add_argument("--timesteps", type=int, default=6000)
     s.add_argument("--n-envs", type=int, default=2)
+    s.add_argument("--n-worlds", type=int, default=3)
     s.add_argument("--eval-only", action="store_true", help="skip training (reuse the runs in --out)")
     args = p.parse_args(argv)
     out = Path(args.out)
@@ -609,10 +615,10 @@ def main(argv=None):
     elif args.cmd == "report":
         print(report(out))
     elif args.cmd == "smoke":
-        arms = ("context", "baseline", "situation", "situation_ctxid", "situation_mixture", "marl", "situation2024")
+        arms = ARMS
         for arm in () if args.eval_only else arms:
             train_arm(arm, 0, args.timesteps, out, args.n_envs, n_steps=10, marl_agents=2)
-        evaluate(out, n_worlds=3, jobs=args.n_envs, n_steps=15, checkpoints=True)
+        evaluate(out, n_worlds=args.n_worlds, jobs=args.n_envs, n_steps=20, checkpoints=True)
         print(report(out))
 
 
