@@ -432,7 +432,7 @@ def test_random_episodes_of_any_size(seed, n):
 
 
 def test_single_agent_env_matches_oneshot_env():
-    """With one placeholder, OneShotMAEnv reproduces OneShotEnv's trajectory (until OneShotEnv stops a day early)."""
+    """With one placeholder, OneShotMAEnv reproduces OneShotEnv's trajectory (both play every day)."""
     seed = 4
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)
     single = OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, extra_checks=False)
@@ -453,10 +453,10 @@ def test_single_agent_env_matches_oneshot_env():
     obs, infos = multi.reset(seed=seed)
     m_trace = [obs["agent_0"].tolist()]
     for act in actions[: len(s_trace) - 1]:
-        obs, r, _, _, _ = multi.step({"agent_0": act})
+        obs, r, terms, _, _ = multi.step({"agent_0": act})
         m_trace.append((obs["agent_0"].tolist(), r["agent_0"]))
     assert m_trace == s_trace
-    assert multi.agents, "OneShotMAEnv still has the last day to play"
+    assert terms["agent_0"] and not multi.agents, "both environments end with the world"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -665,8 +665,9 @@ def run_env_and_deployment(make_single_env: Callable[[], OneShotEnv], policy: Ca
 
 @pytest.mark.xfail(
     strict=True,
-    reason="the policy is queried at different moments: OneShotEnv's first observation has no offers while the deployed"
-    " OneShotRLAgent first sees its partners' offers, and OneShotEnv skips the last day (env.py/policy.py)",
+    reason="the policy is queried at different moments: OneShotEnv asks for an action at every negotiation step (about"
+    " twice per round, the first one with no offers) while the deployed OneShotRLAgent is asked only when it responds"
+    " (world.step_with drives the env; FastOneShotEnv has deployment parity for single-price worlds)",
 )
 def test_policy_behaves_the_same_in_env_and_deployment():
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)

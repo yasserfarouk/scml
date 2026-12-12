@@ -152,7 +152,9 @@ matches what a deployed agent experiences in a competition world:
 - the last day is played;
 - the offer history is empty at the start of an episode.
 
-These are deliberate differences from ``OneShotEnv``.
+``OneShotEnv`` also plays the last day and starts every episode with an empty
+offer history, but it asks for an action at every negotiation step (about
+twice per round, the first time before the partners' offers arrive).
 
 The simulator is validated against real worlds (``tests/rl/test_fastsim.py``):
 

@@ -418,7 +418,7 @@ def test_env_random_policy():
         if terminated or truncated:
             break
     env.close()
-    assert world.current_step == world.n_steps - 1
+    assert world.current_step == world.n_steps
     assert len(world.saved_contracts) > 0
 
 
@@ -453,7 +453,7 @@ def test_env_greedy_policy_no_end():
         if terminated or truncated:
             break
     env.close()
-    assert world.current_step == world.n_steps - 1
+    assert world.current_step == world.n_steps
     assert len(world.saved_contracts) > 0
     if SCML_TEST_BRITTLE_ISSUES:
         assert accepted_sometime
@@ -481,7 +481,7 @@ def test_env_random_policy_no_end():
         if terminated or truncated:
             break
     env.close()
-    assert world.current_step == world.n_steps - 1
+    assert world.current_step == world.n_steps
     assert len(world.saved_contracts) > 0
     assert accepted_sometime
     assert not ended_everything

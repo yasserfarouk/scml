@@ -120,5 +120,5 @@ Known limitations
   action at every negotiation step; for example, the first observation of an episode has no offers
   yet. A deployed ``OneShotRLAgent`` is first asked when its partners' offers have arrived. The same policy therefore leads to
   different trajectories during training and deployment, even in identical worlds.
-- ``OneShotMAEnv`` plays every day of the simulation. The single-agent ``OneShotEnv`` terminates when
-  the last day starts, so that day is never negotiated.
+- ``OneShotMAEnv`` and ``OneShotEnv`` play every day of the simulation (``OneShotEnv`` used to
+  terminate when the last day started).

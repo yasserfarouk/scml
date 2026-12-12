@@ -110,6 +110,11 @@ class OneShotRLAgent(OneShotPolicy):
     def init(self):
         super().init()
         self._set_single_price_defaults()
+        # nothing remembered from another world (e.g. managers reused by several agents/worlds)
+        for o in self._obs_managers:
+            reset = getattr(o, "reset", None)
+            if callable(reset):
+                reset()
         self.context_switch()
 
     def _set_single_price_defaults(self):
