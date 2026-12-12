@@ -14,7 +14,7 @@ import argparse
 import numpy as np
 from gymnasium.spaces import flatten
 
-from scml.oneshot.rl.marl import as_pettingzoo, evaluate_single_factory, make_marl_env
+from scml.oneshot.rl.marl import as_pettingzoo, evaluate_single_factory, make_marl_env, rl_agent_params
 
 
 def make_env(config=None):
@@ -70,12 +70,12 @@ def main():
         result = algo.train()
         print(f"iteration {i}: mean episode return (all agents) {result['env_runners'].get('episode_return_mean')}")
 
-    # deploy the first policy in ONE factory of normal 2027 worlds (the default managers of OneShotRLAgent)
+    # deploy the first policy in ONE factory of normal 2027 worlds
     env = make_marl_env(n_agents=a.agents, n_steps=a.days)
     policy_id = "shared" if a.policies == "shared" else agents[0]
     policy = rllib_policy(algo.get_module(policy_id), env.observation_space("agent_0"), env.action_space("agent_0"))
     algo.stop()
-    results = evaluate_single_factory({"rllib": {"models": [policy]}}, n_worlds=a.worlds, n_steps=a.days)
+    results = evaluate_single_factory({"rllib": rl_agent_params(policy)}, n_worlds=a.worlds, n_steps=a.days)
     print({k: (round(v["mean"], 3), f"fallbacks={v['fallbacks']}") for k, v in results.items()})
 
 
