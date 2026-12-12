@@ -2,43 +2,70 @@
 Multi-agent reinforcement learning
 =====================================
 
-SCML worlds can contain several agents controlled by learning algorithms at the same
-time. ``OneShotMAEnv`` (OneShot) and ``StdMAEnv`` (Standard) expose such a world through
-the `PettingZoo <https://pettingzoo.farama.org/>`__ ``ParallelEnv`` interface: every call to
-``step()`` receives one action per agent and returns dicts of observations, rewards,
-terminations, truncations and infos. PettingZoo itself is not required; if it is installed
-the environments pass ``pettingzoo.test.parallel_api_test``.
+Why MARL in SCML
+----------------
 
-Creating the environment
-------------------------
+The SCML 2027 MARL track is **evaluated like the normal OneShot competition**: your agent controls
+**one factory** of a standard 2027 world, next to built-in agents and other teams' agents.
+Multi-agent RL is the **training method**: one policy controls several factories of each training
+world at once (self-play). The hope is that a policy trained against copies of itself learns an
+equilibrium-like strategy that is hard to exploit and still scores well when it is the only learner in
+the world. So you
 
-Each controlled agent is a *placeholder* in the context that generates the worlds, so the
-context needs one entry in ``placeholder_types`` per agent. The observation and action
-managers are the same as for single-agent training (``OneShotEnv``); each agent gets its own
-copy of the observation manager.
+1. train with several controlled factories (a shared policy, or a population of policies),
+2. deploy the policy as an ordinary ``OneShotRLAgent`` controlling ONE factory, and
+3. evaluate it in one factory of normal worlds: against built-in agents, past winners, and by its
+   exploitability (what a best response trained against it gains).
+
+A world in which ALL factories are controlled (one strategy runs the whole market) is supported (pass
+such a context to ``make_marl_env``) and may become a separate track, but it is not the main target.
+
+Install the trainers with ``pip install "scml[marl]"`` (stable-baselines3, PettingZoo, SuperSuit) or
+``pip install "scml[rllib]"`` (RLlib). Every snippet below is run by ``tests/rl/test_marl_docs.py``
+with tiny budgets.
+
+Train, deploy, evaluate (stable-baselines3)
+-------------------------------------------
 
 .. code-block:: python
 
-    from scml.oneshot.agents import Placeholder
-    from scml.oneshot.context import GeneralContext
-    from scml.oneshot.rl import (
-        FlexibleActionManager,
-        FlexibleObservationManager,
-        OneShotMAEnv,
+    from scml.oneshot.agents import GreedyOneShotAgent, SyncRandomOneShotAgent
+    from scml.oneshot.rl.marl import (
+        evaluate_single_factory,
+        rl_agent_params,
+        train_shared_policy,
     )
 
-    # two learning agents: a supplier (level 0) and a consumer (level 1) that may trade with each other
-    context = GeneralContext(
-        placeholder_types=(Placeholder, Placeholder),
-        placeholder_levels=(0, 1),
-        n_processes=2,
-    )
-    env = OneShotMAEnv(
-        action_managers=FlexibleActionManager(context),
-        observation_managers=FlexibleObservationManager(context),
-        context=context,
-    )
+    # one PPO policy controls 4 factories of every 20-day training world (2027 rules)
+    model = train_shared_policy(total_timesteps=TIMESTEPS, n_agents=4, n_steps=20)
 
+    # the same factory of the same worlds for every candidate: scores are comparable
+    results = evaluate_single_factory(
+        {
+            "marl": rl_agent_params(model),
+            "greedy": GreedyOneShotAgent,
+            "sync-random": SyncRandomOneShotAgent,
+        },
+        n_worlds=N_WORLDS,
+        n_steps=20,
+    )
+    for name, r in results.items():
+        print(name, r["mean"], "fallbacks:", r["fallbacks"])
+
+``train_shared_policy`` turns every controlled factory into one sub-environment of a
+stable-baselines3 ``VecEnv`` (via SuperSuit), so any SB3 algorithm supporting ``MultiDiscrete``
+actions (PPO, A2C) trains one shared policy. ``rl_agent_params`` gives the parameters of a
+``OneShotRLAgent`` that runs the model in any world. ``fallbacks`` counts worlds in which the agent did
+**not** use the policy (see `Deployment`_); those scores are not the policy's.
+
+The environment
+---------------
+
+.. code-block:: python
+
+    from scml.oneshot.rl.marl import make_marl_env
+
+    env = make_marl_env(n_agents=3, n_steps=10)  # 2027 worlds, 3 controlled factories
     observations, infos = env.reset(seed=42)
     while env.agents:
         actions = {
@@ -48,76 +75,79 @@ copy of the observation manager.
         }
         observations, rewards, terminations, truncations, infos = env.step(actions)
 
-Agents are keyed ``agent_0``, ``agent_1``, ... in the order of the placeholders (and their
-``placeholder_levels``); ``infos[agent]["agent_id"]`` gives the agent's ID in the current
-world. You can pass one manager or reward function for all agents or a list with one per
-agent. To give agents different types or constructor parameters, use a distinct placeholder
-type for each (e.g. subclasses of ``Placeholder``), because worlds are generated by replacing
-agents by type.
+``make_marl_env`` returns a ``OneShotMAEnv`` (PettingZoo parallel API): every step takes one action per
+agent and returns dicts keyed ``agent_0``, ``agent_1``, ... It uses the fast settings (synchronous
+negotiator calls, no per-step logs) and, by default, the managers of a deployed ``OneShotRLAgent``: in
+2027 (single price) the price-free managers (quantities only), for earlier years (``year=2024``) the
+flexible price-aware managers. Options:
 
-For the standard game, use ``StdMAEnv`` from ``scml.std.rl`` with a standard context such as
-``ANACStdContext(placeholder_types=(Placeholder, Placeholder))``.
+- ``context=``: any context; its ``placeholder_types`` are the controlled factories (use
+  ``placeholder_levels`` to fix their levels). A context generating only placeholders controls ALL
+  factories.
+- ``observation_manager=`` / ``action_manager=``: any manager (or a function of the context), e.g. the
+  situation-aware managers of ``scml.oneshot.rl.situation``. Each agent gets its own copy. Pass
+  ``check_context=False`` for managers whose context is broader than the environment's.
+- ``reward_function=``: one for all agents or one per agent (default: the change of the agent's score).
 
-Training
---------
+``as_pettingzoo(env)`` wraps it as a real ``pettingzoo.ParallelEnv`` (it passes
+``pettingzoo.test.parallel_api_test``) for libraries that check the type. ``StdMAEnv``
+(``scml.std.rl``) is the same for the standard game.
 
-Any MARL library that accepts PettingZoo parallel environments can be used (the environments
-follow the interface without subclassing PettingZoo's ``ParallelEnv``). Alternatively, step each
-agent's policy yourself as in the loop above, e.g. with one stable-baselines3 model per agent or a
-single model shared by all agents.
-
-Deploying several trained agents
---------------------------------
-
-Trained policies run in normal SCML worlds through ``OneShotRLAgent`` (``StdRLAgent`` for the
-standard game). A model is any callable mapping an observation to an action. Several instances
-can share one policy:
+Best responses and exploitability
+---------------------------------
 
 .. code-block:: python
 
-    from scml.oneshot.context import GeneralContext
-    from scml.oneshot.rl import (
-        FlexibleActionManager,
-        FlexibleObservationManager,
-        OneShotRLAgent,
-    )
+    from functools import partial
 
-    context = GeneralContext(
-        placeholder_types=(OneShotRLAgent, OneShotRLAgent),
-        placeholder_levels=(0, 1),
-        n_processes=2,
-    )
-    params = dict(
-        models=[policy],  # e.g. scml.oneshot.rl.model_wrapper(trained_sb3_model)
-        observation_managers=[FlexibleObservationManager(context)],
-        action_managers=[FlexibleActionManager(context)],
-    )
-    world, agents = context.generate(
-        types=(OneShotRLAgent, OneShotRLAgent), params=(params, params)
-    )
-    world.run()
+    from scml.oneshot.rl import model_wrapper
+    from scml.oneshot.rl.marl import exploitability, make_marl_env
 
-Deploying next to other agent types
------------------------------------
+    policy = model_wrapper(model, deterministic=True)
+    gap = exploitability(
+        policy,
+        partial(make_marl_env, n_agents=4, n_steps=20),
+        total_timesteps=TIMESTEPS,
+        n_episodes=N_WORLDS,
+    )
+    print(gap)  # {'policy': ..., 'best_response': ..., 'gap': ...}
 
-A ``OneShotRLAgent`` uses its first model whose managers' contexts accept the world *from the point of
-view of this agent* (``context.is_valid_awi(awi)``): the world parameters and the agent's own level and
-partner numbers must be ones the context can generate. The types of the other agents are not checked,
-so the model is used next to other teams' agents, other ``OneShotRLAgent`` subclasses and other
-instances of the same class. If no model matches, the agent falls back to ``fallback_type``
-(``GreedyOneShotAgent`` by default).
+``SingleAgentView(env, others=policy)`` is a gymnasium environment for one controlled factory while
+the others follow fixed policies; ``train_best_response`` trains on it. Use it also for independent
+learners (train each seat in turn) or as the single-agent baseline with ``n_agents=1``.
 
-Passing ``types`` to ``is_valid_world``/``is_valid_awi`` still requires every other agent to be of one
-of the context's ``non_competitors`` types (or of ``types``), which is useful to check worlds generated
-for training.
+RLlib (per-agent or shared policies)
+------------------------------------
+
+``examples/marl/rllib_selfplay.py`` trains with RLlib's multi-agent PPO on
+``ParallelPettingZooEnv(as_pettingzoo(make_marl_env(...)))``, with either one shared policy
+(``policy_mapping_fn=lambda agent_id, *a, **k: "shared"``) or one policy per factory, and deploys an
+RLlib module as a ``OneShotRLAgent`` policy. Observations are ``MultiDiscrete``: add RLlib's
+``FlattenObservations(multi_agent=True)`` connector.
+
+Deployment
+----------
+
+A ``OneShotRLAgent`` uses its model only if its managers' context accepts the world; otherwise it
+silently plays its ``fallback_type`` (``GreedyOneShotAgent``). A training context rejects worlds
+with other teams' agent types and worlds whose length is outside its ``n_steps`` range.
+``rl_agent_params`` (and ``deployment_context(context)`` if you build the managers yourself) use a
+context that accepts any agent type and any number of days, with unchanged spaces. A competitor
+class simply loads the model in its constructor, see ``examples/templates/marl`` (the 2027 MARL
+template: train, evaluate, submit).
 
 Known limitations
 -----------------
 
-- ``OneShotEnv`` asks the policy exactly when a deployed ``OneShotRLAgent`` asks its model (see
-  ``scml.oneshot.rl.driver.WorldDriver``), so a policy sees the same observations in training and in
-  deployment. ``OneShotMAEnv`` still asks for an action at every negotiation step (about twice per
-  round, the first time before the partners' offers arrive), so a policy trained with it sees different
-  observations when deployed.
-- ``OneShotMAEnv`` and ``OneShotEnv`` play every day of the simulation (``OneShotEnv`` used to
-  terminate when the last day started).
+- Training and deployment query the policy at slightly different moments: the environments ask for an
+  action at every negotiation step (the first observation of a day has no offers yet), while a
+  deployed agent is first asked when its partners' offers arrive. Always evaluate the deployed agent
+  (``evaluate_single_factory``), not only training returns.
+- With parameter sharing, agents without running negotiations in a step still appear in the SB3
+  ``VecEnv``; their actions are ignored.
+- Until the 2027 single-price rules are part of ``SCML2027OneShotWorld`` (they are on the
+  ``eval-oneshot-rules`` branch), 2027 single-price worlds are generated with
+  ``scml.oneshot.rl.single_price.SinglePriceOneShotWorld``, and ``anac2027_oneshot`` tournaments still
+  have a price range (a price-free agent falls back in them).
+- Same-type agents generated by a context all receive the *last* parameters given (being fixed in
+  ``replace_agents``): use distinct subclasses to deploy different policies in one world.
