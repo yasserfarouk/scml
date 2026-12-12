@@ -1,6 +1,16 @@
 # Design proposal: an RL-only fast OneShot simulator
 
-Status: **proposal, not implemented**. To be approved before building.
+Status: **implemented for single-price (SCML 2027) OneShot worlds** in `scml.oneshot.rl.fastsim`
+(approved 2026-12-12). Differences from this proposal:
+
+- The target is what a deployed `OneShotRLAgent` experiences in a competition world, not `OneShotEnv`.
+- Negotiations are simulated as synchronous rounds (buyers move, then sellers), which is the schedule
+  negmas produces with synchronous OneShot agents; the replay parity test checks it against real worlds.
+- Partner agents are line-by-line ports that draw from the same random generators as the real agents, checked
+  decision by decision inside real worlds (partner parity test).
+- See `docs/rl_training_speed.rst` for usage and limits, and `tests/rl/test_fastsim.py` for the validation.
+
+The original proposal follows.
 
 On hold (coordinator, 2026-12-12): the game rules are under evaluation and may change for
 2027, and a second rule implementation would have to mirror them. The sim-speed work has

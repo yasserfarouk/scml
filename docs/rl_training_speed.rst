@@ -120,6 +120,63 @@ kind of factory:
 The trained model is used exactly as when training with a single environment
 (e.g. with ``OneShotRLAgent`` and the same observation and action managers).
 
+A fast simulator for single-price (SCML 2027) worlds
+----------------------------------------------------
+
+In SCML 2027 OneShot every negotiation has a single price, and RL observations
+and actions ignore it (``PriceFreeObservationManager`` and
+``PriceFreeActionManager``). For these worlds ``scml.oneshot.rl.fastsim``
+provides ``FastOneShotEnv``. It is a gymnasium environment backed by a
+simulator that keeps only the game rules: the days, the negotiation schedule,
+profits, bankruptcy and trading prices, written in plain python with no negmas
+world or mechanisms. It is much faster than ``OneShotEnv`` per simulated day
+(see ``benchmarks/bench_fastsim.py``). Use it with any parallel or vector
+environment as above:
+
+.. code:: python
+
+    from scml.oneshot.context import ANACOneShotContext
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+    from scml.oneshot.rl.single_price import make_single_price_context
+
+    env = FastOneShotEnv(context=make_single_price_context(ANACOneShotContext))
+    # train, e.g. PPO("MlpPolicy", env).learn(...)
+
+Deploy the trained model with ``OneShotRLAgent(models=[model])``. In a
+single-price world, a ``OneShotRLAgent`` created without managers uses the
+same price-free managers as the environment's defaults. The environment
+matches what a deployed agent experiences in a competition world:
+
+- one step per negotiation round in which the agent has running
+  negotiations;
+- the partners' offers are already visible when they move first;
+- the last day is played;
+- the offer history is empty at the start of an episode.
+
+These are deliberate differences from ``OneShotEnv``.
+
+The simulator is validated against real worlds (``tests/rl/test_fastsim.py``):
+
+- **replay parity:** a deployed agent's calls, observations, decoded actions,
+  every agent's daily profits and the trading prices are identical when the
+  same market is replayed with the same moves;
+- **partner parity:** the fast ports of ``GreedyOneShotAgent``,
+  ``RandDistOneShotAgent`` and ``EqualDistOneShotAgent`` take the same
+  decisions as the real agents, from the same state and random state;
+- **rule tests:** profits are computed as ``OneShotUFun`` computes them;
+- **distribution checks** on markets of partner agents only.
+
+What it does not do:
+
+- It supports only the default partner types of the OneShot contexts, two
+  production levels, perishable goods and same-day negotiations. Other
+  settings raise ``ValueError``.
+- Episodes generated from a seed differ from the real world's episodes for the
+  same seed, because random numbers are drawn in a different order. The
+  distributions are the same.
+- The relative times in observations are step-based. In real worlds with
+  finite time limits, negmas also mixes in wall-clock time.
+
 Tips
 ----
 
