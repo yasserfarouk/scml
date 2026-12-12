@@ -1,0 +1,222 @@
+"""Tests of the situation-aware observation managers (scml.oneshot.rl.situation)."""
+
+from __future__ import annotations
+
+import copy
+import random
+
+import numpy as np
+import pytest
+
+from scml.oneshot.agents import Placeholder
+from scml.oneshot.context import ANACOneShotContext, ConsumerContext, SupplierContext
+from scml.oneshot.rl.agent import OneShotRLAgent
+from scml.oneshot.rl.env import OneShotEnv
+from scml.oneshot.rl.fastsim import FastOneShotEnv
+from scml.oneshot.rl.multi_env import OneShotMAEnv
+from scml.oneshot.rl.price_free import PriceFreeObservationManager
+from scml.oneshot.rl.single_price import make_single_price_context
+from scml.oneshot.rl.situation import (
+    N_CONTEXT_IDS,
+    AnyOneShotWorldContext,
+    MixtureEnv,
+    PriceFreeSituationObservationManager,
+    SituationFeatures,
+    SituationObservationManager,
+    SituationWrapper,
+    coarse_context_id,
+    make_situation_managers,
+    situation_training_context,
+)
+
+from . import test_fastsim as fs
+
+
+def _rollout(env, n_episodes=2, seed=0):
+    rng = np.random.default_rng(seed)
+    n = 0
+    for ep in range(n_episodes):
+        obs, _ = env.reset(seed=seed + ep)
+        assert env.observation_space.contains(obs), obs
+        done = False
+        while not done:
+            nvec = env.action_space.nvec
+            obs, _, done, _, _ = env.step(np.minimum(rng.integers(0, nvec), rng.integers(0, nvec)))
+            assert env.observation_space.contains(obs), obs
+            n += 1
+    return n
+
+
+@pytest.mark.parametrize("year", [2027, 2024])
+@pytest.mark.parametrize("context_id", [False, True])
+def test_spaces_do_not_depend_on_the_world(year, context_id):
+    obs_spaces = set()
+    for context in (situation_training_context(year), make_single_price_context(SupplierContext) if year == 2027 else ConsumerContext()):
+        o, a = make_situation_managers(year, include_context_id=context_id)
+        obs_spaces.add((o.make_space().shape, a.make_space().shape))
+        _ = context
+    assert len(obs_spaces) == 1
+    o, _ = make_situation_managers(year, include_context_id=context_id)
+    assert isinstance(o, PriceFreeSituationObservationManager if year == 2027 else SituationObservationManager)
+    assert (year == 2027) == isinstance(o, PriceFreeObservationManager)
+    assert len(o.feature_names()) == o.make_space().shape[0]
+    assert ("context_0" in o.feature_names()) == context_id
+    assert ("output_price_min" in o.feature_names()) == (year != 2027)
+
+
+@pytest.mark.parametrize("context_type", [ANACOneShotContext, SupplierContext, ConsumerContext])
+def test_fast_env_episodes(context_type):
+    o, a = make_situation_managers(2027)
+    env = FastOneShotEnv(action_manager=a, observation_manager=o, context=make_single_price_context(context_type, n_steps=15))
+    assert _rollout(env) > 0
+
+
+def test_real_env_episodes_2024():
+    o, a = make_situation_managers(2024, deployment=False)
+    env = OneShotEnv(action_manager=a, observation_manager=o, context=situation_training_context(2024, n_steps=(20, 25)))
+    assert _rollout(env, n_episodes=1) > 0
+
+
+def test_mixture_env_samples_all_envs():
+    def make(c):
+        o, a = make_situation_managers(2027)
+        return FastOneShotEnv(action_manager=a, observation_manager=o, context=make_single_price_context(c, n_steps=10))
+
+    env = MixtureEnv([make(SupplierContext), make(ConsumerContext)])
+    seen = set()
+    for s in range(12):
+        _, info = env.reset(seed=s)
+        seen.add(info["mixture_index"])
+        level = env.envs[info["mixture_index"]].sim.rl_awi.level
+        assert level == (0 if info["mixture_index"] == 0 else 1)
+    assert seen == {0, 1}
+
+
+def test_mixture_env_rejects_different_spaces():
+    o, a = make_situation_managers(2027)
+    o2, a2 = make_situation_managers(2027, include_context_id=True)
+    with pytest.raises(ValueError):
+        MixtureEnv([FastOneShotEnv(action_manager=a, observation_manager=o), FastOneShotEnv(action_manager=a2, observation_manager=o2)])
+
+
+@pytest.mark.parametrize("year", [2027, 2024])
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_one_model_runs_in_any_world_without_fallback(year, seed):
+    """No fallback (fallback_type=None raises): both levels, 4-8 partners, days outside the training range."""
+    random.seed(seed)
+    np.random.seed(seed)
+    o, a = make_situation_managers(year)
+    space, calls = o.make_space(), []
+
+    def model(obs):
+        calls.append(space.contains(obs))
+        return a.make_space().sample()
+
+    context = situation_training_context(year, n_steps=8)
+    params = {"models": [model], "observation_managers": [o], "action_managers": [a], "fallback_type": None}
+    config = context.world_type.replace_agents(context.make_config(), context.placeholder_types, (OneShotRLAgent,), (params,))
+    world = context.world_type(**(context.world_params | config), one_offer_per_step=False)
+    (agent,) = [x._obj for x in world.agents.values() if isinstance(x._obj, OneShotRLAgent)]  # type: ignore[attr-defined]
+    world.run()
+    assert not agent.has_no_valid_model()
+    assert calls and all(calls)
+
+
+def test_any_world_context_rejects_std_and_large_worlds():
+    from scml.std.context import ANACStdContext
+
+    c = AnyOneShotWorldContext()
+    w, _ = ANACStdContext().generate()
+    assert not c.is_valid_world(w)
+    w, _ = ANACOneShotContext(n_agents_per_process=10, n_steps=5).generate()
+    assert not c.is_valid_world(w)
+    with pytest.raises(ValueError):
+        c.is_valid_world(w, raise_on_failure=True)
+    w, _ = ANACOneShotContext(n_steps=3).generate()
+    assert c.is_valid_world(w)
+
+
+def test_managers_are_deepcopy_safe_and_reset():
+    o, a = make_situation_managers(2027)
+    env = FastOneShotEnv(action_manager=a, observation_manager=o, context=make_single_price_context(ANACOneShotContext, n_steps=12))
+    first, _ = env.reset(seed=3)
+    for _ in range(30):
+        _, _, done, _, _ = env.step(env.action_space.sample())
+        if done:
+            break
+    c = copy.deepcopy(o)
+    assert c.situation is not o.situation
+    assert c.situation._slot_agreed == o.situation._slot_agreed
+    again, _ = env.reset(seed=3)
+    assert np.array_equal(first, again)
+
+
+def test_features_detect_a_new_episode_without_reset():
+    """A deployed agent never calls make_first_observation: day going back resets the summaries."""
+    f = SituationFeatures()
+    o, a = make_situation_managers(2027)
+    env = FastOneShotEnv(action_manager=a, observation_manager=o, context=make_single_price_context(ANACOneShotContext, n_steps=12))
+    env.reset(seed=1)
+    v1 = f(env.sim.rl_awi)
+    done = False
+    while not done:
+        _, _, done, _, _ = env.step(env.action_space.sample())
+        if not done:
+            f(env.sim.rl_awi)
+    env.reset(seed=1)
+    assert np.array_equal(f(env.sim.rl_awi), v1)
+
+
+def test_coarse_context_id():
+    env = FastOneShotEnv(context=make_single_price_context(SupplierContext, n_steps=10))
+    env.reset(seed=0)
+    cid = coarse_context_id(env.sim.rl_awi)
+    assert 0 <= cid < 3
+    env = FastOneShotEnv(context=make_single_price_context(ConsumerContext, n_steps=10))
+    env.reset(seed=0)
+    assert 6 <= coarse_context_id(env.sim.rl_awi) < N_CONTEXT_IDS
+
+
+def test_wrapper_wraps_any_manager():
+    from scml.oneshot.rl.price_free import make_observation_manager
+
+    context = make_single_price_context(ANACOneShotContext, n_steps=10)
+    base = make_observation_manager(context)
+    w = SituationWrapper(base, SituationFeatures(include_prices=False))
+    env = FastOneShotEnv(observation_manager=w, context=context)
+    assert _rollout(env, n_episodes=1) > 0
+    obs, _ = env.reset(seed=0)
+    assert w.get_offers(env.sim.rl_awi, obs).keys() == base.get_offers(env.sim.rl_awi, base.encode(env.sim.rl_awi)).keys()
+
+
+def test_marl_env_accepts_situation_managers():
+    context = make_single_price_context(ANACOneShotContext, n_steps=5, placeholder_types=(Placeholder, Placeholder))
+    o, a = make_situation_managers(2027, deployment=False)
+    env = OneShotMAEnv(action_managers=a, observation_managers=o, context=context, check_context=False)
+    observations, _ = env.reset(seed=0)
+    assert set(observations) == {"agent_0", "agent_1"}
+    n = 0
+    while env.agents and n < 200:
+        observations, *_ = env.step({k: env.action_space(k).sample() for k in env.agents})
+        for k, v in observations.items():
+            assert env.observation_space(k).contains(v)
+        n += 1
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_fast_and_real_world_observations_are_identical(context_type, seed, monkeypatch):
+    """Replays a real world in the fast simulator: every situation-aware observation is identical."""
+
+    def managers():
+        o, a = make_situation_managers(2027)
+        return (lambda: o), (lambda: a)
+
+    import scml.oneshot.rl.price_free as price_free
+
+    monkeypatch.setattr(price_free, "default_single_price_managers", managers)
+    monkeypatch.setattr(fs, "default_single_price_managers", managers)
+    world, agent, log, mechanisms = fs._record(context_type, seed, 15, monkeypatch)
+    monkeypatch.setattr(fs, "default_single_price_managers", managers)
+    assert isinstance(agent._obs_managers[0], PriceFreeSituationObservationManager)
+    fs._replay(world, agent, log, mechanisms)
