@@ -69,3 +69,42 @@ def test_level_markups_raise_the_final_price():
 def test_explicit_generate_arguments_win():
     cfg = _cfg(SCML2027OneShotWorld, 7, production_costs=1)
     assert {p.cost for p in cfg["profiles"] if p.input_product == 0} == {1}
+
+
+def test_rules_reach_anac2027_oneshot_worlds(monkeypatch, tmp_path):
+    """The official runner path (config generator -> world generator) builds worlds under the 2027 rules,
+    and scores are attributed to the right competitor types although names hide them."""
+    from scml.oneshot import world as world_module
+    from scml.oneshot.agents import EqualDistOneShotAgent, RandDistOneShotAgent
+    from scml.utils import anac2027_oneshot
+
+    worlds = []
+    init = world_module.SCML2027OneShotWorld.__init__
+
+    def recording_init(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        worlds.append(self)
+
+    monkeypatch.setattr(world_module.SCML2027OneShotWorld, "__init__", recording_init)
+    results = anac2027_oneshot(
+        competitors=[EqualDistOneShotAgent, RandDistOneShotAgent],
+        n_configs=1,
+        n_runs_per_world=1,
+        n_steps=10,
+        tournament_path=str(tmp_path),
+        parallelism="serial",
+        compact=True,
+    )
+    assert worlds
+    for w in worlds:
+        assert w.single_price and w.private_scoring_ufun and w.isolate_agent_exceptions
+        for aid, profile in w.agent_profiles.items():
+            if "@" not in aid:
+                continue
+            assert "Eq" not in aid and "Ra" not in aid
+            assert profile.cost in ((2, 3) if profile.level == 0 else (4, 6))
+            assert 0.4 <= profile.shortfall_penalty_mean <= 0.8
+            assert 0.05 <= profile.disposal_cost_mean <= 0.15
+            assert w.agents[aid].awi.price_range == 1
+    types = {t.split(":")[-1].split(".")[-1] for t in results.total_scores.agent_type}
+    assert types == {"EqualDistOneShotAgent", "RandDistOneShotAgent"}
