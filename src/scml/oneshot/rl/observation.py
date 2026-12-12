@@ -90,6 +90,10 @@ class BaseObservationManager(ABC):
         """Creates the initial observation (returned from gym's reset())"""
         return self.encode(awi)
 
+    def reset(self) -> None:
+        """Clears any history kept between observations. Called at the start of every episode/world."""
+        return None
+
 
 @define
 class FlexibleObservationManager(BaseObservationManager):
@@ -138,6 +142,11 @@ class FlexibleObservationManager(BaseObservationManager):
                 object.__setattr__(self, "exogenous_multiplier", p.nlines)
             object.__setattr__(self, "n_partners", p.nsuppliers + p.nconsumers)
         n = (2 * self.n_partners) * self.n_past_received_offers
+        self._previous_offers = deque([0] * n, maxlen=n) if n else deque()
+
+    def reset(self) -> None:
+        """Clears the previously received offers (called by `OneShotEnv.reset` and when a `OneShotRLAgent` starts)."""
+        n = len(self._previous_offers)
         self._previous_offers = deque([0] * n, maxlen=n) if n else deque()
 
     def get_dims(self) -> list[int]:
