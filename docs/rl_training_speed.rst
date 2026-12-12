@@ -136,7 +136,7 @@ environment as above:
 .. code:: python
 
     from scml.oneshot.context import ANACOneShotContext
-    from scml.oneshot.rl.fastsim import FastOneShotEnv
+    from scml.oneshot.rl.fastsim import FastOneShotEnv, FastOneShotMAEnv
 
     env = FastOneShotEnv(context=ANACOneShotContext(year=2027))
     # train, e.g. PPO("MlpPolicy", env).learn(...)
@@ -156,11 +156,36 @@ matches what a deployed agent experiences in a competition world:
 offer history, but it asks for an action at every negotiation step (about
 twice per round, the first time before the partners' offers arrive).
 
+For several learning agents in one world, ``FastOneShotMAEnv`` is the fast
+counterpart of ``OneShotMAEnv``. It has the same PettingZoo-parallel API:
+
+- agents are keyed ``agent_0``, ``agent_1``, ... in the order of the
+  context's placeholders, honouring ``placeholder_levels``;
+- observations, rewards and infos are dicts keyed by agent;
+- an agent with nothing to decide in a step is inactive
+  (``infos[agent]["active"]`` is ``False``).
+
+One step is half a negotiation round: buyers act, then sellers. A seller
+therefore sees the offers buyers made in the same round, as deployed agents
+do:
+
+.. code:: python
+
+    from scml.oneshot.agents import Placeholder
+
+    env = FastOneShotMAEnv(
+        context=ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * 3)
+    )
+    obs, infos = env.reset(seed=0)
+    actions = {k: env.action_space(k).sample() for k in env.active_agents}
+    obs, rewards, terminations, truncations, infos = env.step(actions)
+
 The simulator is validated against real worlds (``tests/rl/test_fastsim.py``):
 
 - **replay parity:** a deployed agent's calls, observations, decoded actions,
   every agent's daily profits and the trading prices are identical when the
-  same market is replayed with the same moves;
+  same market is replayed with the same moves. This also holds with 2-3
+  deployed agents in one world, including agents negotiating with each other;
 - **partner parity:** the fast ports of ``GreedyOneShotAgent``,
   ``RandDistOneShotAgent`` and ``EqualDistOneShotAgent`` take the same
   decisions as the real agents, from the same state and random state;

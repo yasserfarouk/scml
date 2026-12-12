@@ -532,3 +532,140 @@ def test_distributions_match_real_worlds():
         assert abs(diff[:, j].mean()) <= 3 * se[j] + 0.01, (
             f"{name}: real {real_a[:, j].mean():.4f} fast {fast_a[:, j].mean():.4f} (se {se[j]:.4f})"
         )
+
+
+# ---------------------------------------------------------------------------------------------- several controlled agents
+
+
+class _LoggingRLAgent(_RecordingRLAgent):
+    """A recording agent that also logs its own (observation, action) pairs (models may be copied per agent)."""
+
+    def init(self):
+        super().init()
+        self.log: list = []
+
+    def act(self, state):
+        action = super().act(state)
+        self.log.append((np.array(state, copy=True), np.array(action, copy=True)))
+        return action
+
+
+def _record_many(n_agents: int, seed: int, monkeypatch):
+    from scml.oneshot.agents import Placeholder
+
+    random.seed(seed)
+    np.random.seed(seed)
+    mechanisms: list[SAOMechanism] = []
+    original = SAOMechanism.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        mechanisms.append(self)
+
+    monkeypatch.setattr(SAOMechanism, "__init__", init)
+    _, am = default_single_price_managers()
+    context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * n_agents)
+    config = context.world_type.replace_agents(
+        context.make_config(), (Placeholder,), (_LoggingRLAgent,), ({"models": [_random_model(seed, am().make_space().nvec, [])]},)
+    )
+    params = context.world_params | config
+    params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
+    world = context.world_type(**params, one_offer_per_step=False)
+    agents = [a._obj for a in world.agents.values() if isinstance(a._obj, _LoggingRLAgent)]  # type: ignore[attr-defined]
+    assert len(agents) == n_agents
+    world.run()
+    monkeypatch.setattr(SAOMechanism, "__init__", original)
+    assert all(not a.has_no_valid_model() for a in agents)
+    return world, agents, mechanisms
+
+
+@pytest.mark.parametrize("n_agents", [2, 3])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_replay_parity_several_controlled_agents(n_agents, seed, monkeypatch):
+    world, agents, mechanisms = _record_many(n_agents, seed, monkeypatch)
+    scripts = _scripts(world, mechanisms)
+    market = FastMarket.from_world(world, rl_ids=tuple(a.id for a in agents))
+    sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
+    managers = [tuple(f() for f in default_single_price_managers()) for _ in agents]
+    calls = [0] * len(agents)
+    sim.reset()
+    n_shared = 0
+    while sim.needs_action:
+        for i in sorted(sim.pending):
+            j = market.rl_indices.index(i)
+            agent, (om, am), c = agents[j], managers[j], calls[j]
+            awi = sim.awis[i]
+            obs = om.encode(awi)
+            assert c < len(agent.log), f"{agent.id}: the fast simulator asks for more moves than the world"
+            expected_obs, action = agent.log[c]
+            record = agent.calls[c]
+            assert (awi.current_step, [sim.round]) == (record["day"], record["steps"]), f"{agent.id} call {c}"
+            assert np.array_equal(obs, expected_obs), f"{agent.id} call {c}:\n{obs=}\n{expected_obs=}"
+            members = _awi_members(awi)
+            diff = {k: (members[k], v) for k, v in record["awi"].items() if not _same(members[k], v)}
+            assert not diff, f"{agent.id} call {c}: AWI members differ (fast, world): {diff}"
+            n_shared += len(set(awi.current_offers) & {a.id for a in agents})
+            _decode_seed(c)
+            responses = am.decode(awi, action)
+            assert {k: (v.response, v.outcome) for k, v in responses.items()} == record["responses"], f"{agent.id} call {c}"
+            sim.act(i, responses)
+            calls[j] += 1
+    assert sim.done
+    assert calls == [len(a.log) for a in agents]
+    for i, aid in enumerate(market.agent_ids):
+        assert np.allclose(sim.profits[i], world._profits[aid]), aid
+    assert np.allclose(sim.trading_prices, world.trading_prices)
+    if any(a.awi.level != agents[0].awi.level for a in agents):
+        # controlled agents on both levels negotiate with each other
+        assert n_shared > 0
+
+
+def test_ma_env_api_and_episodes():
+    from scml.oneshot.agents import Placeholder
+    from scml.oneshot.rl.fastsim import FastOneShotMAEnv
+
+    env = FastOneShotMAEnv(context=make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * 3))
+    assert env.possible_agents == ["agent_0", "agent_1", "agent_2"]
+    obs, infos = env.reset(seed=0)
+    assert set(obs) == set(infos) == set(env.possible_agents)
+    totals = dict.fromkeys(env.possible_agents, 0.0)
+    episodes = steps = 0
+    while episodes < 2:
+        active = env.active_agents
+        assert active and all(infos[k]["active"] == (k in active) for k in env.possible_agents)
+        for k in env.possible_agents:
+            assert env.observation_space(k).contains(obs[k])
+        with pytest.raises(ValueError):
+            env.step({})
+        actions = {k: env.action_space(k).sample() for k in env.possible_agents}
+        obs, rewards, terms, truncs, infos = env.step(actions)
+        steps += 1
+        for k in env.possible_agents:
+            totals[k] += rewards[k]
+        assert not any(truncs.values())
+        if all(terms.values()):
+            assert env.agents == []
+            for k in env.possible_agents:
+                assert totals[k] == pytest.approx(infos[k]["score"] - 1.0)
+            episodes += 1
+            totals = dict.fromkeys(env.possible_agents, 0.0)
+            obs, infos = env.reset()
+    assert steps > 2
+
+
+def test_ma_env_matches_one_shot_ma_env_agent_mapping():
+    """agent_k controls the k-th placeholder (placeholder order, honouring placeholder_levels), as in OneShotMAEnv."""
+    from scml.oneshot.agents import Placeholder
+
+    class P0(Placeholder):
+        pass
+
+    class P1(Placeholder):
+        pass
+
+    context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(P1, P0), placeholder_levels=(1, 0))
+    for seed in range(3):
+        random.seed(seed)
+        np.random.seed(seed)
+        market = FastMarket.from_context(context)
+        assert [int(market.levels[i]) for i in market.rl_indices] == [1, 0]
