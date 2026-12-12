@@ -40,6 +40,10 @@ class OneShotRLAgent(OneShotPolicy):
           ``make_single_price_context(ANACOneShotContext)``), and `observation_managers` may also be
           omitted (one `PriceFreeObservationManager` per model). A default action manager paired with a
           given price-aware observation manager stays a `FlexibleActionManager`.
+        - With a `PriceFreeObservationManager`, the model is called once per negotiation round: the
+          first-proposals call that negmas makes when the agent responds first (its partners already
+          offered) is skipped, because negmas replaces its result by the responses to those offers.
+          The observation history then holds one entry per round, as in training.
     """
 
     def __init__(
@@ -149,6 +153,22 @@ class OneShotRLAgent(OneShotPolicy):
     # =====================
     # Negotiation Callbacks
     # =====================
+
+    def first_proposals(self) -> dict[str, Outcome | None]:
+        """The first proposals of the day (skipped when they would be discarded; see the class remarks)."""
+        if self._first_proposals_are_discarded():
+            return {}
+        return super().first_proposals()
+
+    def _first_proposals_are_discarded(self) -> bool:
+        if self.has_no_valid_model():
+            return False
+        from scml.oneshot.rl.price_free import PriceFreeObservationManager
+
+        if not isinstance(self._obs_managers[self._valid_index], PriceFreeObservationManager):
+            return False
+        # partners' offers exist only if negmas asks for first proposals while the agent responds
+        return any(offer is not None for offer in self.awi.current_offers.values())
 
     def propose(self, *args, **kwargs) -> Outcome | None:
         """Called when the agent is asking to propose in one negotiation"""
