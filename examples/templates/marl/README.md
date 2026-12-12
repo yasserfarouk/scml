@@ -61,6 +61,13 @@ policy only decides quantities (the price-free observation and action managers o
    `sh run_experiment.sh 2000000 4` runs all of the above (self-play vs single-agent RL on the same budget)
    and saves the outputs in `results/`.
 
+   **Simulator.** Both modes train with the simulator chosen by `SIMULATOR` in `myagent/common.py` (or
+   `--simulator auto|fast|standard`; third argument of `run_experiment.sh`). `fast` is a plain-python
+   simulator of 2027 OneShot worlds with the built-in partners: many times faster, and it asks the policy
+   exactly when the deployed agent does, so use it for training. `standard` runs real scml worlds: use it for
+   other years, the Std track or other partners, or to double-check a policy trained with `fast`. `auto`
+   (default) picks `fast` whenever it supports the training worlds and `standard` otherwise.
+
    `evaluate` places every candidate in the same factory of the same worlds, so the scores are directly
    comparable. It also reports worlds in which an RL agent used its **fallback** agent instead of the policy
    (that happens when the managers do not accept the world); such scores are not the policy's.
