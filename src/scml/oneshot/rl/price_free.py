@@ -1,0 +1,286 @@
+"""
+Observation and action managers that ignore the unit price (for single-price worlds, SCML 2027).
+
+In a single-price world (see `scml.oneshot.rl.single_price`) every offer on a product has the
+same unit price, so the price carries no information and needs no decision. These managers
+encode offers and actions as quantities only:
+
+- Observation: the quantity offered by every partner (group) now and in the last
+  ``n_past_received_offers`` rounds, followed by the same extra features as
+  `FlexibleObservationManager` (needs, level, times, costs, trading-price margin, exogenous summary).
+- Action: one quantity per partner (group). Zero ends the negotiation, any other value is an
+  offer of that quantity at the single price (accepting the partner's offer if it is the same).
+
+Use `make_observation_manager` / `make_action_manager` to get these managers for single-price
+contexts and the original price-aware managers for every other context (earlier years).
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Iterable
+from typing import Any
+
+import numpy as np
+from attr import define
+from gymnasium import spaces
+from negmas.gb.common import ResponseType
+from negmas.helpers import distribute_integer_randomly
+from negmas.outcomes import Outcome
+from negmas.sao.common import SAOResponse
+
+from scml.oneshot.awi import OneShotAWI
+from scml.oneshot.common import QUANTITY, UNIT_PRICE
+from scml.oneshot.context import BaseContext
+from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.common import group_partners
+from scml.oneshot.rl.helpers import clip, discretize_and_clip
+from scml.oneshot.rl.observation import FlexibleObservationManager
+from scml.oneshot.rl.single_price import is_single_price_context
+
+__all__ = [
+    "PriceFreeObservationManager",
+    "PriceFreeActionManager",
+    "make_observation_manager",
+    "make_action_manager",
+    "single_prices",
+]
+
+
+def single_prices(awi: OneShotAWI) -> tuple[int, int]:
+    """
+    The single unit prices for buying (input product) and selling (output product).
+
+    Raises:
+        ValueError: If the current negotiations allow more than one price (not a single-price world).
+    """
+    result = []
+    for issues in (awi.current_input_issues, awi.current_output_issues):
+        if not issues:
+            result.append(0)
+            continue
+        price = issues[UNIT_PRICE]
+        if price.min_value != price.max_value:
+            raise ValueError(
+                f"Price-free managers need a single-price world but the price issue is {price} "
+                "(use FlexibleObservationManager/FlexibleActionManager for multi-price worlds)"
+            )
+        result.append(int(price.min_value))
+    return result[0], result[1]
+
+
+def _partner_groups(awi: OneShotAWI, n_suppliers: int, n_consumers: int, max_group_size: int) -> list[list[str]]:
+    return group_partners(awi.my_suppliers, n_suppliers, max_group_size) + group_partners(awi.my_consumers, n_consumers, max_group_size)
+
+
+def _max_issue_quantities(awi: OneShotAWI) -> tuple[int, int]:
+    q = []
+    for issues in (awi.current_input_issues, awi.current_output_issues):
+        q.append(int(issues[QUANTITY].max_value) if issues else 0)
+    return q[0], q[1]
+
+
+@define
+class PriceFreeObservationManager(FlexibleObservationManager):
+    """
+    An observation manager for single-price worlds: offers are encoded as quantities only.
+
+    Args:
+        Same as `FlexibleObservationManager` (``n_prices`` is ignored).
+
+    Remarks:
+        - The offer history (``n_past_received_offers``) is cleared by `make_first_observation`
+          so that every episode starts without history, as a deployed agent does.
+        - Encoding raises `ValueError` in a world with more than one price per negotiation.
+    """
+
+    def __attrs_post_init__(self):
+        super().__attrs_post_init__()
+        n = self.n_partners * self.n_past_received_offers
+        self._previous_offers = deque([0] * n, maxlen=n) if n else deque()
+
+    def get_dims(self) -> list[int]:
+        """Get the sizes of all dimensions in the observation space. Used if not continuous."""
+        nq = self.max_group_size * self.max_quantity + 1
+        return (
+            [nq] * self.n_partners
+            + [nq] * (self.n_partners * self.n_past_received_offers)
+            + [self.max_quantity + 1] * 2  # needed sales and supplies
+            + [self.n_bins] * 2  # level, relative_simulation
+            + [self.n_bins * 2]  # neg_relative
+            + [self.n_bins] * 3  # production cost, penalties and other costs
+            + [self.n_bins] * 2  # exogenous_contract quantity summary
+        )
+
+    def make_first_observation(self, awi: OneShotAWI) -> np.ndarray:
+        """Creates the initial observation (returned from gym's reset()), clearing the offer history."""
+        if self._previous_offers:
+            n = len(self._previous_offers)
+            self._previous_offers = deque([0] * n, maxlen=n)
+        return self.encode(awi)
+
+    def offered_quantities(self, awi: OneShotAWI) -> list[float]:
+        """Total quantity currently offered by each partner group (normalized to [0, 1] if continuous)."""
+        single_prices(awi)
+        offers = awi.current_offers
+        groups = _partner_groups(awi, self.n_suppliers, self.n_consumers, self.max_group_size)
+        maxq = _max_issue_quantities(awi)
+        result: list[float] = []
+        for i, group in enumerate(groups):
+            q = 0
+            for partner in group:
+                outcome = offers.get(partner, None)
+                if outcome is not None:
+                    q += outcome[QUANTITY]
+            if self.continuous:
+                d = maxq[0] if i < self.n_suppliers else maxq[1]
+                result.append(q / (d if d else 1))
+            else:
+                result.append(q)
+        return result
+
+    def encode(self, awi: OneShotAWI) -> np.ndarray:
+        """Encodes the awi as an array"""
+        current = self.offered_quantities(awi)
+        extra = self.extra_obs(awi)
+        v = np.asarray(
+            current
+            + list(self._previous_offers)
+            + (
+                [min(1, max(0, e[0] if isinstance(e, Iterable) else e)) for e in extra]
+                if self.continuous
+                else [
+                    discretize_and_clip(
+                        clip(e[0]) if isinstance(e, Iterable) else clip(e),
+                        clip(e[1]) if isinstance(e, Iterable) else self.n_bins,
+                    )
+                    for e in extra
+                ]
+            ),
+            dtype=np.float32 if self.continuous else np.int32,
+        )
+        if self.continuous:
+            v = np.minimum(np.maximum(v, 0.0), 1.0)
+        else:
+            v = np.minimum(v, np.asarray(self.get_dims(), dtype=np.int32) - 1)
+        if self._previous_offers:
+            self._previous_offers.extend(v[: self.n_partners].tolist())
+        if self.extra_checks:
+            space = self.make_space()
+            assert space.shape is not None and len(v) == space.shape[0], f"{len(v)=}, {space.shape=}"
+            assert space.contains(v), f"{v=} not in {space}"
+        return v
+
+    def get_offers(self, awi: OneShotAWI, encoded: np.ndarray) -> dict[str, Outcome | None]:
+        """Gets the offers (keyed by partner group, partners joined with '+') from an encoded observation."""
+        pin, pout = single_prices(awi)
+        maxq = _max_issue_quantities(awi)
+        groups = _partner_groups(awi, self.n_suppliers, self.n_consumers, self.max_group_size)
+        result: dict[str, Outcome | None] = {}
+        for i, group in enumerate(groups):
+            q = float(encoded[i])
+            is_supplier = i < self.n_suppliers
+            if self.continuous:
+                q *= maxq[0] if is_supplier else maxq[1]
+            q = int(q + 0.5)
+            result["+".join(group)] = (q, awi.current_step, pin if is_supplier else pout) if q > 0 else None
+        return result
+
+
+@define(frozen=True)
+class PriceFreeActionManager(FlexibleActionManager):
+    """
+    An action manager for single-price worlds: the action is one quantity per partner (group).
+
+    Args:
+        Same as `FlexibleActionManager` (``n_prices`` is ignored).
+
+    Remarks:
+        - Zero ends the negotiation with the partner (group). A positive quantity is offered at the
+          single price; if it equals the partner's current offer, the offer is accepted.
+        - When a quantity is given to a group of partners (``max_group_size`` > 1) it is distributed
+          randomly over them as in `FlexibleActionManager`. Partners that get zero end the negotiation.
+        - Quantities are clipped to the negotiation's quantity range.
+        - Decoding raises `ValueError` in a world with more than one price per negotiation.
+    """
+
+    def make_space(self) -> spaces.MultiDiscrete | spaces.Box:
+        """Creates the action space"""
+        if self.continuous:
+            return spaces.Box(0.0, 1.0, shape=(self.n_partners,))
+        return spaces.MultiDiscrete(np.asarray([self.max_quantity + 1] * self.n_partners))
+
+    def decode(self, awi: OneShotAWI, action: np.ndarray) -> dict[str, SAOResponse]:
+        """Generates responses to all partners from an encoded action."""
+        action = np.asarray(action).reshape(-1)
+        if len(action) != self.n_partners:
+            raise AssertionError(f"{len(action)=}, {self.n_partners=} ({self.n_suppliers=}, {self.n_consumers=})")
+        pin, pout = single_prices(awi)
+        maxq = _max_issue_quantities(awi)
+        groups = _partner_groups(awi, self.n_suppliers, self.n_consumers, self.max_group_size)
+        step = awi.current_step
+        quantities: dict[str, tuple[int, int]] = {}  # partner -> (quantity, price)
+        for i, (group, a) in enumerate(zip(groups, action, strict=True)):
+            is_supplier = i < self.n_suppliers
+            mx = maxq[0] if is_supplier else maxq[1]
+            q = int(float(a) * mx + 0.5) if self.continuous else int(a)
+            price = pin if is_supplier else pout
+            if not group:
+                continue
+            if len(group) == 1:
+                quantities[group[0]] = (q, price)
+                continue
+            dist = distribute_integer_randomly(q, len(group)) if q > 0 else [0] * len(group)
+            quantities |= {p: (d, price) for p, d in zip(group, dist, strict=True)}
+
+        responses: dict[str, SAOResponse] = {}
+        nmis = awi.current_nmis
+        for partner, (q, price) in quantities.items():
+            nmi = nmis.get(partner, None)
+            if nmi is None:
+                continue
+            if q <= 0:
+                responses[partner] = SAOResponse(ResponseType.END_NEGOTIATION, None)
+                continue
+            qissue = nmi.outcome_space.issues[QUANTITY]  # type: ignore
+            q = max(int(qissue.min_value), min(int(qissue.max_value), q))
+            offer = (q, step, price)
+            partner_offer = nmi.state.current_offer  # type: ignore
+            if partner_offer is not None and tuple(partner_offer) == offer:
+                responses[partner] = SAOResponse(ResponseType.ACCEPT_OFFER, partner_offer)
+            else:
+                responses[partner] = SAOResponse(ResponseType.REJECT_OFFER, offer)
+        return responses
+
+    def encode(self, awi: OneShotAWI, responses: dict[str, SAOResponse]) -> np.ndarray:
+        """Encodes responses as an action (used for testing)."""
+        maxq = _max_issue_quantities(awi)
+        groups = _partner_groups(awi, self.n_suppliers, self.n_consumers, self.max_group_size)
+        encoded = []
+        for i, group in enumerate(groups):
+            q = 0
+            for partner in group:
+                r = responses.get(partner)
+                if r is None or r.response == ResponseType.END_NEGOTIATION or r.outcome is None:
+                    continue
+                q += r.outcome[QUANTITY]
+            if self.continuous:
+                d = maxq[0] if i < self.n_suppliers else maxq[1]
+                encoded.append(q / (d if d else 1))
+            else:
+                encoded.append(min(q, self.max_quantity))
+        return np.asarray(encoded, dtype=np.float32 if self.continuous else np.int64)
+
+
+def make_observation_manager(context: BaseContext, **kwargs: Any) -> FlexibleObservationManager:
+    """The observation manager for the context: price-free in single-price worlds, `FlexibleObservationManager` otherwise."""
+    if is_single_price_context(context):
+        return PriceFreeObservationManager(context=context, **kwargs)
+    return FlexibleObservationManager(context=context, **kwargs)
+
+
+def make_action_manager(context: BaseContext, **kwargs: Any) -> FlexibleActionManager:
+    """The action manager for the context: price-free in single-price worlds, `FlexibleActionManager` otherwise."""
+    if is_single_price_context(context):
+        return PriceFreeActionManager(context=context, **kwargs)
+    return FlexibleActionManager(context=context, **kwargs)
