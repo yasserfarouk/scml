@@ -3057,5 +3057,54 @@ class SCML2026OneShotWorld(SCML2025OneShotWorld):
     pass
 
 
+SCML2027_ONESHOT_WORLD_RULES: dict[str, Any] = {
+    # one unit price per product (the trading price, rounded); only quantities are negotiated
+    "single_price": True,
+    # scores use the world's private copy of each agent's utility function
+    "private_scoring_ufun": True,
+    # an exception in one agent does not abort the world (see SCMLBaseWorld)
+    "isolate_agent_exceptions": True,
+}
+"""World parameters that `SCML2027OneShotWorld` always uses (they override anything passed)."""
+
+SCML2027_ONESHOT_GENERATE_RULES: dict[str, Any] = {
+    # narrower but still random factory profiles (2024: (1, 4), (0.2, 1.0), (0.0, 0.1), (0.0, 0.2), (0.0, 0.02))
+    "production_costs": (2, 3),
+    "shortfall_penalty": (0.4, 0.8),
+    "shortfall_penalty_dev": (0.0, 0.05),
+    "disposal_cost": (0.05, 0.15),
+    "disposal_cost_dev": (0.0, 0.01),
+}
+"""Defaults that `SCML2027OneShotWorld.generate` uses unless the caller passes the parameter.
+
+A tuple (a, b) is a range drawn per factory."""
+
+SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS: list[float] = [0.15, 0.40]
+"""Exact markup per level (level 0, level 1) used by `SCML2027OneShotWorld.generate` for two-level worlds (the
+official OneShot setting) unless the caller passes `profit_means`. Other numbers of levels keep the 2024 default."""
+
+
 class SCML2027OneShotWorld(SCML2026OneShotWorld):
-    """Oneshot simulation as used in SCML 2027 competition (same rules as SCML 2026)"""
+    """Oneshot simulation as used in SCML 2027 competition.
+
+    Remarks:
+        - World rules (always applied): `SCML2027_ONESHOT_WORLD_RULES`.
+        - Generated-world defaults (overridable by passing the parameter to `generate`):
+          `SCML2027_ONESHOT_GENERATE_RULES` and, for two-level worlds, `SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS`.
+        - Everything else is as in SCML 2026 (= 2024).
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs |= SCML2027_ONESHOT_WORLD_RULES
+        super().__init__(*args, **kwargs)
+
+    @classmethod
+    def generate(cls, *args, **kwargs) -> dict[str, Any]:
+        for k, v in SCML2027_ONESHOT_GENERATE_RULES.items():
+            kwargs.setdefault(k, v)
+        n = kwargs.get("n_processes", 2)
+        if isinstance(n, tuple) and len(n) == 2 and n[0] == n[1]:
+            n = n[0]
+        if n == 2:
+            kwargs.setdefault("profit_means", list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS))
+        return super().generate(*args, **kwargs)

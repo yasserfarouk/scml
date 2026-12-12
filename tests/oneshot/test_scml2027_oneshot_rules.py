@@ -1,0 +1,71 @@
+"""The SCML 2027 OneShot rule set (v0.3) as set in SCML2027OneShotWorld."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+from scml.oneshot import SCML2026OneShotWorld, SCML2027OneShotWorld
+from scml.oneshot.agents import EqualDistOneShotAgent, RandDistOneShotAgent
+from scml.oneshot.world import (
+    SCML2027_ONESHOT_GENERATE_RULES,
+    SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS,
+    SCML2027_ONESHOT_WORLD_RULES,
+)
+
+
+def _cfg(cls, seed=11, **kwargs):
+    random.seed(seed)
+    np.random.seed(seed)
+    return cls.generate([EqualDistOneShotAgent, RandDistOneShotAgent], n_steps=10, n_processes=2, **kwargs)
+
+
+def test_rule_values():
+    assert SCML2027_ONESHOT_WORLD_RULES == {"single_price": True, "private_scoring_ufun": True, "isolate_agent_exceptions": True}
+    assert SCML2027_ONESHOT_GENERATE_RULES == {
+        "production_costs": (2, 3),
+        "shortfall_penalty": (0.4, 0.8),
+        "shortfall_penalty_dev": (0.0, 0.05),
+        "disposal_cost": (0.05, 0.15),
+        "disposal_cost_dev": (0.0, 0.01),
+    }
+    assert SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS == [0.15, 0.40]
+
+
+def test_world_rules_are_always_applied():
+    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), single_price=False, private_scoring_ufun=False)
+    assert w.single_price and w.private_scoring_ufun and w.isolate_agent_exceptions
+    w.step()
+    a = next(a for aid, a in w.agents.items() if not aid.startswith(("SELLER", "BUYER")))
+    assert a.awi.price_range == 1
+    w26 = SCML2026OneShotWorld(**_cfg(SCML2026OneShotWorld))
+    assert not w26.single_price and not w26.private_scoring_ufun and not w26.isolate_agent_exceptions
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_generated_profiles_follow_2027_ranges(seed):
+    cfg = _cfg(SCML2027OneShotWorld, seed)
+    for p in cfg["profiles"]:
+        level = p.input_product
+        assert p.cost in ({2, 3} if level == 0 else {4, 6})
+        assert 0.4 <= p.shortfall_penalty_mean <= 0.8
+        assert 0.0 <= p.shortfall_penalty_dev <= 0.05
+        assert 0.05 <= p.disposal_cost_mean <= 0.15
+        assert 0.0 <= p.disposal_cost_dev <= 0.01
+
+
+def test_level_markups_raise_the_final_price():
+    # same seed, same profiles; only profit_means differs between the two calls
+    fixed = _cfg(SCML2027OneShotWorld, 5)
+    explicit = _cfg(SCML2027OneShotWorld, 5, profit_means=list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS))
+    assert list(fixed["catalog_prices"]) == list(explicit["catalog_prices"])
+    low = _cfg(SCML2027OneShotWorld, 5, profit_means=[0.15, 0.15])
+    assert fixed["catalog_prices"][2] > low["catalog_prices"][2]
+    assert fixed["catalog_prices"][1] == low["catalog_prices"][1]
+
+
+def test_explicit_generate_arguments_win():
+    cfg = _cfg(SCML2027OneShotWorld, 7, production_costs=1)
+    assert {p.cost for p in cfg["profiles"] if p.input_product == 0} == {1}
