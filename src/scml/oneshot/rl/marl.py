@@ -149,6 +149,7 @@ def make_marl_env(
     check_context: bool = True,
     track: str = "oneshot",
     fast: bool | str = False,
+    deployment_timing: bool = False,
     **context_params: Any,
 ) -> OneShotMAEnv:
     """
@@ -172,6 +173,9 @@ def make_marl_env(
               second, and the policy is queried exactly when a deployed `OneShotRLAgent` is). It supports
               single-price (2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it is
               available and supports the context, and `OneShotMAEnv` otherwise. ``True`` raises if it cannot.
+        deployment_timing: Run the world normally and ask each policy to act exactly when a deployed agent is
+                           asked (turn-based: one active agent per step; see `OneShotMAEnv`). Not used by the
+                           fast simulator, which always has deployment timing.
         check_context: Check that the managers' context covers the environment's context. Pass `False` for
                        managers whose context is broader than any generated context (e.g. deployment managers).
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
@@ -218,6 +222,7 @@ def make_marl_env(
         reward_functions=reward_function,
         context=context,
         check_context=check_context,
+        deployment_timing=deployment_timing,
     )
 
 

@@ -389,3 +389,81 @@ def test_make_marl_env_fast_trains_and_deploys():
         256, make_env=partial(make_marl_env, n_agents=2, n_steps=5, fast=True), algorithm_params={"n_steps": 64, "batch_size": 64}
     )
     assert evaluate_single_factory({"rl": rl_agent_params(model)}, n_worlds=1, n_steps=5)["rl"]["fallbacks"] == 0
+
+
+def _has_driver() -> bool:
+    try:
+        importlib.import_module("scml.oneshot.rl.driver")
+    except ImportError:
+        return False
+    return True
+
+
+def test_deployment_timing_needs_the_driver():
+    if _has_driver():
+        pytest.skip("the world driver is available")
+    with pytest.raises(ImportError, match="driver"):
+        make_marl_env(n_agents=2, n_steps=5, deployment_timing=True)
+
+
+@pytest.mark.skipif(not _has_driver(), reason="the world driver (rl-contexts-review) is not available")
+@pytest.mark.parametrize("track,year", [("oneshot", 2027), ("oneshot", 2024), ("std", 2027)])
+def test_deployment_timing_turn_based_episode(track, year):
+    env = make_marl_env(n_agents=3, n_steps=5, year=year, track=track, deployment_timing=True)
+    observations, infos = env.reset(seed=1)
+    n_steps, asked = 0, set()
+    totals = dict.fromkeys(env.possible_agents, 0.0)
+    while env.agents:
+        active = [a for a in env.agents if infos[a]["active"]]
+        assert len(active) == 1  # one policy call at a time
+        asked.add(active[0])
+        for a, o in observations.items():
+            assert env.observation_space(a).contains(o), a
+        observations, rewards, terminations, truncations, infos = env.step({a: env.action_space(a).sample() for a in env.agents})
+        for a, r in rewards.items():
+            totals[a] += r
+        n_steps += 1
+    assert n_steps > 0 and asked
+    assert all(np.isfinite(v) for v in totals.values())
+    env.close()
+
+
+@pytest.mark.skipif(not _has_driver(), reason="the world driver (rl-contexts-review) is not available")
+def test_deployment_timing_matches_deployed_agents():
+    """The same policy sees the same observations when trained (driver) and when deployed in the same world."""
+    env = make_marl_env(n_agents=2, n_steps=5, deployment_timing=True)
+    policy = CountingPolicy(env.action_space("agent_0"))
+    observations, infos = env.reset(seed=3)
+    trained_calls = 0
+    while env.agents:
+        active = next(a for a in env.agents if infos[a]["active"])
+        trained_calls += 1
+        observations, _, _, _, infos = env.step({active: policy(observations[active])})
+    # rerun the same world with deployed agents using the same (deterministic) policy
+    params = {
+        "models": [policy],
+        "observation_managers": [env.observation_manager("agent_0")],
+        "action_managers": [env.action_manager("agent_0")],
+    }
+    env2 = make_marl_env(n_agents=2, n_steps=5)
+    np.random.seed(3)
+    import random as _random
+
+    _random.seed(3)
+    world, agents = env2._context.generate(types=(OneShotRLAgent, OneShotRLAgent), params=(params, params))
+    before = CountingPolicy.total_calls
+    world.run()
+    assert not any(a.has_no_valid_model() for a in agents)
+    assert CountingPolicy.total_calls - before == trained_calls
+
+
+@pytest.mark.skipif(not _has_driver(), reason="the world driver (rl-contexts-review) is not available")
+def test_deployment_timing_trains_with_sb3():
+    pytest.importorskip("supersuit")
+    pytest.importorskip("stable_baselines3")
+    model = train_shared_policy(
+        256,
+        make_env=partial(make_marl_env, n_agents=2, n_steps=5, deployment_timing=True),
+        algorithm_params={"n_steps": 64, "batch_size": 64},
+    )
+    assert evaluate_single_factory({"rl": rl_agent_params(model)}, n_worlds=1, n_steps=5)["rl"]["fallbacks"] == 0

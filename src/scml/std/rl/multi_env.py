@@ -35,5 +35,11 @@ class StdMAEnv(OneShotMAEnv):
     metadata = {"name": "scml_std_marl_v0", "render_modes": []}
 
     @staticmethod
+    def _rl_agent_type() -> type:
+        from scml.std.rl.agent import StdRLAgent
+
+        return StdRLAgent
+
+    @staticmethod
     def _default_context(n_agents: int) -> BaseContext:
         return FixedPartnerNumbersStdContext(placeholder_types=(Placeholder,) * n_agents)  # type: ignore[call-arg]

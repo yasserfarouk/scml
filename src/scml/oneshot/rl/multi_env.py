@@ -94,6 +94,13 @@ class OneShotMAEnv:
                     the thread-pool hop negmas uses to enforce per-call time limits. This is faster and changes
                     no observation, reward or contract. Pass `False` to enforce per-call time limits. A
                     ``sync_calls`` value in the context's ``world_params`` always takes precedence.
+        deployment_timing: If `True`, the world runs normally (`scml.oneshot.rl.driver.WorldDriver`) and each policy
+                           is asked to act exactly when a deployed `OneShotRLAgent` asks its model, with the same
+                           observations. Requests come one at a time, so every `step` answers ONE agent: the only
+                           agent with ``infos[agent]["active"]`` true (actions of the others are ignored); all agents
+                           receive their rewards for the step. Placeholders are replaced by `OneShotRLAgent`
+                           (`StdRLAgent` in `StdMAEnv`). Needs the world driver. Default `False`: one negotiation
+                           round per step for all agents at once (see the remarks).
 
     Remarks:
         - Agents are keyed ``agent_0``, ``agent_1``, ... in the order of the context's placeholders.
@@ -124,6 +131,7 @@ class OneShotMAEnv:
         check_context: bool = True,
         render_mode=None,
         sync_calls: bool = True,
+        deployment_timing: bool = False,
     ):
         if context is None:
             context = self._default_context(n_agents)
@@ -140,6 +148,14 @@ class OneShotMAEnv:
         agent_params = tuple(p if p is not None else {} for p in agent_params)
         if len(agent_params) != n:
             raise ValueError(f"Got {len(agent_params)} agent params but the context has {n} placeholder types")
+        if deployment_timing:
+            self._driver_module()  # fails early with a clear message if the driver is not available
+            rl_type = self._rl_agent_type()
+            agent_types = tuple(t if issubclass(t, rl_type) else rl_type for t in agent_types)
+            agent_params = tuple(p if issubclass(t, rl_type) else {} for t, p in zip(agent_types, agent_params, strict=True))
+        self._deployment_timing = deployment_timing
+        self._driver: Any = None
+        self._pending: str | None = None
         self._ambiguous = self._same_type_differs(context.placeholder_types, agent_types, agent_params)
         if reward_functions is None:
             reward_functions = DefaultRewardFunction()
@@ -183,6 +199,21 @@ class OneShotMAEnv:
     @staticmethod
     def _default_context(n_agents: int) -> BaseContext:
         return FixedPartnerNumbersOneShotContext(placeholder_types=(Placeholder,) * n_agents)  # type: ignore[call-arg]
+
+    @staticmethod
+    def _rl_agent_type() -> type:
+        """The agent type controlled through the world driver (deployment timing)."""
+        from scml.oneshot.rl.agent import OneShotRLAgent
+
+        return OneShotRLAgent
+
+    @staticmethod
+    def _driver_module():
+        try:
+            from scml.oneshot.rl import driver
+        except ImportError as e:
+            raise ImportError("deployment_timing needs scml.oneshot.rl.driver (WorldDriver), not available in this scml version") from e
+        return driver
 
     @staticmethod
     def _same_type_differs(placeholders: Sequence[type], agent_types: Sequence[type], agent_params: Sequence[dict[str, Any]]) -> bool:
@@ -294,6 +325,18 @@ class OneShotMAEnv:
             for i, k in enumerate(self.possible_agents):
                 self.action_spaces[k].seed((seed + i) % (2**32))
                 self.observation_spaces[k].seed((seed + i) % (2**32))
+        if self._deployment_timing:
+            return self._reset_driven()
+        self._generate()
+        self._world.step_with({}, init=True)
+        observations = {}
+        for k, m in zip(self.possible_agents, self._obs_managers, strict=True):
+            observations[k] = m.make_first_observation(self._agents[k].awi)
+        self._last_obs = dict(observations)
+        return observations, self._infos()
+
+    def _generate(self) -> None:
+        """Generates the episode's world, matches its controlled agents to keys and renews the observation managers."""
         self._world, agents = self._context.generate(types=self._agent_types, params=self._agent_params)
         if len(agents) != len(self.possible_agents):
             raise RuntimeError(f"The context generated {len(agents)} controlled agents instead of {len(self.possible_agents)}")
@@ -319,12 +362,75 @@ class OneShotMAEnv:
             if callable(reset_manager):
                 reset_manager()
         self.agents = list(self.possible_agents)
-        self._world.step_with({}, init=True)
-        observations = {}
-        for k, m in zip(self.possible_agents, self._obs_managers, strict=True):
-            observations[k] = m.make_first_observation(self._agents[k].awi)
-        self._last_obs = dict(observations)
-        return observations, self._infos()
+
+    def _blank_observation(self, agent: str) -> np.ndarray:
+        """An observation for an agent that was not asked to act yet in the episode (zeros, inside its space)."""
+        space = self.observation_spaces[agent]
+        sample = np.asarray(space.sample())
+        blank = np.zeros_like(sample)
+        if isinstance(space, spaces.Box):
+            blank = np.clip(blank, space.low, space.high).astype(sample.dtype)
+        return blank if space.contains(blank) else sample
+
+    def _reset_driven(self) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+        """Starts an episode in which the world runs normally and the policies are asked to act when deployed agents are."""
+        driver_module = self._driver_module()
+        self.close()
+        for _ in range(100):
+            self._generate()
+            for i, k in enumerate(self.possible_agents):
+                agent = self._agents[k]
+                agent._obs_managers = [self._obs_managers[i]]  # type: ignore[attr-defined]
+                agent._action_managers = [self._action_managers[i]]  # type: ignore[attr-defined]
+                agent._default_obs_managers = False  # type: ignore[attr-defined]
+                agent._default_action_managers = False  # type: ignore[attr-defined]
+            self._driver = driver_module.WorldDriver(self._world, [a.id for a in self._agents.values()])
+            request = self._driver.next_request()
+            fallen = [k for k, a in self._agents.items() if a.has_no_valid_model()]  # type: ignore[attr-defined]
+            if fallen:
+                self.close()
+                raise RuntimeError(f"The managers of {fallen} do not accept a world the context generated ({self._world.name})")
+            if request is not None:
+                break
+            self.close()  # nothing to decide in this world: use another one
+        else:
+            raise RuntimeError("100 worlds in a row had no decision for the controlled agents")
+        self._last_obs = {k: self._blank_observation(k) for k in self.possible_agents}
+        self._accept_request(request)
+        return dict(self._last_obs), self._infos()
+
+    def _accept_request(self, request: tuple[str, Any] | None) -> None:
+        self._pending = None
+        if request is None:
+            return
+        agent_id, obs = request
+        key = next(k for k, a in self._agents.items() if a.id == agent_id)
+        self._pending = key
+        self._last_obs[key] = obs
+
+    def _step_driven(self, actions: dict[str, Any]):
+        key = self._pending
+        if key is None or self._driver is None:
+            raise RuntimeError("step() called on a finished episode. Call reset() first")
+        if key not in actions:
+            raise ValueError(f"No action given for {key} which is asked to act")
+        before = {k: self._reward_functions[i].before_action(self._agents[k].awi) for i, k in enumerate(self.possible_agents)}
+        agent_id = self._agents[key].id
+        self._driver.respond(agent_id, np.asarray(actions[key]))
+        request = self._driver.next_request()
+        decoded = self._driver.last_actions.get(agent_id, {})
+        rewards = {
+            k: float(self._reward_functions[i](self._agents[k].awi, decoded if k == key else {}, before[k]))
+            for i, k in enumerate(self.possible_agents)
+        }
+        self._accept_request(request)
+        terminated = request is None
+        infos = self._infos()
+        if terminated:
+            self.close()
+            self.agents = []
+        observations = dict(self._last_obs)
+        return observations, rewards, dict.fromkeys(self.possible_agents, terminated), dict.fromkeys(self.possible_agents, False), infos
 
     def step(
         self, actions: dict[str, np.ndarray]
@@ -340,6 +446,8 @@ class OneShotMAEnv:
         unknown = set(actions.keys()) - set(self.agents)
         if unknown:
             raise ValueError(f"Actions given for unknown agents {unknown}. Known agents are {self.agents}")
+        if self._deployment_timing:
+            return self._step_driven(actions)
         decoded: dict[str, dict[str, SAOResponse]] = {}
         for i, k in enumerate(self.possible_agents):
             awi = self._agents[k].awi
@@ -369,7 +477,9 @@ class OneShotMAEnv:
         return None
 
     def close(self):
-        pass
+        if self._driver is not None:
+            self._driver.close()
+            self._driver = None
 
     def state(self) -> np.ndarray:
         """A global state: the concatenation of all agents' latest observations."""
@@ -380,6 +490,11 @@ class OneShotMAEnv:
     # ---------------------------------------------------------------------------------
 
     def _infos(self) -> dict[str, dict]:
+        if self._deployment_timing:
+            return {
+                k: {"agent_id": a.id, "level": a.awi.level, "step": self._world.current_step, "active": k == self._pending}
+                for k, a in self._agents.items()
+            }
         return {
             k: {"agent_id": a.id, "level": a.awi.level, "step": self._world.current_step, "active": bool(a.awi.current_states)}
             for k, a in self._agents.items()
