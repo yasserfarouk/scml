@@ -324,3 +324,19 @@ def test_2027_oneshot_single_strategy_keeps_generate_defaults():
     config = SCML2027OneShotWorld.single_strategy_config(GreedyOneShotAgent, n_steps=3, agent_processes=[0, 1, 1])
     assert all(config["info"][k] == v for k, v in SCML2027_ONESHOT_GENERATE_RULES.items())
     assert _2027_two_level_markup(config)
+
+
+@pytest.mark.xfail(strict=True, reason="SCMLBaseWorld.__init__ names every agent with the world's name (fixed in the next commit)")
+@pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
+def test_world_with_one_agent_params_dict_for_all_agents(world_type):
+    """`agent_params` with one entry for several agents: each agent gets its own name (was the world's `name`)."""
+    a, b, _ = _agents_for(world_type)
+    config = world_type.generate([a, b, a, b], agent_processes=[0, 0, 1, 1], n_steps=2)
+    config["agent_params"] = config["agent_params"][:1]
+    world = world_type(**config, name="myworld")
+    ids = world.non_system_agent_ids
+    assert len(ids) == 4 and len(set(ids)) == 4
+    assert "myworld" not in ids
+    objs = [world.agents[aid]._obj for aid in ids]
+    assert len({id(o) for o in objs}) == 4
+    world.run()
