@@ -1,7 +1,7 @@
 """
 Self-play training of SCML 2027 OneShot agents with RLlib (multi-agent PPO), then single-factory deployment.
 
-Install: ``pip install "scml[rllib]"`` (ray[rllib], pettingzoo). Run: ``python examples/marl/rllib_selfplay.py --iterations 2``.
+Install: ``pip install "scml[rllib]>=0.9.0"`` (ray[rllib], pettingzoo). Run: ``python examples/marl/rllib_selfplay.py --iterations 2``.
 
 - ``--policies shared`` (default): one policy for all controlled factories (parameter sharing).
 - ``--policies per-agent``: one policy per controlled factory (a population); each can be deployed.

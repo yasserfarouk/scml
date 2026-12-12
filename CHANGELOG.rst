@@ -1,55 +1,152 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.9.0 (2026.12.13)
+------------------
 
-* Contexts made for an ANAC year (``ANACOneShotContext``, ``ANACStdContext``, the limited-partner, supplier and consumer
-  contexts) accept only worlds and contexts of years with the same rules (OneShot 2021-2022, 2023, 2024-2026, 2027;
-  std 2024-2027): a model trained in a 2024 context no longer runs in a single-price 2027 world, or the reverse (it
-  falls back). They used ``isinstance``/``issubclass``, so a 2024 context accepted 2027 worlds and a 2026 context did
-  not contain a 2024 one. Contexts given only a ``world_type`` keep accepting its subclasses. New helpers:
-  ``rule_group`` and ``world_type_matches`` in ``scml.oneshot.context``.
-* bugfix: std RL contexts now generate proper (non-perishable) std worlds: ``LimitedPartnerNumbersStdContext`` and the
-  ``Supplier*StdContext``/``Consumer*StdContext`` contexts generated OneShot worlds (and the supplier/consumer ones
-  ignored their level and partner numbers), ``FixedPartnerNumbersStdContext`` (``StdEnv``'s default) and
-  ``RepeatingStdContext`` generated perishable worlds, and the ``MiddleMan*StdContext`` contexts could not be
-  constructed (they now place the agent in the middle level of three-level worlds). ``year`` maps to the std world of
-  that year (``STD_YEAR_WORLDS``).
-* **RL training behaviour change:** ``OneShotEnv`` now asks the policy exactly when a deployed ``OneShotRLAgent``
-  asks its model (when it responds to its partners' offers and makes first proposals), instead of at every negotiation
-  step (about twice per round, the first time before the partners' offers arrived). Each ``step()`` answers one such
-  call; the world runs normally in between (new ``scml.oneshot.rl.driver.WorldDriver``). Policies therefore see the same
-  observations in training and in deployment. Generated training worlds have no wall-clock limits. ``StdEnv`` is
-  unchanged. ``agent_type`` must be ``Placeholder`` or a ``OneShotRLAgent`` subclass. Pass
-  ``deployment_timing=False`` for the previous behaviour (e.g. to continue training a policy trained with it).
-* bugfix: a ``OneShotRLAgent`` using the default single-price managers fell back to ``GreedyOneShotAgent`` in every SCML
-  2027 competition world: ``isinfloat`` compared a list (e.g. per-level ``profit_means``) with a ``(min, max)`` range
-  as if the range were a set of two values, and year-2027 contexts used the 2024 world-profile ranges. Year-2027
-  contexts now generate and accept the worlds of ``SCML2027OneShotWorld.generate`` (their defaults come from
-  ``SCML2027_ONESHOT_GENERATE_RULES``), and the default single-price managers accept worlds of any length.
-* SCML 2027: adding ``SCML2027World``, ``SCML2027OneShotWorld``, ``SCML2027StdWorld`` and ``STD_DEFAULT_PARAMS2027``,
-  the ``anac2027_oneshot``/``anac2027_std`` tournament runners (with their config and world generators),
-  ``DefaultAgentsOneShot2027``/``DefaultAgentsStd2027``, ``year=2027`` in the ANAC contexts, and the
-  ``scml run2027``/``scml tournament2027`` commands. The 2027 competition uses the same rules as 2024 (and 2025).
-* The RL training environments (``OneShotEnv``, ``StdEnv``, ``OneShotMAEnv``, ``StdMAEnv``) now run the negotiations
-  of the worlds they generate with negmas's ``sync_calls=True`` (negotiators are called directly instead of through
-  the thread pool that enforces per-call time limits). Observations, rewards, contracts and scores are unchanged.
-  Pass ``sync_calls=False`` to the environment to enforce per-call time limits; a ``sync_calls`` value in the
-  context's ``world_params`` takes precedence. Worlds, contexts, tournaments and deployed RL agents are not affected.
+* Compatibility with negmas 0.18.0 (now the minimum required version)
+
+**New competition years (every year 2019-2027 is now complete)**
+
 * SCML 2025 and 2026: adding ``SCML2025World``/``SCML2026World``, ``SCML2025OneShotWorld``/``SCML2026OneShotWorld``,
   ``SCML2025StdWorld``/``SCML2026StdWorld``, ``STD_DEFAULT_PARAMS2025``/``STD_DEFAULT_PARAMS2026``, the
   ``anac2025_oneshot``/``anac2025_std``/``anac2026_oneshot``/``anac2026_std`` tournament runners (with their config and
   world generators), ``DefaultAgentsOneShot2025/2026`` and ``DefaultAgentsStd2025/2026``, and ``year=2025``/``2026`` in
   the ANAC and limited-partner contexts. Both years use the 2024 rules unchanged. Every track now forms the chain
   2024 -> 2025 -> 2026 -> 2027 (the 2027 classes derive from the 2026 ones).
+* SCML 2027: adding ``SCML2027World``, ``SCML2027OneShotWorld``, ``SCML2027StdWorld`` and ``STD_DEFAULT_PARAMS2027``,
+  the ``anac2027_oneshot``/``anac2027_std`` tournament runners (with their config and world generators),
+  ``DefaultAgentsOneShot2027``/``DefaultAgentsStd2027``, ``year=2027`` in the ANAC contexts, and the
+  ``scml run2027``/``scml tournament2027`` commands. Each year's rule changes live only in that year's world classes.
 * ``scml run2025``/``run2026``/``tournament2025``/``tournament2026`` are now real commands that use their own year's
   classes and runners (``run2025``/``tournament2025`` used to be aliases of the 2024 commands).
 * Adding ``DefaultAgents2020`` and ``DefaultAgentsOneShot2021`` (the non-competitors the 2020 std/collusion and 2021
-  oneshot runners use by default) and exporting every year's default-agent tuples and ``anac2021/2022/2023_tournament``
-  from ``scml.utils``.
+  oneshot runners use by default), ``default_non_competitors(year, oneshot)``, and exporting every year's default-agent
+  tuples and ``anac2021/2022/2023_tournament`` from ``scml.utils``.
+
+**SCML 2027 OneShot rules (``SCML2027_ONESHOT_WORLD_RULES``, ``SCML2027_ONESHOT_GENERATE_RULES``)**
+
+* Single price: one unit price per product (the trading price, rounded) and the delivery day are fixed; only quantities
+  are negotiated (new ``single_price`` world flag, default off in other years).
+* New generated-profile defaults: production costs 2-3 (still multiplied by the level factor), shortfall penalty
+  0.4-0.8 (dev 0-0.05), disposal cost 0.05-0.15 (dev 0-0.01), and profit means 0.15/0.40 for the two levels of the
+  official two-level worlds (also when the levels come from ``agent_processes``).
+* ``private_scoring_ufun`` and ``isolate_agent_exceptions`` are on (see below).
+
+**SCML 2027 Std rules (``SCML2027_STD_WORLD_RULES``, ``SCML2027_STD_GENERATE_RULES``)**
+
+* The unit-price range is anchored at the catalog price with a +/-25% range (new ``StdWorld`` parameters
+  ``price_range_anchor`` and ``price_range_fraction``; 2024: around the trading price).
+* Idle line cost: a middle-level factory pays ``idle_line_cost_fraction`` (0.2 in 2027, 0 otherwise) times its
+  output's catalog price per idle line per day. Each factory's ``OneShotProfile.idle_line_cost`` holds this cost in
+  money per idle line per day (0 elsewhere); agents read it as ``awi.profile.idle_line_cost`` and it is in
+  ``world.info['agent_profiles']``.
+* Exogenous quantities are capped at the factory's number of lines (``cap_exogenous_quantities``).
+* ``DefaultAgentsStd2027 = (GreedyStdAgent,)``, ``anac2027_std`` defaults to 20 configurations, and year-2027 std
+  contexts use the 2027 background agents. ``private_scoring_ufun`` and ``isolate_agent_exceptions`` are on.
+
+**Security and robustness**
+
+* ``private_scoring_ufun`` world flag: agents are scored with a private copy of their utility function taken when
+  negotiations are created, so modifying ``self.ufun`` cannot change the score (default off before 2027).
+* ``isolate_agent_exceptions`` world flag: an exception in one agent no longer aborts the world, and raising is never
+  cheaper than behaving (default off before 2027).
+* Offers the mechanism discards as invalid are recorded (logging only) in ``world.invalid_offers`` and readable by each
+  agent through ``awi.invalid_offers``.
+* bugfix: ``agent_names_reveal_type=False`` now really hides agent types in ANAC tournaments (it never reached the
+  world). The 2027 runners hide types; 2021-2026 are unchanged.
+* The 2027 CLI commands hide agent types in names by default (``--reveal-names``/``--hide-names``).
+
+**Bug fixes**
+
+* bugfix: std input inventory used in production is now consumed in every year (``StdWorld(conserve_inventory=True)``,
+  the default). Before, one purchase could be produced from every day for the rest of the game. Pass
+  ``conserve_inventory=False`` only to reproduce results of the old simulator.
+* bugfix: ``GreedyOneShotAgent`` and ``GreedyStdAgent`` now keep their prices inside the unit-price issue (counter-offers
+  outside it were discarded and ended the negotiation); a buying ``GreedyStdAgent`` now buys future deliveries near the
+  minimum price. This changes their behaviour in every year.
+* bugfix: ``scml.common.distribute`` respects the per-bin maximum ``mx`` (built-in agents offered quantities above the
+  issue maximum).
+* bugfix: the default random agents no longer depend on ``PYTHONHASHSEED`` (seeded worlds are reproducible).
+* bugfix: agent placement in ``generate``: ``agent_processes`` is honoured per agent (also in
+  ``SCML2020World.generate``) and defines ``n_processes``; invalid placements raise ``ValueError``; each factory gets
+  its own copy of its params and its own name when one ``agent_params`` entry is shared; a warning when
+  ``n_agents_per_process`` is not one count per process.
+* bugfix: ``replace_agents`` is positional (the j-th factory of an old type gets the j-th entry) and the new
+  ``replace_agents_at`` replaces agents at given indices.
+* bugfix: ``scml.experiment``: ``run_config`` supports OneShot/Std worlds of any year (``world_type``), ``jobs(n)``
+  returns ``n``, ``_``-prefixed keys are labels, and ``--variables`` is split correctly.
+* bugfix: collusion tournaments measure every competitor in fair assignment and work when competitors include the
+  default agents.
+* bugfix: the caller's ``non_competitors`` (and the CLI ``--non-competitors``) are honoured by the ANAC OneShot/Std
+  config generators, which used to replace them with the defaults.
+* bugfix: the CLI tournament commands' ``--configs`` defaults to the year runner's number of configurations.
 * bugfix: ``scml run2020``..``run2023`` (std) crashed with ``KeyError: 'partners'`` after the simulation, and
   ``scml tournament2020`` turned its default non-competitors into one invalid type name.
+* bugfix: contexts: a deployed RL agent's model is chosen by checking only its own position; ``generate()`` returns
+  the agents created for the given types, in order; ``contains_context`` is meaningful; ``isinfloat`` compared a list
+  with a ``(min, max)`` range as if the range were a set of two values (a ``OneShotRLAgent`` fell back to
+  ``GreedyOneShotAgent`` in every 2027 world).
+* Contexts made for an ANAC year (``ANACOneShotContext``, ``ANACStdContext``, the limited-partner, supplier and consumer
+  contexts) accept only worlds and contexts of years with the same rules (OneShot 2021-2022, 2023, 2024-2026, 2027;
+  std 2024-2026, 2027): a model trained in a 2024 context no longer runs in a single-price 2027 world, or the reverse (it
+  falls back). Contexts given only a ``world_type`` keep accepting its subclasses. New helpers: ``rule_group`` and
+  ``world_type_matches`` in ``scml.oneshot.context``.
+* bugfix: std RL contexts now generate proper (non-perishable) std worlds with the structure they promise
+  (``LimitedPartnerNumbersStdContext``, ``Supplier*StdContext``/``Consumer*StdContext``,
+  ``FixedPartnerNumbersStdContext``, ``RepeatingStdContext``, ``MiddleMan*StdContext``); ``year`` maps to that year's
+  std world (``STD_YEAR_WORLDS``). ``StdEnv`` is constructible and usable with extra checks.
+* bugfix: ``OneShotEnv`` is seeded properly (``reset(seed=...)``), plays the last day, clears the offer history
+  between episodes (observation managers get ``reset()``) and returns a bool ``terminated``.
+* bugfix: ``FlexibleObservationManager`` keeps its discrete observations inside its space in std worlds, and the
+  default action managers of ``OneShotRLAgent`` use the observation manager's context.
+* bugfix: tutorial models paired with the right contexts, and typos in ``SCML2020World.generate``'s documentation.
+
+**Speed**
+
+* Negotiation records are built without pandas, and ``no_logs=True`` defaults ``saved_details_level`` to 0 (no detail
+  tables rewritten after every step): about 1.6x faster oneshot and 1.45x faster std worlds. Results are unchanged.
+* The RL training environments (``OneShotEnv``, ``StdEnv``, ``OneShotMAEnv``, ``StdMAEnv``) run the negotiations of
+  their worlds with negmas's ``sync_calls=True`` and do not save per-step details. Pass ``sync_calls=False`` to enforce
+  per-call time limits; a ``sync_calls`` value in the context's ``world_params`` takes precedence.
+* ``make_vector_env`` builds several environments for parallel training.
+
+**Reinforcement learning and MARL**
+
+* Price-free observation/action managers for single-price worlds (``scml.oneshot.rl.price_free``); a deployed
+  ``OneShotRLAgent`` defaults to them in single-price (2027) worlds and calls its model once per negotiation round.
+* ``FastOneShotEnv`` and ``FastOneShotMAEnv``: fast single-price OneShot simulators for training (2027 rules), checked
+  against the real world and AWI. ``make_rl_env``, ``make_vector_env`` and ``make_marl_env`` choose the fast or standard
+  simulator with ``fast=`` (standard by default in ``make_rl_env``).
+* ``OneShotMAEnv``/``StdMAEnv``: PettingZoo-style multi-agent environments, and ``scml.oneshot.rl.marl`` with
+  ``make_marl_context``, ``make_marl_env``, ``make_sb3_vec_env``, ``train_shared_policy``, ``train_best_response``,
+  ``deployment_context`` and ``evaluate_single_factory`` (OneShot and std). Same-type placeholders can take different
+  types or params. Deployed policies run in real 2027 competition worlds and fall back in worlds of years with other
+  rules.
+* Situation-aware observation managers for one policy across market situations (``scml.oneshot.rl.situation``,
+  ``SituationObservationManager``, ``PriceFreeSituationObservationManager``, ``MixtureEnv``).
+* **RL training behaviour change:** ``OneShotEnv`` now asks the policy exactly when a deployed ``OneShotRLAgent``
+  asks its model (when it responds to its partners' offers and makes first proposals),
+  instead of at every negotiation step. Each ``step()`` answers one such call; the world runs normally in between (new
+  ``scml.oneshot.rl.driver.WorldDriver``). Policies therefore see the same observations in training and in deployment.
+  Generated training worlds have no wall-clock limits. ``agent_type`` must be ``Placeholder`` or a ``OneShotRLAgent``
+  subclass. Pass ``deployment_timing=False`` for the previous behaviour. ``OneShotMAEnv``/``StdMAEnv`` accept
+  ``deployment_timing=True`` (default ``False``); ``StdEnv`` is unchanged.
+* A 2027 MARL/RL competitor template (``examples/templates/marl``, with a ``SIMULATOR`` setting and ``--simulator``
+  flag), an RLlib self-play example and a contextual training/evaluation example.
+* Optional extras ``rl``, ``marl`` and ``rllib``.
+
+**Placement**
+
+* ``scml.placement``: placement helpers, single strategy worlds (``single_strategy_config``/``single_strategy_world``,
+  self-play), centralized controllers (``centralized_config``/``centralized_world`` with
+  ``CentralizedController``, ``CentralizedProxy`` and ``ChainPlannerController`` from ``scml.oneshot``), ``AllFactoriesContext`` (also sizes RL spaces) and ``all_factories_metrics``.
+
+**Documentation**
+
+* New pages: ``marl.rst`` (multi-agent RL), ``rl_training_speed.rst``, ``rl_situation.rst`` and ``placement.rst``, with
+  examples; every year's CLI commands are listed.
+* Adding world, tournament and RL benchmarks with seeded result fingerprints (``benchmarks/``).
 
 
 0.8.4 (2026.09.01)

@@ -2,7 +2,7 @@
 # Self-play MARL vs single-agent RL on the same budget, evaluated as the competition does (one factory).
 # Usage: sh run_experiment.sh [TIMESTEPS] [CPUS] [SIMULATOR]   (e.g. sh run_experiment.sh 2000000 4 auto; takes hours)
 # SIMULATOR: auto (default), fast or standard (see README)
-# Needs: pip install "scml[marl]" scml-agents
+# Needs: pip install "scml[marl]>=0.9.0" scml-agents
 set -e
 STEPS=${1:-2000000}
 CPUS=${2:-4}

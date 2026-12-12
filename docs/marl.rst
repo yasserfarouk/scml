@@ -20,8 +20,8 @@ the world. So you
 A world in which ALL factories are controlled (one strategy runs the whole market) is supported (pass
 such a context to ``make_marl_env``) and may become a separate track, but it is not the main target.
 
-Install the trainers with ``pip install "scml[marl]"`` (stable-baselines3, PettingZoo, SuperSuit) or
-``pip install "scml[rllib]"`` (RLlib). Every snippet below is run by ``tests/rl/test_marl_docs.py``
+Install the trainers with ``pip install "scml[marl]>=0.9.0"`` (stable-baselines3, PettingZoo, SuperSuit) or
+``pip install "scml[rllib]>=0.9.0"`` (RLlib). Every snippet below is run by ``tests/rl/test_marl_docs.py``
 with tiny budgets.
 
 Train, deploy, evaluate (stable-baselines3)

@@ -36,7 +36,7 @@ policy only decides quantities (the price-free observation and action managers o
 
    ```bash
    python -m venv .venv && source .venv/bin/activate
-   pip install "scml[marl]"          # scml + stable-baselines3 + pettingzoo + supersuit
+   pip install "scml[marl]>=0.9.0"       # scml + stable-baselines3 + pettingzoo + supersuit
    ```
 
 2. Rename `MyAgent` (class) and `myagent` (folder) to your agent's name.
