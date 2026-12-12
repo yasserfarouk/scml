@@ -1,6 +1,7 @@
 from .action import *
 from .agent import *
 from .common import *
+from .driver import *
 from .env import *
 from .multi_env import *
 from .observation import *

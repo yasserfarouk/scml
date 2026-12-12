@@ -152,9 +152,11 @@ matches what a deployed agent experiences in a competition world:
 - the last day is played;
 - the offer history is empty at the start of an episode.
 
-``OneShotEnv`` also plays the last day and starts every episode with an empty
-offer history, but it asks for an action at every negotiation step (about
-twice per round, the first time before the partners' offers arrive).
+``OneShotEnv`` also plays the last day, starts every episode with an empty
+offer history and asks the policy exactly when a deployed agent would (it runs
+the real world and hands each policy call of its ``OneShotRLAgent`` to the
+learner; see ``scml.oneshot.rl.driver.WorldDriver``). It works for every year
+and price rule but is much slower than the fast simulator.
 
 For several learning agents in one world, ``FastOneShotMAEnv`` is the fast
 counterpart of ``OneShotMAEnv``. It has the same PettingZoo-parallel API:

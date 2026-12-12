@@ -432,10 +432,13 @@ def test_random_episodes_of_any_size(seed, n):
 
 
 def test_single_agent_env_matches_oneshot_env():
-    """With one placeholder, OneShotMAEnv reproduces OneShotEnv's trajectory (both play every day)."""
+    """With one placeholder, OneShotMAEnv reproduces OneShotEnv's per-round trajectory (both play every day)."""
     seed = 4
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)
-    single = OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, extra_checks=False)
+    # OneShotMAEnv still advances one negotiation round per step (world.step_with)
+    single = OneShotEnv(
+        FlexibleActionManager(context), FlexibleObservationManager(context), context=context, extra_checks=False, deployment_timing=False
+    )
     multi = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, check_context=False)
     space = single.action_space
     rng = np.random.default_rng(0)
@@ -663,12 +666,6 @@ def run_env_and_deployment(make_single_env: Callable[[], OneShotEnv], policy: Ca
     return in_env, contracts(world)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the policy is queried at different moments: OneShotEnv asks for an action at every negotiation step (about"
-    " twice per round, the first one with no offers) while the deployed OneShotRLAgent is asked only when it responds"
-    " (world.step_with drives the env; FastOneShotEnv has deployment parity for single-price worlds)",
-)
 def test_policy_behaves_the_same_in_env_and_deployment():
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)
     n = FlexibleActionManager(context).make_space().shape[0]  # type: ignore[index]
