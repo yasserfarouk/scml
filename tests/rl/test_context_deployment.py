@@ -123,3 +123,31 @@ def test_too_many_placeholders_on_one_level_raise_a_clear_error():
 def test_extract_context_params_with_a_fixed_number_of_agents_per_process():
     p = GeneralContext(n_agents_per_process=4).extract_context_params(True)
     assert (p.nsuppliers, p.nconsumers) == (4, 4)
+
+
+# ---------------------------------------------------------------------------------------------
+# default managers of OneShotRLAgent
+# ---------------------------------------------------------------------------------------------
+
+
+def test_default_action_managers_follow_the_observation_managers_context():
+    """A model trained in a supplier context, deployed with only its observation manager, must get the action
+    manager (and action space) of that context, not the ANAC one (different number of partners)."""
+    _CountingModel.calls = {}
+    random.seed(0)
+    np.random.seed(0)
+    context = SupplierContext(placeholder_types=(_SupplierObsOnlyRL,), n_steps=20, world_params={"ignore_agent_exceptions": False})
+    world, (agent,) = context.generate()
+    world.run()
+    assert agent._valid_index == 0
+    assert isinstance(agent._action_managers[0].context, SupplierContext)
+    assert _CountingModel.calls["supplier"] > 0
+
+
+class _SupplierObsOnlyRL(OneShotRLAgent):
+    """Deployed with a supplier model and its observation manager only."""
+
+    def __init__(self, *args, **kwargs):
+        sup = SupplierContext()
+        params = {"models": [_CountingModel("supplier", sup)], "observation_managers": [FlexibleObservationManager(sup)]}
+        super().__init__(*args, **(kwargs | params))
