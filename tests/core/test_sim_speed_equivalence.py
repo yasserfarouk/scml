@@ -43,11 +43,13 @@ def test_negotiation_records_match_negmas(wtype, agents, compact, tmp_path):
     wcls = _checked(wtype)
     world = wcls(
         **wtype.generate(list(agents), n_steps=6, random_agent_types=True),
+        fast=compact,
         compact=compact,
         no_logs=compact,
         log_folder=None if compact else tmp_path,
     )
     world.run()
+    assert world.compact == compact
     assert wcls.n_checked > 0
     assert wcls.n_checked == len(world.saved_negotiations)
 

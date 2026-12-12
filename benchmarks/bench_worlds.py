@@ -69,7 +69,7 @@ def generate(kind: str, n_steps: int, seed: int, full_logs: bool = False, **kwar
     t0 = time.perf_counter()
     config = wcls.generate(list(agents), n_steps=n_steps, random_agent_types=True, **kwargs)
     if full_logs:
-        logs = {"no_logs": False, "compact": False, "log_folder": tempfile.mkdtemp(prefix="scmlbench")}
+        logs = {"fast": False, "no_logs": False, "compact": False, "log_folder": tempfile.mkdtemp(prefix="scmlbench")}
     else:
         logs = {"no_logs": True, "compact": True}
     world = wcls(**config, name=f"{kind}-{seed}", debug=False, **logs)
@@ -128,6 +128,10 @@ def fingerprint(world) -> dict:
         "breaches": h(_records(world.saved_breaches)),
         "stats": h(stats),
         "scores": scores,
+        "compact": bool(world.compact),
+        "agent_types": sorted({a.type_name.split(":")[-1] for a in world.agents.values()}),
+        "n_exceptions": sum(len(v) for d in (world.simulation_exceptions, world.mechanism_exceptions) for v in d.values())
+        + sum(len(v) for v in world.agent_exceptions.values()),
     }
 
 
@@ -143,6 +147,32 @@ def bench_worlds(steps: list[int], reps: int, seed: int) -> None:
                 ncs.append(len(w.saved_contracts))
             g, rr = float(np.median(gens)), float(np.median(runs))
             print(f"{kind:8s} {n:5d} {g:8.3f} {rr:8.3f} {1000 * rr / n:8.2f} {int(np.mean(ncs)):10d}", flush=True)
+
+
+def tournament_fingerprint(n_configs: int = 2, n_steps: int = 10) -> dict:
+    """Final scores of small seeded serial tournaments of both tracks (rounded, see `_canon`)."""
+    from scml.utils import anac2024_oneshot, anac2024_std
+
+    out = {}
+    for kind, fn, agents in (("oneshot", anac2024_oneshot, DefaultAgentsOneShot), ("std", anac2024_std, DefaultAgentsStd)):
+        seed_all(0)
+        with tempfile.TemporaryDirectory() as d:
+            res = fn(
+                competitors=list(agents)[:2],
+                n_configs=n_configs,
+                n_runs_per_world=1,
+                n_steps=n_steps,
+                parallelism="serial",
+                tournament_path=d,
+                compact=True,
+                verbose=False,
+                forced_logs_fraction=0.0,
+            )
+        out[f"tournament-{kind}"] = {
+            str(r["agent_type"]): _canon(float(r["score"]))
+            for _, r in res.total_scores.iterrows()  # type: ignore
+        }
+    return out
 
 
 def bench_tournament(n_configs: int) -> None:
@@ -197,6 +227,8 @@ def main() -> None:
                     out[f"{kind}-{n}-{s}"] = fingerprint(w)
             w, _, _ = run_world(kind, 20, 200, full_logs=True)
             out[f"{kind}-20-full"] = fingerprint(w)
+        if not args.scml_agents:
+            out |= tournament_fingerprint()
         Path(args.fingerprint).write_text(json.dumps(out, indent=1, sort_keys=True))
         print(f"wrote {len(out)} fingerprints to {args.fingerprint}")
         return
