@@ -33,26 +33,31 @@ module gives the policy the information instead, so that ONE model adapts to its
   distribution only, while deployment still uses one situation-aware policy.
 
 Example:
-    Train on a broad distribution of 2027 worlds with the fast simulator and deploy in a normal world::
+    Train on a broad distribution of 2027 worlds with the fast simulator, then deploy the one model in a normal
+    world (here a random "model"; use ``scml.oneshot.rl.common.model_wrapper(ppo_model)`` for a trained one):
 
-        from scml.oneshot.rl.agent import OneShotRLAgent
-        from scml.oneshot.rl.fastsim import FastOneShotEnv
-        from scml.oneshot.rl.situation import make_situation_managers, situation_training_context
-
-        obs_manager, action_manager = make_situation_managers(year=2027)
-        env = FastOneShotEnv(
-            action_manager=action_manager,
-            observation_manager=obs_manager,
-            context=situation_training_context(year=2027),
-        )
-        obs, _ = env.reset(seed=0)
-        assert env.observation_space.contains(obs)
-
-        # deployment (``model`` is any callable from observations to actions, e.g. a wrapped PPO model)
-        obs_manager, action_manager = make_situation_managers(year=2027)
-        model = lambda obs: action_manager.make_space().sample()
-        params = dict(models=[model], observation_managers=[obs_manager], action_managers=[action_manager], fallback_type=None)
-        # pass OneShotRLAgent with these params to any SCML 2027 world
+    >>> from scml.oneshot.rl.agent import OneShotRLAgent
+    >>> from scml.oneshot.rl.fastsim import FastOneShotEnv
+    >>> from scml.oneshot.rl.situation import make_situation_managers, situation_training_context
+    >>> obs_manager, action_manager = make_situation_managers(year=2027, deployment=False)
+    >>> env = FastOneShotEnv(
+    ...     action_manager=action_manager,
+    ...     observation_manager=obs_manager,
+    ...     context=situation_training_context(year=2027, n_steps=10),
+    ... )
+    >>> obs, _ = env.reset(seed=0)
+    >>> env.observation_space.contains(obs)
+    True
+    >>> obs_manager, action_manager = make_situation_managers(year=2027)  # deployment: accepts any world
+    >>> model = lambda obs: action_manager.make_space().sample()
+    >>> context = situation_training_context(year=2027, n_steps=5)
+    >>> world, (agent,) = context.generate(
+    ...     types=(OneShotRLAgent,),
+    ...     params=(dict(models=[model], observation_managers=[obs_manager], action_managers=[action_manager], fallback_type=None),),
+    ... )
+    >>> world.run()
+    >>> agent.has_no_valid_model()  # it ran its model (fallback_type=None would have raised otherwise)
+    False
 """
 
 from __future__ import annotations
@@ -673,6 +678,7 @@ def make_situation_managers(
     include_context_id: bool = False,
     include_slots: bool = True,
     deployment: bool = True,
+    context: BaseContext | None = None,
     **kwargs: Any,
 ) -> tuple[FlexibleObservationManager, FlexibleActionManager]:
     """
@@ -695,9 +701,9 @@ def make_situation_managers(
     """
     if single_price is None:
         single_price = year >= 2027
-    if deployment:
+    if context is None and deployment:
         context = make_single_price_context(AnyOneShotWorldContext, year=year) if single_price else AnyOneShotWorldContext(year=year)
-    else:
+    elif context is None:
         context = situation_training_context(year, single_price)
     if single_price:
         return (
