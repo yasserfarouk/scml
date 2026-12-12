@@ -191,3 +191,25 @@ def test_deployed_rl_agent_uses_price_free_managers(context_type):
         if agent.id in c["partners"]:
             decoded_prices.add(c["unit_price"])
     assert decoded_prices
+
+
+def test_native_single_price_parameter_is_detected():
+    """Once the 2027 world accepts ``single_price`` natively, contexts use it instead of the override."""
+    from scml.oneshot.world import SCML2024OneShotWorld, SCML2027OneShotWorld
+
+    class Native2027(SCML2027OneShotWorld):
+        def __init__(self, *args, single_price: bool = False, **kwargs):
+            super().__init__(*args, **kwargs)
+
+    class Native2024(SCML2024OneShotWorld):
+        def __init__(self, *args, single_price: bool = False, **kwargs):
+            super().__init__(*args, **kwargs)
+
+    context = ANACOneShotContext(year=2027)
+    object.__setattr__(context, "world_type", Native2027)
+    assert is_single_price_context(context)
+    object.__setattr__(context, "world_params", {"single_price": False})
+    assert not is_single_price_context(context)
+    old = ANACOneShotContext()
+    object.__setattr__(old, "world_type", Native2024)
+    assert not is_single_price_context(old)
