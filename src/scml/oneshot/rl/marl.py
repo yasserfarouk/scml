@@ -36,7 +36,7 @@ import numpy as np
 
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.agents import Placeholder
-from scml.oneshot.context import ANACOneShotContext, BaseContext
+from scml.oneshot.context import ANACOneShotContext, BaseContext, world_type_matches
 from scml.oneshot.rl.action import ActionManager
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
@@ -547,22 +547,10 @@ def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
 
 
 def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
-    """Whether the world follows the rules of the context's worlds (so the managers read it as in training)."""
+    """Whether the world follows the rules of the context's worlds (a 2024 context rejects 2027 worlds)."""
     expected = getattr(context, "world_type", None)
-    if expected is None:
-        return True, ""
-    try:  # rule groups of ANAC years (a 2024 context rejects 2027 worlds), when this scml version has them
-        from scml.oneshot.context import world_type_matches
-    except ImportError:
-        world_type_matches = None
-    if world_type_matches is not None:
-        if not world_type_matches(expected, type(world), same_year_rules=True):
-            return False, f"{type(world).__name__} worlds do not follow the rules of {expected.__name__} worlds"
-        return True, ""
-    if is_std_context(context) != type(world).__module__.startswith("scml.std"):
-        return False, f"{type(world).__name__} is not a world of the track of {expected.__name__}"
-    if not is_std_context(context) and is_single_price_context(context) != bool(getattr(world, "single_price", False)):
-        return False, "the world and the managers disagree on single-price negotiations"
+    if expected is not None and not world_type_matches(expected, type(world), same_year_rules=True):
+        return False, f"{type(world).__name__} worlds do not follow the rules of {expected.__name__} worlds"
     return True, ""
 
 
