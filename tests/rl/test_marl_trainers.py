@@ -309,3 +309,21 @@ def test_evaluate_single_factory_puts_candidates_in_the_same_world():
             (index, profile.cost, profile.input_product, len(world.agent_profiles), world.n_steps, str(world.info["exogenous_supplies"]))
         )
     assert seen[0] == seen[1]
+
+
+def test_make_marl_env_with_situation_aware_managers():
+    from scml.oneshot.rl.situation import make_situation_managers
+
+    env = make_marl_env(
+        n_agents=3,
+        n_steps=5,
+        observation_manager=lambda context: make_situation_managers(year=2027, deployment=True)[0],
+        action_manager=lambda context: make_situation_managers(year=2027, deployment=True)[1],
+        check_context=False,  # the deployment managers' context is broader than the environment's
+    )
+    assert len({repr(env.observation_space(a)) for a in env.possible_agents}) == 1  # parameter sharing works
+    observations, infos = env.reset(seed=0)
+    while env.agents:
+        observations, *_ = env.step({a: env.action_space(a).sample() for a in env.agents})
+    for a, o in observations.items():
+        assert env.observation_space(a).contains(o)
