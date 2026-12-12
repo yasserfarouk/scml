@@ -48,14 +48,22 @@ class FastSim:
                          negotiation rounds and parameters. Defaults to the fast ports.
 
     Remarks:
-        - Call `reset` to start, then `act` with the RL agent's responses while `needs_action` is true.
-        - Without an RL agent (``market.rl_index is None``), `reset` runs the whole episode.
+        - Call `reset` to start, then `act` with the RL agents' responses while `needs_action` is true.
+        - Several agents can be controlled (``market.rl_indices``). The simulation pauses once per half-round
+          (all buyers move, then all sellers) in which some controlled agents have running negotiations:
+          `pending` is the set of these agents. Each gives its move with ``act(i, responses)`` (or all together
+          with `act_all`); the simulation goes on when all of them did. Agents of the same half-round never
+          share a negotiation, so none sees another's move of that half-round, as in negmas.
+        - With a single controlled agent, ``act(responses)`` is enough.
+        - Without controlled agents (``market.rl_indices == ()``), `reset` runs the whole episode.
     """
 
     def __init__(self, market: FastMarket, partner_factory: PartnerFactory | None = None):
         self.market = market
         self.partner_factory = partner_factory or make_fast_partner
+        self.rl_indices: tuple[int, ...] = tuple(market.rl_indices)
         self.rl_index = market.rl_index
+        self._controlled = frozenset(self.rl_indices)
         self.awis = [FastAWI(self, i) for i in range(market.n_agents)]
         self._ids = market.agent_ids
         self._index = {aid: i for i, aid in enumerate(self._ids)}
@@ -69,8 +77,13 @@ class FastSim:
 
     @property
     def needs_action(self) -> bool:
-        """True while the simulation waits for the RL agent's move."""
-        return self._pending is not None
+        """True while the simulation waits for moves of controlled agents."""
+        return bool(self._pending)
+
+    @property
+    def pending(self) -> frozenset[int]:
+        """The controlled agents (indices) whose moves the simulation waits for (empty if none)."""
+        return self._pending or frozenset()
 
     @property
     def done(self) -> bool:
@@ -78,8 +91,8 @@ class FastSim:
 
     @property
     def is_first_move(self) -> bool:
-        """True if the pending RL move is a first proposal (no offers to respond to)."""
-        return self._pending == "propose"
+        """True if the pending moves are first proposals (no offers to respond to)."""
+        return bool(self._pending) and self._first_phase
 
     def reset(self) -> None:
         """Starts a new episode on the same market and runs it to the first RL move (or to its end)."""
@@ -98,7 +111,7 @@ class FastSim:
         self.invalid_offers: list[list[tuple[int, str, int, str, Any]]] = [[] for _ in range(n)]
         self.partners: list[FastPartner | None] = [None] * n
         for i in range(n):
-            if i == self.rl_index:
+            if i in self._controlled:
                 continue
             t = m.controller_types[i]
             assert t is not None
@@ -109,22 +122,52 @@ class FastSim:
         self.raw_issues = self._make_issues(0)
         self.issues: list[Any] = [self.raw_issues] + [None] * (m.n_products - 1)
         self._done = False
-        self._pending: str | None = None
-        self._responses: dict[str, SAOResponse] | None = None
+        self._pending: frozenset[int] | None = None
+        self._first_phase = False
+        self._moves: dict[int, dict[str, SAOResponse]] = {}
         self._loop = self._run()
-        self._advance()
+        self._advance(None)
 
-    def act(self, responses: dict[str, SAOResponse]) -> None:
-        """Applies the RL agent's responses (partner id -> `SAOResponse`) and runs to its next move (or the end)."""
-        if self._pending is None:
-            raise RuntimeError("The simulation is not waiting for an RL action")
-        self._responses = responses
-        self._advance()
+    def act(self, *args) -> None:
+        """
+        Gives a controlled agent's move: ``act(i, responses)``, or ``act(responses)`` if one agent is pending.
+
+        Args:
+            i: The agent (index) moving. It must be in `pending`.
+            responses: Partner id -> `SAOResponse` (as returned by an action manager's ``decode``).
+
+        Remarks:
+            The simulation runs on (to the next half-round with pending agents, or to the end) once every pending
+            agent has moved.
+        """
+        if len(args) == 1:
+            if len(self.pending) != 1:
+                raise ValueError(f"act(responses) needs exactly one pending agent; pending: {sorted(self.pending)}")
+            (i,) = self.pending
+            responses = args[0]
+        elif len(args) == 2:
+            i, responses = args
+        else:
+            raise TypeError("act(responses) or act(agent_index, responses)")
+        if i not in self.pending:
+            raise RuntimeError(f"Agent {i} has no pending move (pending: {sorted(self.pending)})")
+        self._moves[i] = responses
+        if len(self._moves) == len(self.pending):
+            moves, self._moves = self._moves, {}
+            self._advance(moves)
+
+    def act_all(self, moves: dict[int, dict[str, SAOResponse]]) -> None:
+        """Gives the moves of all pending agents (agent index -> responses) and runs on."""
+        missing = set(self.pending) - set(moves) - set(self._moves)
+        if missing:
+            raise ValueError(f"No moves for pending agents {sorted(missing)}")
+        for i, responses in moves.items():
+            self.act(i, responses)
 
     def run(self) -> None:
         """Runs the episode to its end (only without an RL agent)."""
-        if self.rl_index is not None:
-            raise RuntimeError("run() is for markets without an RL agent; use act()")
+        if self.rl_indices:
+            raise RuntimeError("run() is for markets without RL agents; use act()")
         if not hasattr(self, "_loop"):
             self.reset()
 
@@ -186,13 +229,12 @@ class FastSim:
             make_issue((v, v), name="unit_price"),
         ]
 
-    def _advance(self) -> None:
+    def _advance(self, moves: dict[int, dict[str, SAOResponse]] | None) -> None:
         try:
-            self._pending = next(self._loop) if self._responses is None else self._loop.send(self._responses)
+            self._pending = next(self._loop) if moves is None else self._loop.send(moves)
         except StopIteration:
             self._pending = None
             self._done = True
-        self._responses = None
 
     def _begin_day(self) -> None:
         m = self.market
@@ -291,17 +333,31 @@ class FastSim:
             # any other response (e.g. NO_RESPONSE) ends the negotiation (end_on_no_response)
             self._running[k] = False
 
-    def _rl_move(self, i: int, first: bool) -> Generator[str, Any, None]:
-        negs = [k for k in self._negs_of[i] if self._running[k]]
-        if not negs:
-            return
-        if first:
-            # only the first negotiation of the agent was started when its first proposals are asked for
-            self._started[negs[0]] = True
-        responses = yield ("propose" if first else "respond")
-        if first:
-            responses = {pid: (None if r is None or r.response == END else r.outcome) for pid, r in (responses or {}).items()}
-        self._apply(i, negs, responses or {}, first)
+    def _phase(self, movers: list[int], first: bool) -> Generator[frozenset[int], Any, None]:
+        """One half-round: the controlled movers (all at once, if any), then the partners (world order)."""
+        if self._controlled:
+            pending: dict[int, list[int]] = {}
+            for i in movers:
+                if i not in self._controlled:
+                    continue
+                negs = [k for k in self._negs_of[i] if self._running[k]]
+                if not negs:
+                    continue
+                if first:
+                    # only the first negotiation of the agent was started when its first proposals are asked for
+                    self._started[negs[0]] = True
+                pending[i] = negs
+            if pending:
+                self._first_phase = first
+                moves = yield frozenset(pending)
+                for i, negs in pending.items():
+                    responses = (moves or {}).get(i, None) or {}
+                    if first:
+                        responses = {pid: (None if r is None or r.response == END else r.outcome) for pid, r in responses.items()}
+                    self._apply(i, negs, responses, first)
+        for i in movers:
+            if i not in self._controlled:
+                self._move(i, first)
 
     def _move(self, i: int, first: bool) -> None:
         negs = [k for k in self._negs_of[i] if self._running[k]]
@@ -321,26 +377,17 @@ class FastSim:
             states[pid] = FastState(self.round, rel, self._offer[k], True, True)
         self._apply(i, negs, partner.counter_all(offers, states) or {}, first)
 
-    def _run(self) -> Generator[str, Any, None]:
+    def _run(self) -> Generator[frozenset[int], Any, None]:
         m = self.market
         while self.day < m.n_steps:
             self._begin_day()
-            rl = self.rl_index
             running = self._running
             for r in range(m.neg_n_steps):
                 if not any(running):
                     break
                 self.round = r
-                for b in self._buyers:
-                    if b == rl:
-                        yield from self._rl_move(b, first=r == 0)
-                    else:
-                        self._move(b, first=r == 0)
-                for s in self._sellers:
-                    if s == rl:
-                        yield from self._rl_move(s, first=False)
-                    else:
-                        self._move(s, first=False)
+                yield from self._phase(self._buyers, first=r == 0)
+                yield from self._phase(self._sellers, first=False)
             self.round = m.neg_n_steps - 1
             for k in range(len(self._running)):
                 self._running[k] = False

@@ -94,8 +94,11 @@ class FastOneShotEnv(gym.Env):
             np.random.seed(seed)
         for _ in range(self._max_regenerations):
             market = FastMarket.from_context(self._context)
-            if market.rl_index is None:
-                raise ValueError("The context has no placeholder agent for the RL policy")
+            if len(market.rl_indices) != 1:
+                raise ValueError(
+                    f"FastOneShotEnv controls one agent but the context has {len(market.rl_indices)} placeholder agents"
+                    " (use FastOneShotMAEnv for several)"
+                )
             sim = FastSim(market)
             sim.reset()
             if sim.needs_action:

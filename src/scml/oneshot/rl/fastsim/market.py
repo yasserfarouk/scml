@@ -138,7 +138,8 @@ class FastMarket:
 
     Remarks:
         - Agents are indexed in the world's order; level-0 agents sell the intermediate product to level-1 agents.
-        - `rl_index` is the index of the agent controlled by the RL policy (None for a market of partners only).
+        - `rl_indices` are the indices of the agents controlled by RL policies (empty for a market of partners
+          only), in the order of the context's placeholders; `rl_index` is the first one (None if there is none).
     """
 
     ruleset: str
@@ -170,8 +171,13 @@ class FastMarket:
     publish_trading_prices: bool
     publish_exogenous_summary: bool
     allow_zero_quantity: bool
-    rl_index: int | None = None
+    rl_indices: tuple[int, ...] = ()
     params: dict[str, Any] = field(factory=dict)
+
+    @property
+    def rl_index(self) -> int | None:
+        """The first controlled agent (None if there is none)."""
+        return self.rl_indices[0] if self.rl_indices else None
 
     @property
     def n_agents(self) -> int:
@@ -213,17 +219,26 @@ class FastMarket:
         rl_index: int | None = None,
         rng: np.random.Generator | None = None,
         placeholder_type: type | None = None,
+        rl_indices: tuple[int, ...] | None = None,
     ) -> FastMarket:
         """
         Generates a market from ``context.make_config()`` (same distribution of worlds as the context).
 
         Args:
             context: A single-price context (see `make_single_price_context`).
-            rl_index: Which agent the RL policy controls. If None, the context's placeholder agent (if any).
+            rl_index: A single agent the RL policy controls (shortcut for ``rl_indices=(rl_index,)``).
             rng: Random generator for the per-day penalty noise (the world uses numpy's global generator).
             placeholder_type: If given, the context's placeholder agents become agents of this type and
-                              there is no RL agent (unless `rl_index` is given).
+                              there is no RL agent (unless `rl_index`/`rl_indices` are given).
+            rl_indices: The agents (world order indices) controlled by RL policies. If None (and no
+                        `rl_index`), every placeholder agent of the context, in the order of
+                        ``context.placeholder_types`` honouring ``context.placeholder_levels`` (as `OneShotMAEnv`
+                        maps ``agent_0``, ``agent_1``, ...).
         """
+        if rl_index is not None:
+            if rl_indices is not None:
+                raise ValueError("Pass rl_index or rl_indices, not both")
+            rl_indices = (rl_index,)
         config = context.make_config()
         params = world_parameters(context.world_type, getattr(context, "world_params", {}) or {}, config)
         cls._check(params)
@@ -238,22 +253,33 @@ class FastMarket:
             ctype = p.pop("controller_type", t)
             # an adapter's parameters: the controller's own ones are under "controller_params"
             p = dict(p.get("controller_params") or {}) if "controller_params" in p or ctype is not t else p
-            if placeholders and issubclass(ctype, placeholders):
-                if placeholder_type is not None:
-                    ctype = placeholder_type
-                elif rl_index is None:
-                    rl_index = len(types)
+            if placeholders and issubclass(ctype, placeholders) and placeholder_type is not None:
+                ctype = placeholder_type
             types.append(ctype)
             cparams.append(p)
-        if rl_index is not None:
-            types[rl_index] = None
+        if rl_indices is None:
+            rl_indices = () if placeholder_type is not None else _placeholder_order(context, types, profiles)
+        rl_indices = tuple(int(i) for i in rl_indices)
+        for i in rl_indices:
+            types[i] = None
         ids = [f"{i:02}{_abbreviation(t)}@{profiles[i].level}" for i, t in enumerate(types)]
         exogenous = config.get("exogenous_contracts", ())
-        return cls._make(ids, types, cparams, profiles, params, exogenous, n_steps, rl_index, rng)
+        return cls._make(ids, types, cparams, profiles, params, exogenous, n_steps, rl_indices, rng)
 
     @classmethod
-    def from_world(cls, world: SCML2024OneShotWorld, rl_id: str | None = None) -> FastMarket:
-        """Copies the static data of a real world (before it runs) and its parameters."""
+    def from_world(cls, world: SCML2024OneShotWorld, rl_id: str | None = None, rl_ids: tuple[str, ...] | None = None) -> FastMarket:
+        """Copies the static data of a real world (before it runs) and its parameters.
+
+        Args:
+            world: The world.
+            rl_id: The agent controlled by an RL policy (shortcut for ``rl_ids=(rl_id,)``).
+            rl_ids: The agents controlled by RL policies (in this order).
+        """
+        if rl_id is not None:
+            if rl_ids is not None:
+                raise ValueError("Pass rl_id or rl_ids, not both")
+            rl_ids = (rl_id,)
+        rl_ids = tuple(rl_ids or ())
         agent_ids = [aid for aid in world.agents if not is_system_agent(aid)]
         n_steps = world.n_steps
         profiles = [world.agent_profiles[aid] for aid in agent_ids]
@@ -273,10 +299,10 @@ class FastMarket:
         params["bankruptcy_limit_abs"] = world.bankruptcy_limit
         params["initial_balance"] = [world.initial_balances[aid] for aid in agent_ids]
         params["catalog_prices"] = np.asarray(world.catalog_prices)
-        types = [type(world.agents[aid]._obj) if aid != rl_id else None for aid in agent_ids]  # type: ignore[attr-defined]
-        rl_index = agent_ids.index(rl_id) if rl_id is not None else None
+        types = [type(world.agents[aid]._obj) if aid not in rl_ids else None for aid in agent_ids]  # type: ignore[attr-defined]
+        rl_indices = tuple(agent_ids.index(a) for a in rl_ids)
         index = {aid: i for i, aid in enumerate(agent_ids)}
-        market = cls._make(agent_ids, types, [{} for _ in agent_ids], profiles, params, (), n_steps, rl_index, None)
+        market = cls._make(agent_ids, types, [{} for _ in agent_ids], profiles, params, (), n_steps, rl_indices, None)
         # exact per-day penalties and exogenous contracts of this world
         for aid, i in index.items():
             market.disposal_costs[i] = world.agent_disposal_cost[aid]
@@ -308,7 +334,7 @@ class FastMarket:
         params: dict[str, Any],
         exogenous: Any,
         n_steps: int,
-        rl_index: int | None,
+        rl_indices: tuple[int, ...],
         rng: np.random.Generator | None,
     ) -> FastMarket:
         n = len(profiles)
@@ -383,7 +409,7 @@ class FastMarket:
             publish_trading_prices=bool(params.get("publish_trading_prices", True)),
             publish_exogenous_summary=bool(params.get("publish_exogenous_summary", True)),
             allow_zero_quantity=allow_zero,
-            rl_index=rl_index,
+            rl_indices=tuple(rl_indices),
             params=params,
         )
 
@@ -399,6 +425,28 @@ class FastMarket:
         if scale.startswith("c"):
             return float(self.catalog_prices[inp]), float(self.catalog_prices[out])
         return None, None
+
+
+def _placeholder_order(context: Any, types: list[type | None], profiles: list[Any]) -> tuple[int, ...]:
+    """The agents that replace the context's placeholders, in placeholder order (as `OneShotMAEnv._match_agents`)."""
+    placeholders = tuple(getattr(context, "placeholder_types", ()) or ())
+    levels = getattr(context, "placeholder_levels", None)
+    if levels is not None and len(levels) != len(placeholders):
+        levels = None
+    remaining = [i for i, t in enumerate(types) if t is not None and placeholders and issubclass(t, placeholders)]
+    order: list[int] = []
+    for k, t in enumerate(placeholders):
+        for i in remaining:
+            if types[i] is not t:
+                continue
+            if levels is not None and levels[k] >= 0 and profiles[i].level != levels[k]:
+                continue
+            break
+        else:
+            continue
+        remaining.remove(i)
+        order.append(i)
+    return tuple(order)
 
 
 def _as_array(x: Any, n: int) -> np.ndarray:
