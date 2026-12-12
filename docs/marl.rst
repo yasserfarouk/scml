@@ -93,6 +93,9 @@ flexible price-aware managers. Options:
 - ``fast=True``: use ``FastOneShotMAEnv`` (2027 single-price OneShot with built-in partners): about 25x
   more simulated days per second, and the policy is asked for actions exactly when a deployed
   ``OneShotRLAgent`` is. ``fast="auto"`` uses it whenever it supports the context.
+- ``deployment_timing=True``: for worlds the fast simulator does not cover (Std, earlier years, other
+  partners), run the real world and ask each policy to act exactly when a deployed agent is asked
+  (needs ``scml.oneshot.rl.driver``). Policy calls come one at a time, so each step has one active agent.
 
 ``as_pettingzoo(env)`` wraps it as a real ``pettingzoo.ParallelEnv`` (it passes
 ``pettingzoo.test.parallel_api_test``) for libraries that check the type.
@@ -149,8 +152,8 @@ Known limitations
 
 - ``OneShotMAEnv`` (and ``StdMAEnv``) query the policy at slightly different moments than a deployed agent:
   they ask for an action at every negotiation step (the first observation of a day has no offers yet),
-  while a deployed agent is first asked when its partners' offers arrive. ``fast=True`` does not have
-  this gap. Always evaluate the deployed agent (``evaluate_single_factory``), not only training returns.
+  while a deployed agent is first asked when its partners' offers arrive. ``fast=True`` and
+  ``deployment_timing=True`` do not have this gap. Always evaluate the deployed agent (``evaluate_single_factory``), not only training returns.
 - With parameter sharing, agents without running negotiations in a step still appear in the SB3
   ``VecEnv``; their actions are ignored.
 - Each placeholder gets its own agent type and parameters (``agent_types=`` / ``agent_params=`` of
