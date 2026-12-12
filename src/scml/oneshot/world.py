@@ -125,6 +125,89 @@ def get_n_agents_per_process(config: dict[str, Any]) -> list[int]:
     raise ValueError("Cannot find profiles, n_agents_per_profile, agent_processes. I cannot determine the number of agents per level")
 
 
+class _SingleType:
+    """Marks a single agent type (or type name) passed to `generate` for every factory."""
+
+    def __init__(self, type_: str | type):
+        self.type_ = type_
+
+
+def _normalize_placement(
+    agent_types,
+    agent_params,
+    agent_processes,
+    n_processes,
+    random_agent_types: bool,
+) -> tuple[list | _SingleType, list[dict[str, Any]], list[int] | None, int | tuple[int, int]]:
+    """Validates and normalizes the placement arguments of `SCMLBaseWorld.generate`.
+
+    Returns:
+        A tuple of agent types (a list or a `_SingleType`), agent params (a list of fresh dicts,
+        one per type, never the caller's objects), agent processes (sorted, or `None`) and the
+        number of processes.
+
+    Remarks:
+        - When `agent_processes` is given, agents (with their params) are stably sorted by level
+          because the world assigns levels to agents in config order.
+        - When `agent_processes` is given, it defines the number of processes: `n_processes` must
+          then be `None`, a range (ignored) or equal to it.
+    """
+    single = isinstance(agent_types, (str, type)) or not isinstance(agent_types, Iterable)
+    if isinstance(agent_params, dict):
+        agent_params = [agent_params]
+    if single:
+        if agent_params is None:
+            agent_params = [{}]
+        agent_params = list(agent_params)
+        if len(agent_params) != 1:
+            raise ValueError(
+                f"A single agent type was given, so `agent_params` must be a dict or a list of one dict (got {len(agent_params)})"
+            )
+    else:
+        agent_types = list(agent_types)
+        if not agent_types:
+            raise ValueError("`agent_types` is empty")
+        if agent_params is None:
+            agent_params = [{} for _ in agent_types]
+        agent_params = list(agent_params)
+        if len(agent_params) == 1 and len(agent_types) > 1:
+            agent_params = agent_params * len(agent_types)
+        if len(agent_params) != len(agent_types):
+            raise ValueError(f"`agent_params` has {len(agent_params)} elements but `agent_types` has {len(agent_types)}")
+    agent_params = [copy.deepcopy(_) if _ is not None else {} for _ in agent_params]
+    if agent_processes is None:
+        if n_processes is None:
+            n_processes = 2
+        return (_SingleType(agent_types) if single else agent_types), agent_params, None, n_processes
+    if random_agent_types:
+        raise ValueError(
+            "You cannot pass `agent_processes` and use `random_agent_types`. The first is only "
+            "used when you want to fix the assignment of all agents to specific processes"
+        )
+    agent_processes = [int(_) for _ in agent_processes]
+    if single:
+        agent_types = [agent_types] * len(agent_processes)
+        agent_params = [copy.deepcopy(agent_params[0]) for _ in agent_processes]
+    if len(agent_processes) != len(agent_types):
+        raise ValueError(
+            f"Length of `agent_processes` ({len(agent_processes)}) must equal the length of `agent_types` ({len(agent_types)})"
+        )
+    levels = sorted(set(agent_processes))
+    if levels != list(range(len(levels))):
+        raise ValueError(
+            f"`agent_processes` is invalid: {agent_processes}. Every level from 0 to the last one must have at least one agent"
+        )
+    n = len(levels)
+    # a range of processes is a sampling range: the explicit placement overrides it
+    if n_processes is not None and not isinstance(n_processes, Iterable) and int(n_processes) != n:
+        raise ValueError(f"`agent_processes` defines {n} processes but `n_processes` is {n_processes}")
+    order = sorted(range(len(agent_processes)), key=lambda i: agent_processes[i])
+    agent_types = [agent_types[i] for i in order]
+    agent_params = [agent_params[i] for i in order]
+    agent_processes = [agent_processes[i] for i in order]
+    return agent_types, agent_params, agent_processes, n
+
+
 def values(x: int | tuple[int, int]):
     if not isinstance(x, Iterable):
         return int(x), int(x)
@@ -923,10 +1006,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
     def generate(
         cls,
         agent_types: (tuple[str | type[OneShotAgent], ...] | list[str | type[OneShotAgent]] | type[OneShotAgent] | str),
-        agent_params: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+        agent_params: list[dict[str, Any]] | tuple[dict[str, Any], ...] | dict[str, Any] | None = None,
         agent_processes: list[int] | None = None,
         n_steps: tuple[int, int] | int = (50, 200),
-        n_processes: tuple[int, int] | int = 2,
+        n_processes: tuple[int, int] | int | None = None,
         n_lines: np.ndarray | tuple[int, int] | int = 10,
         n_agents_per_process: np.ndarray | tuple[int, int] | int = (4, 8),
         process_inputs: np.ndarray | tuple[int, int] | int = 1,
@@ -966,10 +1049,17 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
 
         Args:
 
-            agent_types: All agent types
-            agent_params: Agent parameters used to initialize them
+            agent_types: The agent type(s): a single type (or full type name) to run every factory, or a list of
+                         types (see the Remarks for how they are placed).
+            agent_params: Parameters of the agents: a dict (or a list of one dict) used for every agent, or a list
+                          with one dict per type in `agent_types`. Each dict may contain `controller_params` (passed
+                          to the agent's constructor) and `name`. Every factory gets its own copy and the caller's
+                          dicts are never modified.
+            agent_processes: The level (process) of each agent in `agent_types`. Every level from zero to the last
+                             must have at least one agent. It defines the number of processes (and agents per process).
             n_steps: Number of simulation steps
-            n_processes: Number of processes in the production chain
+            n_processes: Number of processes in the production chain. If `None` it is 2 or, if `agent_processes` is
+                         given, the number of levels in it (passing an int that differs from that raises a `ValueError`).
             n_lines: Number of lines per factory
             process_inputs: Number of input units per process
             process_outputs: Number of output units per process
@@ -980,8 +1070,6 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             max_supply:  Maximum possible supply level to the market,
             initial_balance: The initial balance of all agents
             n_agents_per_process: Number of agents per process
-            agent_processes: The process for each agent. If not `None` , it will override `n_agents_per_process` and must be a list/tuple
-                             of the same length as `agent_types` . Morevoer, `random_agent_types` must be False in this case
             cost_increases_with_level: If true, production cost will be higher for processes nearer to the final
                                        product.
             profit_basis: The statistic used when controlling catalog prices by profit arguments. It can be np.mean,
@@ -1014,8 +1102,9 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             storage_cost_dev: The standard deviation of storage cost relative to the mean price
             exogenous_price_dev: The standard deviation of exogenous contract prices relative to the mean price
             price_multiplier: A value to multiply with trading/catalog price to get the upper limit on prices for all negotiations
-            random_agent_types: If True, the final agent types used by the generator will always be sampled from the given types.
-                                If False, this random sampling will only happen if len(agent_types) != n_agents.
+            random_agent_types: If True, the type of every factory is sampled (with replacement) from `agent_types`.
+                                If False, types are sampled only if `len(agent_types)` differs from the number of
+                                factories; otherwise they are used in order (factories are ordered by level).
             penalties_scale: What are `disposal_cost` and `shortfall_penalty` relative to.
                             There are four options: `trading`, `catalog` mean trading
                             and catalog prices of the product. `unit` means the unit
@@ -1033,11 +1122,19 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
 
         Remarks:
 
-            - There are two general ways to use this generator:
-                1. Pass `random_agent_types = False`, and pass `agent_types`, `agent_processes` to control placement of each
-                   agent in each level of the production graph.
-                2. Pass `random_agent_types = True` and pass `agent_types`, `n_agents_per_process` to make the system randomly
-                   place the specified number of agents in each production level
+            - Placement of agents (which type runs which factory) can be controlled in these ways:
+                1. Fixed placement: pass `agent_types` and `agent_processes` (one level per agent). Each agent (with
+                   its params) is placed at its level. The config lists agents sorted by level (stably, so agents keep
+                   their relative order within a level) because the world assigns levels in config order.
+                2. Fixed order: pass `random_agent_types=False`, `n_agents_per_process` as a list of counts and as many
+                   types as factories. Types are assigned in order: the first `n_agents_per_process[0]` to level 0, etc.
+                3. Single strategy: pass a single type to run every factory (see also `single_strategy_config`).
+                4. Random placement: pass `random_agent_types=True` (or a number of types that differs from the number
+                   of factories) and every factory gets a type sampled from `agent_types`.
+              Use `replace_agents` (or `replace_agents_at`) to change the types of an existing config.
+            - Generation uses both python's `random` and numpy's global random generator: seed both (e.g. with
+              `negmas.helpers.rand.seed_all`) to reproduce a configuration.
+            - Invalid placement requests raise a `ValueError`.
             - Most parameters (i.e. `process_inputs` , `process_outputs` , `n_agents_per_process` , `costs` ) can
               take a single value, a tuple of two values, or a list of values.
               If it has a single value, it is repeated for all processes/factories as appropriate. If it is a
@@ -1051,15 +1148,13 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 storage_cost = storage_cost_dev = 0
             else:
                 disposal_cost = disposal_cost_dev = 0
-        if agent_processes is not None and random_agent_types:
-            raise ValueError(
-                "You cannot pass `agent_processes` and use `random_agent_types`. The first is only "
-                "used when you want to fix the assignment of all agents to specific processes"
-            )
-        if agent_processes is not None and len(agent_processes) != len(agent_types):  # type: ignore
-            raise ValueError(
-                f"Length of `agent_processes` ({len(agent_processes)}) must equal the length of `agent_types` ({len(agent_types)})"  # type: ignore
-            )
+        agent_types, agent_params, agent_processes, n_processes = _normalize_placement(
+            agent_types,
+            agent_params,
+            agent_processes,
+            n_processes,
+            random_agent_types,  # type: ignore
+        )
         info = {
             "perishable": perishable,
             "n_steps": n_steps,
@@ -1124,17 +1219,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
 
         process_inputs = make_array(process_inputs, n_processes, dtype=int)
         process_outputs = make_array(process_outputs, n_processes, dtype=int)
-        fixed_assignment = agent_processes is not None and not random_agent_types
+        fixed_assignment = agent_processes is not None
         if agent_processes is not None:
-            pcount = defaultdict(int)
-            for i in agent_processes:
-                pcount[i] += 1
-            pnums = list(pcount.keys())
-            assert min(pnums) == 0 and max(pnums) == len(pnums) - 1, (
-                f"`agent_processes` is invalid: {agent_processes} as it leads to the following `n_agents_per_process`: {dict(pcount)}"
-            )
-            n_agents_per_process = np.asarray([pcount[i] for i in range(len(pnums))])
-            assert not any(_ <= 0 for _ in n_agents_per_process), "We have some levels with no processes"
+            # `_normalize_placement` sorted the agents by level and checked that every level has agents
+            n_agents_per_process = np.bincount(np.asarray(agent_processes, dtype=int), minlength=n_processes)
         else:
             n_agents_per_process = make_array(n_agents_per_process, n_processes, dtype=int)
         profit_means = make_array(profit_means, n_processes, dtype=float)
@@ -1147,34 +1235,16 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         production_costs = make_array(production_costs, n_agents, dtype=int)
         if initial_balance is not None:
             initial_balance = make_array(initial_balance, n_agents, dtype=int)
-        if not isinstance(agent_types, Iterable):
-            agent_types = [agent_types] * n_agents
-            if agent_params is None:
-                agent_params = {}  # type: ignore
-            if isinstance(agent_params, dict):
-                agent_params = [copy.deepcopy(agent_params) for _ in range(n_agents)]
-            else:
-                assert len(agent_params) == 1  # type: ignore
-                agent_params = [copy.deepcopy(agent_params[0]) for _ in range(n_agents)]  # type: ignore
-        elif not fixed_assignment:
-            if agent_params is None:
-                agent_params = [{} for _ in range(len(agent_types))]
-            if isinstance(agent_params, dict):
-                agent_params = [copy.deepcopy(agent_params) for _ in range(len(agent_types))]
-            assert len(agent_types) == len(agent_params)
+        if isinstance(agent_types, _SingleType):
+            # one type for every factory: every factory gets its own copy of the params
+            agent_params = [copy.deepcopy(agent_params[0]) for _ in range(n_agents)]  # type: ignore
+            agent_types = [agent_types.type_] * n_agents
+        elif not fixed_assignment and (random_agent_types or len(agent_types) != n_agents):
             tp = random.choices(list(range(len(agent_types))), k=n_agents)
-            agent_types = [copy.copy(agent_types[_]) for _ in tp]
-            agent_params = [copy.copy(agent_params[_]) for _ in tp]
-        else:
-            if agent_params is None:
-                agent_params = [{} for _ in range(len(agent_types))]
-            if isinstance(agent_params, dict):
-                agent_params = [copy.deepcopy(agent_params) for _ in range(len(agent_types))]
-            agent_types = list(agent_types)
-            agent_params = list(agent_params)
-            assert len(agent_types) == len(agent_params)
-        agent_params = [_ if _ is not None else {} for _ in agent_params]
-        for t, p in zip(agent_types, agent_params, strict=False):  # type: ignore # type: ignore
+            agent_types = [agent_types[_] for _ in tp]
+            agent_params = [copy.deepcopy(agent_params[_]) for _ in tp]  # type: ignore
+        # otherwise: one type per factory, in the given (level-sorted) order
+        for t, p in zip(agent_types, agent_params, strict=True):  # type: ignore
             p["controller_type"] = t
         agent_types = [  # type: ignore
             (
@@ -1314,7 +1384,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 where=output_quantity != 0,
             )
         ).astype(int)
-        catalog_prices = np.ceil([profit_basis(product_prices[p, p : p + n_steps]) for p in range(n_products)]).astype(int)
+        # product p is first produced at step p: skip earlier steps (but keep at least the last step for deep chains in short worlds)
+        catalog_prices = np.ceil([profit_basis(product_prices[p, min(p, n_steps - 1) :]) for p in range(n_products)]).astype(int)
         profile_info: list[tuple[OneShotProfile, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
 
         nxt = 0
