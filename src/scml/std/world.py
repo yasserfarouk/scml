@@ -71,8 +71,10 @@ class StdWorld(SCMLBaseWorld):
                                 "catalog" keeps it fixed around the catalog price (rounded, not truncated).
             idle_line_cost: Daily cost of every production line left idle, as a fraction of the catalog price of
                             the factory's output product. The default (0) keeps the SCML 2024 behaviour in which
-                            a factory that never trades keeps its balance unchanged. Bankrupt factories are not
-                            charged.
+                            a factory that never trades keeps its balance unchanged. Only middle-level factories
+                            (neither first nor last process) are charged: first- and last-level factories have
+                            exogenous contracts and cannot run more lines than those allow. Bankrupt factories are
+                            not charged.
         """
         if idle_line_cost < 0:
             raise ValueError(f"idle_line_cost must be non-negative (got {idle_line_cost})")
@@ -127,7 +129,8 @@ class StdWorld(SCMLBaseWorld):
             if conserve:
                 # stock at the end of the day = stock at its start + what was received - what was used in production
                 self._inventory_input[aid] = max(0, before[aid] + bought[aid] - producible)
-            if self.idle_line_cost > 0 and not self.is_bankrupt[aid] and self._profits[aid]:
+            middle = profile.input_product > 0 and profile.output_product < self.n_products - 1
+            if self.idle_line_cost > 0 and middle and not self.is_bankrupt[aid] and self._profits[aid]:
                 idle = max(0, profile.n_lines - producible)
                 self._profits[aid][-1] -= self.idle_line_cost * idle * float(self.catalog_prices[profile.output_product])
         return result

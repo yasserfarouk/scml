@@ -105,3 +105,28 @@ def test_idle_line_cost_charges_idle_lines():
     assert w.scores()[aid] == pytest.approx(expected)
     with pytest.raises(ValueError):
         _world(6, idle_line_cost=-1)
+
+
+def test_idle_line_cost_only_charges_middle_levels():
+    from scml.std.agents.nothing import StdDoNothingAgent
+
+    scores = []
+    for c in (0.0, 0.05):
+        random.seed(9)
+        np.random.seed(9)
+        cfg = SCML2024StdWorld.generate(
+            agent_types=[StdDoNothingAgent] * 6,
+            agent_processes=[0, 0, 1, 1, 2, 2],
+            n_processes=3,
+            n_steps=8,
+            random_agent_types=False,
+        )
+        w = SCML2024StdWorld(**cfg, idle_line_cost=c)
+        w.run()
+        scores.append({a: (w.agent_profiles[a].input_product, s) for a, s in w.scores().items()})
+    for aid, (inp, s0) in scores[0].items():
+        s1 = scores[1][aid][1]
+        if inp == 1:
+            assert s1 < s0
+        else:
+            assert s1 == pytest.approx(s0)
