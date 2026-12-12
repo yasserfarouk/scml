@@ -1,0 +1,381 @@
+"""
+A multi-agent (MARL) environment in which several agents of the same SCML world are controlled at once.
+
+The environment follows the PettingZoo ``ParallelEnv`` interface (dict in, dict out) without
+depending on PettingZoo. If PettingZoo is installed you can test it with
+``pettingzoo.test.parallel_api_test`` or wrap it with any PettingZoo/SuperSuit utility.
+
+Example:
+    Train or run two agents that are controlled together in the same world::
+
+        from scml.oneshot.agents import Placeholder
+        from scml.oneshot.context import ANACOneShotContext
+        from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotMAEnv
+
+        # one placeholder per controlled agent
+        context = ANACOneShotContext(placeholder_types=(Placeholder, Placeholder))
+        env = OneShotMAEnv(
+            action_managers=FlexibleActionManager(context),
+            observation_managers=FlexibleObservationManager(context),
+            context=context,
+        )
+        observations, infos = env.reset(seed=42)
+        while env.agents:
+            actions = {a: env.action_space(a).sample() for a in env.agents}
+            observations, rewards, terminations, truncations, infos = env.step(actions)
+"""
+
+from __future__ import annotations
+
+import copy
+import random
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from gymnasium import spaces
+from negmas.sao.common import SAOResponse
+
+from scml.oneshot.agents import Placeholder
+from scml.oneshot.context import BaseContext, FixedPartnerNumbersOneShotContext
+from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
+
+if TYPE_CHECKING:
+    from scml.oneshot.agent import OneShotAgent
+    from scml.oneshot.world import SCMLBaseWorld
+
+__all__ = ["OneShotMAEnv", "agent_key"]
+
+
+def agent_key(i: int) -> str:
+    """The key used by `OneShotMAEnv` for the `i`-th controlled agent (``agent_0``, ``agent_1``, ...)."""
+    return f"agent_{i}"
+
+
+def _per_agent(x: Any, n: int, name: str) -> list:
+    """Expands a single value to `n` values or checks that a sequence has `n` values."""
+    if isinstance(x, (list, tuple)):
+        if len(x) != n:
+            raise ValueError(f"{name} has {len(x)} values but the context controls {n} agents")
+        return list(x)
+    return [x] * n
+
+
+class OneShotMAEnv:
+    """
+    A PettingZoo-style parallel environment controlling several agents of one SCML world.
+
+    Each of the context's placeholder agents becomes one learning agent. All agents act
+    simultaneously: every call to `step` receives one action per agent, advances all
+    negotiations in the world by one negotiation step and returns per-agent observations,
+    rewards, terminations, truncations and infos (all dicts keyed by agent).
+
+    Args:
+        action_managers: One action manager for all agents or one per agent.
+        observation_managers: One observation manager for all agents or one per agent.
+                              They are copied: every agent gets its own copy, renewed on every `reset`,
+                              because observation managers may keep history (e.g. past offers).
+        reward_functions: One reward function for all agents or one per agent.
+        context: The context used to generate worlds. It must have one entry in `placeholder_types`
+                 for each controlled agent (e.g. ``ANACOneShotContext(placeholder_types=(Placeholder,) * 3)``).
+                 If `None`, a `FixedPartnerNumbersOneShotContext` with `n_agents` placeholders is used.
+        n_agents: Number of controlled agents. Only used if `context` is `None`.
+        agent_types: The types to put in place of the placeholders (default: the context's placeholder types).
+        agent_params: The parameters of these agent types.
+        extra_checks: If `True`, check that every generated world is valid for the context.
+        skip_after_negotiations: If `True`, simulation steps in which no controlled agent is negotiating
+                                 are run without returning to the caller (rewards are accumulated).
+        check_context: If `True`, check that the managers' contexts cover the environment's context.
+        render_mode: Not used. Kept for API compatibility.
+
+    Remarks:
+        - Agents are keyed ``agent_0``, ``agent_1``, ... in the order of the context's placeholders.
+          These keys are stable across episodes; the world ID of each agent (which changes with every
+          episode) is available as ``infos[agent]["agent_id"]``.
+        - An agent with no running negotiation while others still negotiate is *inactive*: its action
+          is ignored, it receives its last observation again and ``infos[agent]["active"]`` is `False`.
+        - All agents terminate together at the end of the simulation. `truncations` are always `False`.
+          After termination `agents` is empty (PettingZoo convention).
+        - Actions of agents negotiating with each other are delivered to both sides of the negotiation.
+        - Several RL-controlled agents can later be deployed in normal worlds with
+          `OneShotRLAgent` (see its documentation).
+    """
+
+    metadata = {"name": "scml_oneshot_marl_v0", "render_modes": []}
+
+    def __init__(
+        self,
+        action_managers: ActionManager | Sequence[ActionManager],
+        observation_managers: ObservationManager | Sequence[ObservationManager],
+        reward_functions: RewardFunction | Sequence[RewardFunction] | None = None,
+        context: BaseContext | None = None,
+        n_agents: int = 2,
+        agent_types: Sequence[type[OneShotAgent]] | None = None,
+        agent_params: Sequence[dict[str, Any] | None] | None = None,
+        extra_checks: bool = False,
+        skip_after_negotiations: bool = True,
+        check_context: bool = True,
+        render_mode=None,
+    ):
+        if context is None:
+            context = self._default_context(n_agents)
+        n = len(context.placeholder_types)
+        if n < 1:
+            raise ValueError("The context has no placeholder types: nothing to control")
+        if agent_types is None:
+            agent_types = context.placeholder_types
+        agent_types = tuple(agent_types)
+        if len(agent_types) != n:
+            raise ValueError(f"Got {len(agent_types)} agent types but the context has {n} placeholder types ({context.placeholder_types})")
+        if agent_params is None:
+            agent_params = tuple({} for _ in agent_types)
+        agent_params = tuple(p if p is not None else {} for p in agent_params)
+        if len(agent_params) != n:
+            raise ValueError(f"Got {len(agent_params)} agent params but the context has {n} placeholder types")
+        self._check_replaceable(context.placeholder_types, agent_types, agent_params)
+        if reward_functions is None:
+            reward_functions = DefaultRewardFunction()
+        self._context = context
+        self._agent_types = agent_types
+        self._agent_params = agent_params
+        self._action_managers: list[ActionManager] = _per_agent(action_managers, n, "action_managers")
+        # private copies so that no state is shared with the caller or between agents
+        self._obs_templates: list[ObservationManager] = [
+            self._fresh(o) for o in _per_agent(observation_managers, n, "observation_managers")
+        ]
+        self._obs_managers: list[ObservationManager] = [self._fresh(o) for o in self._obs_templates]
+        self._reward_functions: list[RewardFunction] = _per_agent(reward_functions, n, "reward_functions")
+        if check_context:
+            checked: set[int] = set()
+            for m in self._action_managers + self._obs_templates:
+                if id(m.context) in checked:
+                    continue
+                checked.add(id(m.context))
+                if not context.contains_context(m.context):
+                    raise ValueError(
+                        f"{type(m).__name__} is not compatible with the given context: some worlds"
+                        " that can be generated by this environment are not handled by it"
+                    )
+        self._extra_checks = extra_checks
+        self._skip_after_negotiations = skip_after_negotiations
+        self.render_mode = render_mode
+        self.possible_agents: list[str] = [agent_key(i) for i in range(n)]
+        self.agents: list[str] = []
+        self.action_spaces: dict[str, spaces.Space] = {
+            k: m.make_space() for k, m in zip(self.possible_agents, self._action_managers, strict=True)
+        }
+        self.observation_spaces: dict[str, spaces.Space] = {
+            k: m.make_space() for k, m in zip(self.possible_agents, self._obs_managers, strict=True)
+        }
+        self._world: SCMLBaseWorld = None  # type: ignore
+        self._agents: dict[str, OneShotAgent] = {}
+        self._last_obs: dict[str, np.ndarray] = {}
+
+    @staticmethod
+    def _default_context(n_agents: int) -> BaseContext:
+        return FixedPartnerNumbersOneShotContext(placeholder_types=(Placeholder,) * n_agents)  # type: ignore[call-arg]
+
+    @staticmethod
+    def _check_replaceable(placeholders: Sequence[type], agent_types: Sequence[type], agent_params: Sequence[dict[str, Any]]) -> None:
+        """Checks that the context can put each of the given types (with its params) in place of a placeholder.
+
+        Remarks:
+            Worlds are generated by replacing agents *by type* (`SCMLBaseWorld.replace_agents`), so all
+            placeholders of the same type get the same new type and the same parameters. Use distinct
+            placeholder types (e.g. subclasses of `Placeholder`) to give agents different types or parameters.
+        """
+        seen: dict[type, tuple[type, dict[str, Any]]] = {}
+        for placeholder, t, p in zip(placeholders, agent_types, agent_params, strict=True):
+            if placeholder not in seen:
+                seen[placeholder] = (t, p)
+                continue
+            if seen[placeholder][0] is not t or seen[placeholder][1] != p:
+                raise ValueError(
+                    f"Placeholders of the same type ({placeholder.__name__}) must all be replaced by the same agent type"
+                    " with the same parameters because worlds are generated by replacing agents by type. Use a distinct"
+                    " placeholder type (e.g. a subclass of Placeholder) for each different agent type/parameters"
+                )
+
+    def _match_agents(self, agents: Sequence[OneShotAgent]) -> list[OneShotAgent]:
+        """Orders the generated agents so that the i-th one replaced the i-th placeholder.
+
+        Remarks:
+            `BaseContext.generate` returns the agents in world order. Agent ``i`` must have type ``agent_types[i]``
+            and, if the context has `placeholder_levels`, be on level ``placeholder_levels[i]``.
+        """
+        levels = getattr(self._context, "placeholder_levels", None)
+        if levels is not None and len(levels) != len(self._agent_types):
+            levels = None
+        profiles = self._world.agent_profiles
+        remaining = list(agents)
+        ordered = []
+        for i, t in enumerate(self._agent_types):
+            for a in remaining:
+                if type(a) is not t:
+                    continue
+                if levels is not None and levels[i] >= 0 and profiles[a.id].input_product != levels[i]:
+                    continue
+                break
+            else:
+                raise RuntimeError(f"Cannot find a generated agent of type {t.__name__} for {agent_key(i)} in {[_.id for _ in agents]}")
+            remaining.remove(a)
+            ordered.append(a)
+        return ordered
+
+    @staticmethod
+    def _fresh(manager: ObservationManager) -> ObservationManager:
+        """A copy of the manager (sharing its context) with its own internal state."""
+        return copy.deepcopy(manager, memo={id(manager.context): manager.context})
+
+    # ---------------------------------------------------------------------------------
+    # PettingZoo ParallelEnv API
+    # ---------------------------------------------------------------------------------
+
+    @property
+    def num_agents(self) -> int:
+        return len(self.agents)
+
+    @property
+    def max_num_agents(self) -> int:
+        return len(self.possible_agents)
+
+    def observation_space(self, agent: str) -> spaces.Space:
+        return self.observation_spaces[agent]
+
+    def action_space(self, agent: str) -> spaces.Space:
+        return self.action_spaces[agent]
+
+    @property
+    def unwrapped(self) -> OneShotMAEnv:
+        return self
+
+    @property
+    def world(self) -> SCMLBaseWorld:
+        """The world of the current episode."""
+        return self._world
+
+    @property
+    def controlled_agents(self) -> dict[str, OneShotAgent]:
+        """Maps each agent key (``agent_0``, ...) to the world agent it controls in the current episode."""
+        return self._agents
+
+    def observation_manager(self, agent: str) -> ObservationManager:
+        """The observation manager used for the given agent in the current episode."""
+        return self._obs_managers[self.possible_agents.index(agent)]
+
+    def action_manager(self, agent: str) -> ActionManager:
+        """The action manager used for the given agent."""
+        return self._action_managers[self.possible_agents.index(agent)]
+
+    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+        _ = options
+        if seed is not None:
+            random.seed(seed)
+            np.random.seed(seed % (2**32))
+            for i, k in enumerate(self.possible_agents):
+                self.action_spaces[k].seed((seed + i) % (2**32))
+                self.observation_spaces[k].seed((seed + i) % (2**32))
+        self._world, agents = self._context.generate(types=self._agent_types, params=self._agent_params)
+        if len(agents) != len(self.possible_agents):
+            raise RuntimeError(f"The context generated {len(agents)} controlled agents instead of {len(self.possible_agents)}")
+        if self._extra_checks:
+            assert self._context.is_valid_world(self._world, types=self._agent_types)  # type: ignore[call-arg]
+        self._agents = dict(zip(self.possible_agents, self._match_agents(agents), strict=True))
+        self._obs_managers = [self._fresh(o) for o in self._obs_templates]
+        self.agents = list(self.possible_agents)
+        self._world.step_with({}, init=True)
+        observations = {}
+        for k, m in zip(self.possible_agents, self._obs_managers, strict=True):
+            observations[k] = m.make_first_observation(self._agents[k].awi)
+        self._last_obs = dict(observations)
+        return observations, self._infos()
+
+    def step(
+        self, actions: dict[str, np.ndarray]
+    ) -> tuple[
+        dict[str, np.ndarray],
+        dict[str, float],
+        dict[str, bool],
+        dict[str, bool],
+        dict[str, dict],
+    ]:
+        if not self.agents:
+            raise RuntimeError("step() called on a finished episode. Call reset() first")
+        unknown = set(actions.keys()) - set(self.agents)
+        if unknown:
+            raise ValueError(f"Actions given for unknown agents {unknown}. Known agents are {self.agents}")
+        decoded: dict[str, dict[str, SAOResponse]] = {}
+        for i, k in enumerate(self.possible_agents):
+            awi = self._agents[k].awi
+            if not awi.current_states:
+                continue
+            if k not in actions:
+                raise ValueError(f"No action given for {k} which is negotiating")
+            decoded[k] = self._action_managers[i].decode(awi, np.asarray(actions[k]))
+        rewards = dict.fromkeys(self.possible_agents, 0.0)
+        terminated = self._step_world(decoded, rewards)
+        while self._skip_after_negotiations and not terminated and not any(a.awi.current_states for a in self._agents.values()):
+            terminated = self._step_world({}, rewards)
+        observations = {}
+        for i, k in enumerate(self.possible_agents):
+            awi = self._agents[k].awi
+            if awi.current_states:
+                self._last_obs[k] = self._obs_managers[i].encode(awi)
+            observations[k] = self._last_obs[k]
+        infos = self._infos()
+        terminations = dict.fromkeys(self.possible_agents, terminated)
+        truncations = dict.fromkeys(self.possible_agents, False)
+        if terminated:
+            self.agents = []
+        return observations, rewards, terminations, truncations, infos
+
+    def render(self):
+        return None
+
+    def close(self):
+        pass
+
+    def state(self) -> np.ndarray:
+        """A global state: the concatenation of all agents' latest observations."""
+        return np.concatenate([np.asarray(self._last_obs[k]).flatten() for k in self.possible_agents])
+
+    # ---------------------------------------------------------------------------------
+    # Helpers
+    # ---------------------------------------------------------------------------------
+
+    def _infos(self) -> dict[str, dict]:
+        return {
+            k: {"agent_id": a.id, "level": a.awi.level, "step": self._world.current_step, "active": bool(a.awi.current_states)}
+            for k, a in self._agents.items()
+        }
+
+    def _neg_actions(self, decoded: dict[str, dict[str, SAOResponse]]) -> dict[str, dict[str, SAOResponse]]:
+        """Maps mechanism IDs to the responses of all controlled negotiators in it.
+
+        Remarks:
+            Unlike `SCMLBaseWorld.step_with`, actions of two controlled agents negotiating with each
+            other are both kept (they share the mechanism ID).
+        """
+        neg_actions: dict[str, dict[str, SAOResponse]] = {}
+        for k, responses in decoded.items():
+            agent = self._agents[k]
+            details = agent.awi.current_negotiation_details
+            for partner, neg in (details["buy"] | details["sell"]).items():
+                response = responses.get(partner, None)
+                if response is None:
+                    continue
+                mine = [_ for _ in neg.nmi._mechanism.negotiators if _.owner and _.owner.id == agent.id]
+                assert len(mine) == 1, f"{agent.id} has {len(mine)} negotiators with {partner}"
+                neg_actions.setdefault(neg.nmi.mechanism_id, {})[mine[0].id] = response
+        return neg_actions
+
+    def _step_world(self, decoded: dict[str, dict[str, SAOResponse]], rewards: dict[str, float]) -> bool:
+        """Runs one negotiation step, adds rewards to `rewards` and returns whether the episode terminated."""
+        world = self._world
+        before = {k: self._reward_functions[i].before_action(self._agents[k].awi) for i, k in enumerate(self.possible_agents)}
+        terminated = not world.step(n_neg_steps=1, neg_actions=self._neg_actions(decoded))
+        for i, k in enumerate(self.possible_agents):
+            rewards[k] += float(self._reward_functions[i](self._agents[k].awi, decoded.get(k, {}), before[k]))
+        return bool(terminated)
