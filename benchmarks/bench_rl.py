@@ -1,0 +1,248 @@
+"""Benchmark the SCML RL environments.
+
+Runs each environment with random actions for a fixed number of episodes and
+reports environment steps per second, reset time and episode time. If
+stable-baselines3 is installed, also times a short training run.
+
+It can also record a trace (hashes of every observation, reward and
+termination flag for fixed seeds and action sequences) and compare it with a
+previously recorded one, to check that an optimisation does not change what
+the agent observes or the rewards it gets.
+
+Usage:
+    uv run python benchmarks/bench_rl.py                      # benchmark
+    uv run python benchmarks/bench_rl.py --profile oneshot    # cProfile one env
+    uv run python benchmarks/bench_rl.py --trace-out t.json   # record a trace
+    uv run python benchmarks/bench_rl.py --trace-check t.json # compare a trace
+"""
+
+from __future__ import annotations
+
+import argparse
+import cProfile
+import hashlib
+import json
+import pstats
+import random
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+
+from scml.oneshot.context import ANACOneShotContext, FixedPartnerNumbersOneShotContext, SupplierContext
+from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.env import OneShotEnv
+from scml.oneshot.rl.observation import FlexibleObservationManager
+from scml.std.agents.nothing import StdPlaceholder
+from scml.std.context import FixedPartnerNumbersStdContext
+from scml.std.rl.env import StdEnv
+
+
+@dataclass
+class EnvSpec:
+    name: str
+    make: Callable[[], OneShotEnv]
+
+
+def _oneshot(context_type, continuous=False, extra_checks=True):
+    def make():
+        context = context_type()
+        return OneShotEnv(
+            action_manager=FlexibleActionManager(context=context, continuous=continuous),
+            observation_manager=FlexibleObservationManager(context=context, continuous=continuous),
+            context=context,
+            extra_checks=extra_checks,
+        )
+
+    return make
+
+
+def _std(context_type=FixedPartnerNumbersStdContext, continuous=False):
+    def make():
+        context = context_type()
+        kwargs = {
+            "action_manager": FlexibleActionManager(context=context, continuous=continuous),
+            "observation_manager": FlexibleObservationManager(context=context, continuous=continuous),
+            "context": context,
+            # extra_checks would fail: the context checks for the OneShot Placeholder type
+            "extra_checks": False,
+        }
+        try:
+            return StdEnv(**kwargs)
+        except AttributeError:
+            # StdEnv in scml <= 0.8.4 passes its arguments to OneShotEnv in the wrong order
+            return OneShotEnv(**kwargs, agent_type=StdPlaceholder)
+
+    return make
+
+
+ENVS = {
+    "oneshot": EnvSpec("OneShotEnv/FixedPartnerNumbersOneShot", _oneshot(FixedPartnerNumbersOneShotContext)),
+    "oneshot-cont": EnvSpec("OneShotEnv/FixedPartnerNumbersOneShot (continuous)", _oneshot(FixedPartnerNumbersOneShotContext, True)),
+    "oneshot-anac": EnvSpec("OneShotEnv/ANACOneShot", _oneshot(ANACOneShotContext)),
+    "oneshot-supplier": EnvSpec("OneShotEnv/Supplier", _oneshot(SupplierContext)),
+    "std": EnvSpec("StdEnv/FixedPartnerNumbersStd", _std()),
+}
+
+
+def run_episodes(env: OneShotEnv, n_episodes: int, seed: int, max_steps: int | None = None, record=None):
+    """Runs episodes with random actions. Returns (n_steps, reset_times, episode_times)."""
+    rng = np.random.default_rng(seed)
+    n_steps, reset_times, episode_times = 0, [], []
+    for ep in range(n_episodes):
+        t0 = time.perf_counter()
+        obs, _ = env.reset(seed=seed + ep)
+        t1 = time.perf_counter()
+        reset_times.append(t1 - t0)
+        if record is not None:
+            record.append(("reset", _h(obs)))
+        terminated = truncated = False
+        k = 0
+        while not (terminated or truncated):
+            action = _sample(env.action_space, rng)
+            obs, reward, terminated, truncated, _ = env.step(action)
+            n_steps += 1
+            k += 1
+            if record is not None:
+                record.append((_h(obs), repr(float(reward)), bool(terminated)))
+            if max_steps is not None and k >= max_steps:
+                break
+        if record is not None:
+            record.append(("end", _world_fingerprint(env)))
+        episode_times.append(time.perf_counter() - t0)
+    return n_steps, reset_times, episode_times
+
+
+def _sample(space, rng: np.random.Generator):
+    # independent of the env's own space RNG so that actions are identical across versions
+    if hasattr(space, "nvec"):
+        return (rng.random(space.nvec.shape) * space.nvec).astype(np.int64)
+    return rng.random(space.shape).astype(np.float32)
+
+
+def _h(obs) -> str:
+    a = np.asarray(obs)
+    return hashlib.sha1(a.dtype.str.encode() + a.tobytes()).hexdigest()[:16]
+
+
+def _world_fingerprint(env: OneShotEnv) -> str:
+    """Hash of the scores and all signed contracts of the env's current world."""
+    w = env._world
+    keys = ("seller_name", "buyer_name", "quantity", "unit_price", "delivery_time", "product", "signed_at", "concluded_at")
+    contracts = sorted(repr(tuple(str(c.get(k)) for k in keys)) for c in w.saved_contracts)
+    scores = sorted((k, repr(v)) for k, v in w.scores().items())
+    return hashlib.sha1(repr((scores, contracts, w.current_step)).encode()).hexdigest()
+
+
+def bench(keys, n_episodes, seed, max_steps):
+    print(f"{'env':55s} {'steps/s':>9s} {'reset ms':>9s} {'episode s':>10s} {'steps/ep':>9s}")
+    results = {}
+    for key in keys:
+        spec = ENVS[key]
+        env = spec.make()
+        # warm-up (imports, caches)
+        run_episodes(env, 1, seed + 1000, max_steps=5)
+        t0 = time.perf_counter()
+        n, resets, eps = run_episodes(env, n_episodes, seed, max_steps=max_steps)
+        total = time.perf_counter() - t0
+        stepping = total - sum(resets)
+        res = {
+            "steps_per_s": n / stepping,
+            "reset_ms": 1000 * float(np.mean(resets)),
+            "episode_s": float(np.mean(eps)),
+            "steps_per_episode": n / n_episodes,
+        }
+        results[key] = res
+        print(f"{spec.name:55s} {res['steps_per_s']:9.1f} {res['reset_ms']:9.1f} {res['episode_s']:10.3f} {res['steps_per_episode']:9.1f}")
+        sys.stdout.flush()
+    return results
+
+
+def bench_sb3(timesteps: int, seed: int):
+    try:
+        from stable_baselines3 import A2C
+    except ImportError:
+        print("stable-baselines3 not installed: skipping training benchmark")
+        return None
+    env = ENVS["oneshot"].make()
+    model = A2C("MlpPolicy", env, verbose=0, seed=seed)
+    t0 = time.perf_counter()
+    model.learn(total_timesteps=timesteps)
+    dt = time.perf_counter() - t0
+    print(f"SB3 A2C training: {timesteps} timesteps in {dt:.2f}s ({timesteps / dt:.1f} steps/s)")
+    return dt
+
+
+def trace(keys, n_episodes, seed, max_steps):
+    out = {}
+    for key in keys:
+        env = ENVS[key].make()
+        rec: list = []
+        random.seed(seed)
+        np.random.seed(seed)
+        run_episodes(env, n_episodes, seed, max_steps=max_steps, record=rec)
+        out[key] = rec
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--envs", nargs="*", default=list(ENVS), choices=list(ENVS))
+    parser.add_argument("--episodes", type=int, default=5)
+    parser.add_argument("--seed", type=int, default=1234)
+    parser.add_argument("--max-steps", type=int, default=300, help="cap on env steps per episode (0: run episodes to the end)")
+    parser.add_argument("--sb3-steps", type=int, default=2000, help="0 to skip the SB3 training benchmark")
+    parser.add_argument("--profile", choices=list(ENVS), help="cProfile this env instead of benchmarking")
+    parser.add_argument("--profile-out", default=None, help="save the cProfile stats to this file")
+    parser.add_argument("--trace-out", help="record a trace of observations/rewards to this json file")
+    parser.add_argument("--trace-check", help="compare against a trace recorded with --trace-out")
+    parser.add_argument("--json", help="write the benchmark results to this json file")
+    args = parser.parse_args()
+    max_steps = args.max_steps or None
+
+    if args.trace_out or args.trace_check:
+        t = trace(args.envs, args.episodes, args.seed, max_steps)
+        if args.trace_out:
+            with open(args.trace_out, "w") as f:
+                json.dump(t, f)
+            print(f"Trace written to {args.trace_out}: " + ", ".join(f"{k}={len(v)} records" for k, v in t.items()))
+        if args.trace_check:
+            with open(args.trace_check) as f:
+                ref = json.load(f)
+            ok = True
+            for k, v in t.items():
+                r = [tuple(_) if isinstance(_, list) else _ for _ in ref.get(k, [])]
+                v = [tuple(_) for _ in v]
+                if r != v:
+                    ok = False
+                    i = next((i for i, (a, b) in enumerate(zip(r, v, strict=False)) if a != b), min(len(r), len(v)))
+                    print(f"MISMATCH {k}: first difference at record {i} (ref {len(r)} records, now {len(v)})")
+                else:
+                    print(f"OK {k}: {len(v)} records identical")
+            sys.exit(0 if ok else 1)
+        return
+
+    if args.profile:
+        env = ENVS[args.profile].make()
+        run_episodes(env, 1, args.seed + 1000, max_steps=5)
+        prof = cProfile.Profile()
+        prof.enable()
+        run_episodes(env, args.episodes, args.seed, max_steps=max_steps)
+        prof.disable()
+        if args.profile_out:
+            prof.dump_stats(args.profile_out)
+        pstats.Stats(prof).sort_stats("cumulative").print_stats(45)
+        return
+
+    results = bench(args.envs, args.episodes, args.seed, max_steps)
+    if args.sb3_steps:
+        results["sb3_a2c_s"] = bench_sb3(args.sb3_steps, args.seed)
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(results, f, indent=2)
+
+
+if __name__ == "__main__":
+    main()
