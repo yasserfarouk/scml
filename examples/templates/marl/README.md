@@ -16,8 +16,9 @@ So the template:
 3. **evaluates** it as the competition does: one factory in normal 2027 worlds, against built-in agents,
    against past winners, and by its exploitability (how much a best response trained against it gains).
 
-In 2027 every negotiation has a single unit price, so the policy only decides quantities (the price-free
-observation and action managers of `scml.oneshot.rl.price_free`).
+In 2027 OneShot, only the quantity of an offer is open. The delivery day is always the current day, and the
+unit price is fixed too: it is the product's trading price, rounded, set when the negotiation is created. So the
+policy only decides quantities (the price-free observation and action managers of `scml.oneshot.rl.price_free`).
 
 ## Files
 
