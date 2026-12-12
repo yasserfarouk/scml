@@ -468,9 +468,10 @@ def deployment_context(context: BaseContext) -> BaseContext:
     deploy = attrs.evolve(context, **changes)
     # contexts derive world_type/world_params from the year on construction: keep the original ones
     # (e.g. the single-price world type set by make_single_price_context)
-    for name in ("world_type", "world_params"):
-        if hasattr(context, name):
-            object.__setattr__(deploy, name, getattr(context, name))
+    if hasattr(context, "world_type"):
+        object.__setattr__(deploy, "world_type", context.world_type)
+    if hasattr(context, "world_params"):
+        object.__setattr__(deploy, "world_params", dict(context.world_params))
     return deploy
 
 
