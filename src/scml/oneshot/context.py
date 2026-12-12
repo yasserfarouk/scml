@@ -26,6 +26,8 @@ from scml.oneshot.world import (
     SCML2022OneShotWorld,
     SCML2023OneShotWorld,
     SCML2024OneShotWorld,
+    SCML2025OneShotWorld,
+    SCML2026OneShotWorld,
     SCML2027OneShotWorld,
     SCMLBaseWorld,
     get_n_agents_per_process,
@@ -1932,6 +1934,8 @@ class ANACContext(GeneralContext):
             "world_type",
             {
                 2027: SCML2027OneShotWorld,
+                2026: SCML2026OneShotWorld,
+                2025: SCML2025OneShotWorld,
                 2024: SCML2024OneShotWorld,
                 2023: SCML2023OneShotWorld,
                 2022: SCML2022OneShotWorld,
@@ -1955,6 +1959,8 @@ class LimitedPartnerNumbersOneShotContext(LimitedPartnerNumbersContext):
             "world_type",
             {
                 2027: SCML2027OneShotWorld,
+                2026: SCML2026OneShotWorld,
+                2025: SCML2025OneShotWorld,
                 2024: SCML2024OneShotWorld,
                 2023: SCML2023OneShotWorld,
                 2022: SCML2022OneShotWorld,
@@ -1974,6 +1980,8 @@ class ANACOneShotContext(ANACContext):
             "world_type",
             {
                 2027: SCML2027OneShotWorld,
+                2026: SCML2026OneShotWorld,
+                2025: SCML2025OneShotWorld,
                 2024: SCML2024OneShotWorld,
                 2023: SCML2023OneShotWorld,
                 2022: SCML2022OneShotWorld,
