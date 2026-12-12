@@ -20,8 +20,29 @@ from scml.oneshot.world import (
 )
 from scml.utils import anac2027_oneshot
 
-# agent id -> [model calls, ran its model (not the fallback)]; module level because worlds deep-copy agent params
-RECORD: dict[str, list] = defaultdict(lambda: [0, False])
+# (world name, agent id) -> [model calls, ran its model (not the fallback)]; module level because worlds deep-copy
+# agent params
+RECORD: dict[tuple[str, str], list] = defaultdict(lambda: [0, False])
+
+
+def _key(agent) -> tuple[str, str]:
+    return (agent.awi._world.name, agent.id)
+
+
+class BareRecordingRLAgent(OneShotRLAgent):
+    """A bare `OneShotRLAgent` (no managers given: the single-price defaults are used) with a recording zero policy."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["models"] = [self._policy]
+        super().__init__(*args, **kwargs)
+
+    def _policy(self, obs):
+        RECORD[_key(self)][0] += 1
+        return np.zeros(self._action_managers[self._valid_index].make_space().shape, dtype=int)
+
+    def init(self):
+        super().init()
+        RECORD[_key(self)][1] = not self.has_no_valid_model()
 
 
 class Recording2027RLAgent(OneShotRLAgent):
@@ -36,12 +57,12 @@ class Recording2027RLAgent(OneShotRLAgent):
         super().__init__(*args, **kwargs)
 
     def _policy(self, obs):
-        RECORD[self.id][0] += 1
+        RECORD[_key(self)][0] += 1
         return np.zeros(self._am.make_space().shape, dtype=int)
 
     def init(self):
         super().init()
-        RECORD[self.id][1] = not self.has_no_valid_model()
+        RECORD[_key(self)][1] = not self.has_no_valid_model()
 
 
 def test_isinfloat_list_inside_a_range():
@@ -69,27 +90,31 @@ def test_2027_context_accepts_the_worlds_of_the_2027_world_generator(seed):
     assert ANACOneShotContext(year=2027).is_valid_world(world, raise_on_failure=True)
 
 
+@pytest.mark.parametrize("atype", [Recording2027RLAgent, BareRecordingRLAgent])
 @pytest.mark.parametrize("n_steps", [10, 30])
-def test_default_single_price_managers_run_the_model_in_generated_2027_worlds(n_steps):
+def test_default_single_price_managers_run_the_model_in_generated_2027_worlds(n_steps, atype):
     RECORD.clear()
+    names = set()
     for seed in range(3):
         random.seed(seed)
         np.random.seed(seed)
         world = SCML2027OneShotWorld(
-            **SCML2027OneShotWorld.generate([GreedyOneShotAgent, Recording2027RLAgent], n_steps=n_steps),
+            **SCML2027OneShotWorld.generate([GreedyOneShotAgent, atype], n_steps=n_steps),
             ignore_agent_exceptions=False,
         )
         world.run()
-    assert RECORD, "no RL agent was created"
+        names.add(world.name)
+    assert {w for w, _ in RECORD} == names, "some world had no RL agent"
     for aid, (calls, valid) in RECORD.items():
         assert valid, f"{aid} fell back"
         assert calls > 0, f"{aid} never called its model"
 
 
-def test_default_single_price_managers_run_the_model_in_an_anac2027_tournament(tmp_path):
+@pytest.mark.parametrize("atype", [Recording2027RLAgent, BareRecordingRLAgent])
+def test_default_single_price_managers_run_the_model_in_an_anac2027_tournament(tmp_path, atype):
     RECORD.clear()
-    anac2027_oneshot(
-        competitors=[Recording2027RLAgent, GreedyOneShotAgent],
+    results = anac2027_oneshot(
+        competitors=[atype, GreedyOneShotAgent],
         n_configs=2,
         max_worlds_per_config=2,
         n_steps=10,
@@ -98,7 +123,9 @@ def test_default_single_price_managers_run_the_model_in_an_anac2027_tournament(t
         compact=True,
         verbose=False,
     )
-    assert RECORD, "the RL agent did not take part in any world"
+    n_worlds = len(results.scores["world"].unique())
+    assert n_worlds > 0
+    assert len({w for w, _ in RECORD}) == n_worlds, "the RL agent is missing from some world"
     for aid, (calls, valid) in RECORD.items():
         assert valid, f"{aid} fell back"
         assert calls > 0, f"{aid} never called its model"
