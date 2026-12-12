@@ -111,3 +111,4 @@ scratch/min_stats_g.csv
 ./build
 build/*
 PLAN.md
+analysis/
