@@ -467,3 +467,15 @@ def test_deployment_timing_trains_with_sb3():
         algorithm_params={"n_steps": 64, "batch_size": 64},
     )
     assert evaluate_single_factory({"rl": rl_agent_params(model)}, n_worlds=1, n_steps=5)["rl"]["fallbacks"] == 0
+
+
+@pytest.mark.parametrize("trained,deployed", [(2024, 2027), (2027, 2024)])
+def test_deployment_context_rejects_worlds_with_other_rules(trained, deployed):
+    """A policy trained under one year's rules falls back (instead of misreading observations) in another's worlds."""
+    training = make_marl_context(1, year=trained)
+    policy = CountingPolicy(make_action_manager(training).make_space())
+    params = rl_agent_params(policy, context=training)
+    world_context = make_marl_context(1, year=deployed, n_steps=5, placeholder_types=(OneShotRLAgent,))
+    world, agents = world_context.generate(types=(OneShotRLAgent,), params=(params,))
+    world.step()
+    assert agents[0].has_no_valid_model()
