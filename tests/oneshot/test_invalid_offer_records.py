@@ -77,3 +77,72 @@ def test_no_records_without_invalid_offers():
     w = SCML2024OneShotWorld(**SCML2024OneShotWorld.generate([EqualDistOneShotAgent], n_steps=4))
     w.run()
     assert sum(len(v) for v in w.invalid_offers.values()) == 0
+
+
+def _mechanism(recording: bool):
+    from negmas import make_issue
+    from negmas.sao import SAOMechanism, SAONegotiator
+
+    from scml.oneshot.world import _recording_safe_counter
+
+    class _Silent(SAONegotiator):
+        def propose(self, state, dest=None):
+            return None
+
+        def respond(self, state, source=None):
+            return ResponseType.REJECT_OFFER
+
+    issues = [make_issue((1, 10), "quantity"), make_issue((5, 5), "time"), make_issue((15, 15), "unit_price")]
+    m = SAOMechanism(issues=issues, n_steps=20, check_offers=True, enforce_issue_types=True, cast_offers=True, end_on_no_response=True)
+    neg = _Silent()
+    m.add(neg)
+    if recording:
+        import types
+
+        m._scml_invalid_offers = []
+        m._safe_counter = types.MethodType(_recording_safe_counter, m)
+    return m, neg
+
+
+OFFERS = [
+    (3, 5, 15),  # valid
+    (10, 5, 15),  # valid, quantity at the bound
+    (3, 5, 16),  # price above the single price
+    (3, 5, 14),  # price below
+    (0, 5, 15),  # quantity below range
+    (11, 5, 15),  # quantity above range
+    (3, 4, 15),  # wrong time
+    (3, 6, 15),  # wrong time
+    (3.0, 5.0, 15.0),  # floats of valid values
+    (3.5, 5, 15),  # non-integer quantity inside the range
+    (3, 5, 15.5),  # non-integer price outside the single value
+    ("3", 5, 15),  # wrong type
+    (3, 5),  # too short
+    (3, 5, 15, 1),  # too long
+    None,  # no offer
+]
+
+
+@pytest.mark.parametrize("offer", OFFERS, ids=[repr(o) for o in OFFERS])
+@pytest.mark.parametrize("response", [ResponseType.REJECT_OFFER, ResponseType.ACCEPT_OFFER, ResponseType.END_NEGOTIATION])
+def test_recorder_matches_negmas_offer_checks(offer, response):
+    """The recorder re-implements NegMAS' offer checks: both must make the same decision for every offer."""
+    from collections import defaultdict
+
+    from negmas import SAOResponse
+
+    def drive(recording):
+        m, neg = _mechanism(recording)
+        given = SAOResponse(response, offer)
+        try:
+            out = m._safe_counter(neg, m._current_state, defaultdict(float), {neg.id: given}, defaultdict(list), None)
+        except Exception as e:  # noqa: BLE001
+            return ("raised", type(e).__name__), m
+        resp, flag = out
+        return (resp.response if resp else None, None if resp is None or resp.outcome is None else tuple(resp.outcome), flag), m
+
+    plain, _ = drive(False)
+    recorded, m = drive(True)
+    assert recorded == plain, f"{offer=}: NegMAS {plain} vs recorder {recorded}"
+    discarded = plain[0] != "raised" and offer is not None and plain[1] is None
+    assert bool(m._scml_invalid_offers) == discarded
