@@ -14,6 +14,45 @@ What the environments already do
   scores, observations or rewards; it made a step about five times cheaper.
   Pass ``saved_details_level`` in the context's ``world_params`` if you do want
   these tables.
+- Negotiators are called synchronously (``sync_calls``, see below).
+
+Synchronous negotiator calls (``sync_calls``)
+---------------------------------------------
+
+By default, negmas runs every call to a negotiator (proposing an offer or
+responding to one) in a thread pool so that it can stop a call that exceeds
+its per-call time limit. This protects tournaments from slow or hanging
+agents but the thread hop is a large part of the cost of a negotiation round.
+
+The RL environments (``OneShotEnv``, ``StdEnv``, ``OneShotMAEnv`` and
+``StdMAEnv``) make the worlds they generate call negotiators directly
+(negmas's ``sync_calls=True``). The partner agents in a training context are
+trusted (built-in agents and the learner itself), so the per-call time limit
+is not needed. The responses are the same either way: observations, rewards,
+contracts and scores are identical for the same seeds and actions. Only the
+per-call time limit is no longer enforced; the time limits of the negotiation
+and of the world still apply.
+
+Turn it off if your training context contains partner agents that may be
+slow or never return (a hanging call would then block training instead of
+timing out):
+
+.. code:: python
+
+    env = OneShotEnv(
+        action_manager=FlexibleActionManager(context=context),
+        observation_manager=FlexibleObservationManager(context=context),
+        context=context,
+        sync_calls=False,
+    )
+
+A ``sync_calls`` value given in the context's ``world_params`` (directly, or
+for ``negmas.sao.SAOMechanism`` under ``mechanisms``) always takes precedence
+over the environment's option. The environment only changes the worlds it
+generates: the context, the worlds' own defaults and tournaments are not
+changed, and trained agents deployed in normal worlds (``OneShotRLAgent``,
+``StdRLAgent``) run with whatever the world uses (per-call time limits are
+enforced in tournaments).
 
 Run several environments in parallel
 ------------------------------------
