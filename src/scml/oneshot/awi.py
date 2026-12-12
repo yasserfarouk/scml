@@ -111,6 +111,10 @@ class OneShotAWI(AgentWorldInterface):
             `publish_exogenous_summary` is set in
             the world.
           - **is_perishable**: Are all products perishable?
+          - **idle_line_cost**: Daily cost of an idle production line as a fraction of the catalog price of the
+            output product (0.0 in OneShot and before SCML 2027 Std).
+          - **current_idle_line_cost**: Money this factory pays per idle line per day (0.0 unless it is a
+            middle-level factory in a world with an idle line cost).
 
         B. Other Agents' Information:
           - **reports_of_agent**: Gives all past financial reports of a given agent.
@@ -557,6 +561,18 @@ class OneShotAWI(AgentWorldInterface):
         if unit_price is None:
             raise ValueError("Must pass unit price to the penalty multiplier if the scale does not start with n, t or c")
         return unit_price
+
+    @property
+    def idle_line_cost(self) -> float:
+        """Daily cost of an idle line as a fraction of the output's catalog price (0.0 if the world has none)."""
+        return getattr(self._world, "idle_line_cost", 0.0)
+
+    @property
+    def current_idle_line_cost(self) -> float:
+        """Money this factory pays per idle line per day. Only middle-level factories are charged."""
+        if not self.is_middle_level:
+            return 0.0
+        return self.idle_line_cost * float(self.catalog_prices[self.my_output_product])
 
     @property
     def is_perishable(self) -> bool:

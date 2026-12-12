@@ -7,8 +7,9 @@ import random
 import numpy as np
 import pytest
 
+from scml.oneshot.common import is_system_agent
 from scml.oneshot.context import rule_group, world_type_matches
-from scml.std.agents import GreedyStdAgent
+from scml.std.agents import GreedyStdAgent, StdDoNothingAgent
 from scml.std.context import ANACStdContext
 from scml.std.world import (
     SCML2027_STD_GENERATE_RULES,
@@ -131,3 +132,47 @@ def test_2027_std_context_worlds_have_only_greedy_background():
     }
     assert background == {"GreedyStdAgent"}
     assert context.is_valid_world(world, agent_ids=tuple(mine))
+
+
+def _factories(world):
+    return [a for a in world.agents.values() if a.id in world.agent_profiles and not is_system_agent(a.id)]
+
+
+@pytest.mark.parametrize("cls,expected", [(SCML2024StdWorld, 0.0), (SCML2027StdWorld, 0.2)])
+def test_agents_read_the_idle_line_cost_from_their_awi(cls, expected):
+    _seed()
+    world = cls(**cls.generate(agent_types=[GreedyStdAgent], n_steps=5, n_processes=3))
+    seen_middle = False
+    for agent in _factories(world):
+        awi = agent.awi
+        assert awi.idle_line_cost == pytest.approx(expected)
+        if awi.is_middle_level:
+            seen_middle = True
+            assert awi.current_idle_line_cost == pytest.approx(expected * float(awi.catalog_prices[awi.my_output_product]))
+        else:
+            assert awi.current_idle_line_cost == 0.0
+    assert seen_middle
+
+
+def test_current_idle_line_cost_is_what_a_do_nothing_middle_factory_pays():
+    _seed(1)
+    world = SCML2027StdWorld(**SCML2027StdWorld.generate(agent_types=[StdDoNothingAgent], n_steps=4, n_processes=3))
+    middle = [a for a in _factories(world) if a.awi.is_middle_level]
+    assert middle
+    before = {a.id: a.awi.current_balance for a in middle}
+    world.step()
+    for a in middle:
+        expected = a.awi.current_idle_line_cost * a.awi.n_lines
+        assert expected > 0
+        assert before[a.id] - a.awi.current_balance == pytest.approx(expected)
+
+
+def test_oneshot_agents_see_no_idle_line_cost():
+    from scml.oneshot.agents import GreedyOneShotAgent
+    from scml.oneshot.world import SCML2024OneShotWorld
+
+    _seed()
+    world = SCML2024OneShotWorld(**SCML2024OneShotWorld.generate(agent_types=[GreedyOneShotAgent], n_steps=3, n_processes=3))
+    for agent in _factories(world):
+        assert agent.awi.idle_line_cost == 0.0
+        assert agent.awi.current_idle_line_cost == 0.0
