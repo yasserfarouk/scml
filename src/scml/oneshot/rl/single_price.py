@@ -93,6 +93,8 @@ def is_single_price_context(context: BaseContext) -> bool:
 
     Remarks:
         - Decided from the world type and the context's ``world_params`` only (no world is generated).
+        - Once ``SCML2027OneShotWorld`` supports ``single_price`` natively, every 2027 OneShot context
+          is single-price unless its ``world_params`` say otherwise.
     """
     world_type = getattr(context, "world_type", None)
     if world_type is None:
@@ -103,9 +105,6 @@ def is_single_price_context(context: BaseContext) -> bool:
         sp = getattr(context, "world_params", {}).get("single_price", None)
         if sp is not None:
             return bool(sp)
-        for cls in world_type.__mro__:
-            init = cls.__dict__.get("__init__")
-            if init is not None and "single_price" in (sig := inspect.signature(init)).parameters:
-                default = sig.parameters["single_price"].default
-                return bool(default) if default is not inspect.Parameter.empty else False
+        # rule set oneshot-2027: SCML 2027 OneShot worlds always use a single price
+        return issubclass(world_type, SCML2027OneShotWorld)
     return False
