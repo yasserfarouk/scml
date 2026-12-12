@@ -831,8 +831,8 @@ class SCML2020World(TimeInAgreementMixin, World):
             force_signing: Whether to force contract signatures (exogenous contracts are treated in the same way).
             exogenous_control: How much control does the agent have over exogenous contract signing. Only effective if
                                force_signing is False and use_exogenous_contracts is True
-            random_agent_types: If True, the final agent types used by the generato wil always be sampled from the given types.
-                                If False, this random sampling will only happin if len(agent_types) != n_agents.
+            random_agent_types: If True, the final agent types used by the generator will always be sampled from the given types.
+                                If False, this random sampling will only happen if len(agent_types) != n_agents.
             cost_relativity: The exponent of production cost used to distribute contracts during generation
             method: The method used for world generation. Available methods are "profitable" and "guaranteed_profit"
             exogenous_supply_surplus: The surpolus exogenous supply contract quantity to add to the system as a fraction of the
@@ -851,9 +851,9 @@ class SCML2020World(TimeInAgreementMixin, World):
         Remarks:
 
             - There are two general ways to use this generator:
-                1. Pass `random_agent_types = True`, and pass `agent_types`, `agent_processes` to control placement of each
+                1. Pass `random_agent_types = False`, and pass `agent_types`, `agent_processes` to control placement of each
                    agent in each level of the production graph.
-                2. Pass `random_agent_types = False` and pass `agent_types`, `n_agents_per_process` to make the system randomly
+                2. Pass `random_agent_types = True` and pass `agent_types`, `n_agents_per_process` to make the system randomly
                    place the specified number of agents in each production level
             - Most parameters (i.e. `process_inputs` , `process_outputs` , `n_agents_per_process` , `costs` ) can
               take a single value, a tuple of two values, or a list of values.
