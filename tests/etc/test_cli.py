@@ -3,12 +3,26 @@ from pytest import mark
 
 from scml.cli import main
 
-# STD_TEST_RANGE = (2019, 2025)
-# ONESHOT_TEST_RANGE = (2021, 2025)
+# Every year has run/tournament commands. The std track ran every year (SCML2019/SCML2020-style until 2023, StdWorld
+# from 2024); oneshot started in 2021; collusion ran 2019-2023; sabotage only in 2019.
+STD_TEST_YEARS = list(range(2019, 2028))
+ONESHOT_TEST_YEARS = list(range(2021, 2028))
+TOURNAMENT_TRACKS = {
+    2019: ("std", "collusion", "sabotage"),
+    2020: ("std", "collusion"),
+    2021: ("std", "collusion", "oneshot"),
+    2022: ("std", "collusion", "oneshot"),
+    2023: ("std", "collusion", "oneshot"),
+}
+TOURNAMENT_TRACKS |= dict.fromkeys(range(2024, 2028), ("oneshot", "std"))
+# two competitors that do not overlap the default non-competitors of the SCML2020-style std/collusion tracks
+OLD_STD_COMPETITORS = "DoNothingAgent;RandomAgent"
 
-# Years with a CLI command (2025 ran on the 2024 rules; there was no 2026 competition)
-STD_TEST_YEARS = [2024, 2027]
-ONESHOT_TEST_YEARS = [2024, 2027]
+
+def test_every_year_has_commands():
+    for year in range(2019, 2028):
+        assert f"run{year}" in main.commands
+        assert f"tournament{year}" in main.commands
 
 
 def test_main():
@@ -59,7 +73,18 @@ def test_run_oneshot(year):
         assert x in result.output
 
 
-@mark.parametrize("year", ONESHOT_TEST_YEARS)
+@mark.parametrize("year,ttype", [(y, t) for y, ts in TOURNAMENT_TRACKS.items() if y < 2024 for t in ts])
+def test_run_tournaments_before_2024(year, ttype):
+    args = [f"tournament{year}", "--ttype", ttype, "--steps", "5", "--compact", "--serial", "--no-ufun-logs", "--no-neg-logs"]
+    args += ["--configs", "1", "--runs", "1", "--max-runs", "4"]
+    if year >= 2020 and ttype != "oneshot":
+        args += ["--competitors", OLD_STD_COMPETITORS]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert "Tournament will be run" in result.output
+
+
+@mark.parametrize("year", [_ for _ in ONESHOT_TEST_YEARS if _ >= 2024])
 def test_run_tournaments_oneshot(year):
     runner = CliRunner()
     result = runner.invoke(
@@ -83,7 +108,7 @@ def test_run_tournaments_oneshot(year):
         assert x in result.output
 
 
-@mark.parametrize("year", STD_TEST_YEARS)
+@mark.parametrize("year", [_ for _ in STD_TEST_YEARS if _ >= 2024])
 def test_run_tournaments_std(year):
     runner = CliRunner()
     result = runner.invoke(
