@@ -32,6 +32,9 @@ is not needed. The responses are the same either way: observations, rewards,
 contracts and scores are identical for the same seeds and actions. Only the
 per-call time limit is no longer enforced; the time limits of the negotiation
 and of the world still apply.
+This gives about 1.3 to 1.6 times more environment steps per second
+(measured with ``benchmarks/ab_rl.py`` on the built-in OneShot, supplier and
+standard environments).
 
 Turn it off if your training context contains partner agents that may be
 slow or never return (a hanging call would then block training instead of
