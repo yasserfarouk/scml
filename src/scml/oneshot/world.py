@@ -166,6 +166,15 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                               callback of the step). If False (default, original behaviour), the world
                               scores agents with the ufun object the agent itself holds (`agent.ufun`),
                               which the agent can modify.
+        isolate_agent_exceptions: If True, an exception raised by an agent (or by any of its negotiators) does not
+                                  abort the world. A negotiator exception ends that negotiation without agreement,
+                                  an exception in an agent callback (init, before_step, step, on_* callbacks)
+                                  skips that call, and an exception while signing or executing a contract skips
+                                  that operation; every exception is recorded in `agent_exceptions` /
+                                  `negotiator_exceptions` and the agent stays in the world and keeps being
+                                  called. Exceptions of the simulation itself still abort the world. If False
+                                  (default, original behaviour), any agent exception aborts the world. Ignored
+                                  when `debug` is True.
         single_price: If True, every negotiation has a single possible unit price (the trading price of the
                       product rounded to an integer), so negotiations are only about quantity. Overrides
                       `price_multiplier` and `price_range_fraction`. If False (default), the price ranges
@@ -243,6 +252,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         # rule prototypes (defaults keep the original behaviour)
         private_scoring_ufun: bool = False,
         single_price: bool = False,
+        isolate_agent_exceptions: bool = False,
         **kwargs,
     ):
         self._verbose = verbose
@@ -251,6 +261,11 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self._scoring_ufuns: dict[str, OneShotUFun] = {}
         if fast:
             compact, no_logs, debug = True, True, False
+        self.isolate_agent_exceptions = isolate_agent_exceptions and not debug
+        if self.isolate_agent_exceptions:
+            kwargs.setdefault("ignore_agent_exceptions", True)
+            kwargs.setdefault("ignore_negotiation_exceptions", True)
+            kwargs.setdefault("ignore_contract_execution_exceptions", True)
         if horizon == 0:
             one_time_per_negotiation = True
         self._debug = debug
@@ -326,7 +341,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             "hidden_time_limit": neg_hidden_time_limit,
             "sync_calls": sync_calls,
             "one_offer_per_step": one_offer_per_step,
-            "ignore_negotiator_exceptions": False,
+            "ignore_negotiator_exceptions": self.isolate_agent_exceptions,
         }
         super().__init__(
             bulletin_board=None,
@@ -1670,7 +1685,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             # ===================================
             for _aid, a in self.agents.items():
                 if hasattr(a, "before_step"):
-                    a.before_step()  # type: ignore
+                    if self.isolate_agent_exceptions:
+                        self.call(a, a.before_step)  # type: ignore
+                    else:
+                        a.before_step()  # type: ignore
 
             return
 
