@@ -90,7 +90,7 @@ class SyncRandomStdAgent(StdSyncAgent):
         # just randomly distribute my needs over my partners (with best price for me).
         # remaining partners get random future offers
         distribution = self.distribute_todays_needs()
-        future_suppliers = {k for k, v in distribution.items() if v <= 0}
+        future_suppliers = [k for k, v in distribution.items() if v <= 0]  # list: a set iterates in hash order
         unneeded = None if not self.awi.allow_zero_quantity else (0, self.awi.current_step, 0)
 
         offers = {
@@ -147,11 +147,11 @@ class SyncRandomStdAgent(StdSyncAgent):
                 if 0 < q < needs.get(t, 0):
                     responses[partner] = SAOResponse(ResponseType.ACCEPT_OFFER, offer)
                     needs[t] -= q
-        remaining = {k for k in offers if k not in responses}
+        remaining = [k for k in offers if k not in responses]  # list: a set iterates in hash order
 
         # distribute today's needs over the partners with rejected offers
         distribution = self.distribute_todays_needs(partners=remaining)
-        future_partners = {k for k, v in distribution.items() if v <= 0}
+        future_partners = [k for k, v in distribution.items() if v <= 0]  # list: a set iterates in hash order
         unneeded = None if not self.awi.allow_zero_quantity else (0, self.awi.current_step, 0)
 
         # distribute my future needs over people I did not use today
@@ -340,7 +340,8 @@ class SyncRandomStdAgent(StdSyncAgent):
                 # Notice that nearer times will entail higher concessions
                 r = 1 - max(0, min(1, (t - c) / n))
                 offers |= {plist[i]: (q, t, price(r, mnp, mxp, today=t == c)) for i, q in enumerate(d) if q > 0}
-                plist = list(set(plist).difference(offers.keys()))
+                # keep the (seeded) order; a set would reorder by string hash (PYTHONHASHSEED)
+                plist = [p for p in plist if p not in offers]
         return offers
 
     def is_supplier(self, negotiator_id):
