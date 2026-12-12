@@ -29,7 +29,7 @@ from negmas import (
     World,
     make_issue,
 )
-from negmas.helpers import get_class, get_full_type_name, instantiate, unique_name
+from negmas.helpers import exception2str, get_class, get_full_type_name, instantiate, unique_name
 from negmas.sao import ControlledSAONegotiator, SAOController, SAONegotiator
 from negmas.situated import NegotiationInfo
 
@@ -1655,8 +1655,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                     stacklevel=2,
                 )
             for aid, a in self.agents.items():
-                a.reset()
-                assert a.is_clean(), f"Agent {aid} has unclean state: Negotiations: {a._negotiations}"
+                self._reset_agent(a)
+                assert self._is_clean(a), f"Agent {aid} has unclean state: Negotiations: {a._negotiations}"
 
             # # Clean negotiation details
             # # -------------------------
@@ -1685,10 +1685,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             # ===================================
             for _aid, a in self.agents.items():
                 if hasattr(a, "before_step"):
-                    if self.isolate_agent_exceptions:
-                        self.call(a, a.before_step)  # type: ignore
-                    else:
-                        a.before_step()  # type: ignore
+                    self._call_agent(a, a.before_step)  # type: ignore
 
             return
 
@@ -2413,9 +2410,9 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             if is_system_agent(aid) or isinstance(a, OneShotSCML2020Adapter):
                 continue
             controllers[aid] = a.adapted_object  # type: ignore
-            a.adapted_object.make_ufun(add_exogenous=True)  # type: ignore
+            self._call_agent(a, a.adapted_object.make_ufun, add_exogenous=True)  # type: ignore
 
-            assert a.is_clean(), f"Agent {aid} has unclean state: Negotiations: {a._negotiations}"
+            assert self._is_clean(a), f"Agent {aid} has unclean state: Negotiations: {a._negotiations}"
 
         expected_negs = set()
         if self._debug and len(self._negotiations) != 0:
@@ -2496,6 +2493,65 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         record = super()._contract_record(contract)
         # record["executed_at"] = self.current_step
         return record
+
+    def call(self, agent, method, *args, **kwargs):
+        """Calls an agent method (see `World.call`).
+
+        Remarks:
+            - With `isolate_agent_exceptions`, an exception raised while signing contracts counts as refusing
+              to sign every contract of that call (NegMAS would otherwise read the missing answer of a batch
+              signing as signing them all), so raising is never better than an explicit refusal.
+        """
+        if not self.isolate_agent_exceptions or getattr(method, "__name__", "") != "sign_all_contracts":
+            return super().call(agent, method, *args, **kwargs)
+        n_before = len(self.agent_exceptions[agent.id])
+        result = super().call(agent, method, *args, **kwargs)
+        if len(self.agent_exceptions[agent.id]) > n_before:
+            contracts = args[0] if args else kwargs.get("contracts", [])
+            return [None] * len(contracts)
+        return result
+
+    def _call_agent(self, agent, method, *args, **kwargs):
+        """Calls agent code directly, or through `call` (exceptions recorded and skipped) when isolating."""
+        if self.isolate_agent_exceptions:
+            return self.call(agent, method, *args, **kwargs)
+        return method(*args, **kwargs)
+
+    def _reset_agent(self, agent) -> None:
+        """Resets an agent between steps.
+
+        Remarks:
+            - With `isolate_agent_exceptions`, if the agent's own `reset` raises, the nearest `reset` defined by
+              scml or negmas in the agent's class hierarchy is run instead, so that the agent does not keep
+              stale negotiations into the next step.
+        """
+        if not self.isolate_agent_exceptions:
+            agent.reset()
+            return
+        n_before = len(self.agent_exceptions[agent.id])
+        self.call(agent, agent.reset)
+        if len(self.agent_exceptions[agent.id]) == n_before:
+            return
+        obj = getattr(agent, "_obj", None)
+        if obj is None:
+            return
+        for cls in type(obj).__mro__[1:]:
+            if "reset" in cls.__dict__ and cls.__module__.split(".")[0] in ("scml", "negmas"):
+                try:
+                    cls.__dict__["reset"](obj)
+                except Exception:
+                    self.agent_exceptions[agent.id].append((self._current_step, exception2str()))
+                return
+
+    def _is_clean(self, agent) -> bool:
+        """The adapter's cleanliness check; with `isolate_agent_exceptions` an exception in it counts as clean."""
+        if not self.isolate_agent_exceptions:
+            return agent.is_clean()
+        try:
+            return agent.is_clean()
+        except Exception:
+            self.agent_exceptions[agent.id].append((self._current_step, exception2str()))
+            return True
 
     def start_contract_execution(self, contract: Contract) -> set[Breach] | None:
         # print(f"Started executing {contract.agreement} on {self.current_step} signed on {contract.signed_at}")
