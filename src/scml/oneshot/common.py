@@ -156,6 +156,10 @@ class OneShotProfile:
     """A positive number specifying the average cost for keeping inventory for one step. This is only used if the products are not `perishable`."""
     storage_cost_dev: float
     """A positive number specifying the std. dev.  cost for keeping inventory for one step. This is only used if the products are not `perishable`."""
+    idle_line_cost: float = 0.0
+    """Money this factory pays per idle production line per day. Set by the world: in SCML 2027 Std it is the
+    world's `idle_line_cost_fraction` times the catalog price of the output product for middle-level factories;
+    it is 0 for first- and last-level factories, in OneShot and in earlier Std years."""
 
     @property
     def level(self):

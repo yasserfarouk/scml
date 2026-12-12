@@ -80,7 +80,7 @@ def test_price_range_anchor_catalog_keeps_range_fixed():
 def test_idle_line_cost_default_is_unchanged():
     w1 = _world(6)
     w1.run()
-    w2 = _world(6, idle_line_cost=0.0)
+    w2 = _world(6, idle_line_cost_fraction=0.0)
     w2.run()
     assert w1.scores() == pytest.approx(w2.scores())
 
@@ -97,7 +97,7 @@ def test_idle_line_cost_charges_idle_lines():
         n_steps=10,
         random_agent_types=False,
     )
-    w = SCML2024StdWorld(**cfg, idle_line_cost=0.01)
+    w = SCML2024StdWorld(**cfg, idle_line_cost_fraction=0.01)
     w.run()
     idle = [a for a in w.agent_profiles if w.agents[a].type_name.endswith("DoNothingAgent")]
     assert len(idle) == 1
@@ -106,7 +106,7 @@ def test_idle_line_cost_charges_idle_lines():
     expected = 1 - w.n_steps * profile.n_lines * 0.01 * float(w.catalog_prices[profile.output_product]) / w.initial_balances[aid]
     assert w.scores()[aid] == pytest.approx(expected)
     with pytest.raises(ValueError):
-        _world(6, idle_line_cost=-1)
+        _world(6, idle_line_cost_fraction=-1)
 
 
 def test_idle_line_cost_only_charges_middle_levels():
@@ -123,7 +123,7 @@ def test_idle_line_cost_only_charges_middle_levels():
             n_steps=8,
             random_agent_types=False,
         )
-        w = SCML2024StdWorld(**cfg, idle_line_cost=c)
+        w = SCML2024StdWorld(**cfg, idle_line_cost_fraction=c)
         w.run()
         scores.append({a: (w.agent_profiles[a].input_product, s) for a, s in w.scores().items()})
     for aid, (inp, s0) in scores[0].items():
