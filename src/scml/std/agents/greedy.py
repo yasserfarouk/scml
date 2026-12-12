@@ -245,7 +245,11 @@ class GreedyStdAgent(StdAgent):
 
     def _unclamped_price_range(self, nmi, offer, mn, mx):
         if offer[TIME] != self.awi.current_step:
-            mn, mx = int(mx * self._future_threshold), mx
+            # future deliveries: only prices close to my best end of the range are good enough
+            if self._is_selling(nmi):
+                mn = int(mx * self._future_threshold)
+            elif self._future_threshold > 0:
+                mx = max(mn, int(mn / self._future_threshold))
         if self._is_selling(nmi):
             partner = nmi.annotation["buyer"]
             mn = min(
