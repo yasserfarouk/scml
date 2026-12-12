@@ -25,6 +25,7 @@ class StdEnv(OneShotEnv):
         extra_checks: bool = True,
         skip_after_negotiations: bool = True,
         debug: bool = False,
+        sync_calls: bool = True,
     ):
         # OneShotEnv has a different parameter order (render_mode comes last) so pass everything by name
         super().__init__(
@@ -38,6 +39,7 @@ class StdEnv(OneShotEnv):
             skip_after_negotiations=skip_after_negotiations,
             render_mode=render_mode,
             debug=debug,
+            sync_calls=sync_calls,
         )
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[Any, dict[str, Any]]:

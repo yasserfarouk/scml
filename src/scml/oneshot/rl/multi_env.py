@@ -39,6 +39,7 @@ from negmas.sao.common import SAOResponse
 from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import BaseContext, FixedPartnerNumbersOneShotContext
 from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.env import _use_sync_calls
 from scml.oneshot.rl.observation import ObservationManager
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
 
@@ -89,6 +90,10 @@ class OneShotMAEnv:
                                  are run without returning to the caller (rewards are accumulated).
         check_context: If `True`, check that the managers' contexts cover the environment's context.
         render_mode: Not used. Kept for API compatibility.
+        sync_calls: If `True` (default), negotiators in the generated worlds are called synchronously, without
+                    the thread-pool hop negmas uses to enforce per-call time limits. This is faster and changes
+                    no observation, reward or contract. Pass `False` to enforce per-call time limits. A
+                    ``sync_calls`` value in the context's ``world_params`` always takes precedence.
 
     Remarks:
         - Agents are keyed ``agent_0``, ``agent_1``, ... in the order of the context's placeholders.
@@ -118,6 +123,7 @@ class OneShotMAEnv:
         skip_after_negotiations: bool = True,
         check_context: bool = True,
         render_mode=None,
+        sync_calls: bool = True,
     ):
         if context is None:
             context = self._default_context(n_agents)
@@ -160,6 +166,7 @@ class OneShotMAEnv:
                     )
         self._extra_checks = extra_checks
         self._skip_after_negotiations = skip_after_negotiations
+        self._sync_calls = sync_calls
         self.render_mode = render_mode
         self.possible_agents: list[str] = [agent_key(i) for i in range(n)]
         self.agents: list[str] = []
@@ -280,6 +287,7 @@ class OneShotMAEnv:
         self._world, agents = self._context.generate(types=self._agent_types, params=self._agent_params)
         if len(agents) != len(self.possible_agents):
             raise RuntimeError(f"The context generated {len(agents)} controlled agents instead of {len(self.possible_agents)}")
+        _use_sync_calls(self._world, getattr(self._context, "world_params", None) or {}, self._sync_calls)
         if self._extra_checks:
             assert self._context.is_valid_world(self._world, types=self._agent_types)  # type: ignore[call-arg]
         self._agents = dict(zip(self.possible_agents, self._match_agents(agents), strict=True))
