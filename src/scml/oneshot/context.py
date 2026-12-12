@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from enum import Enum
-from typing import Any
+from typing import Any, ClassVar
 
 import attr
 import numpy as np
@@ -2100,14 +2100,12 @@ class LimitedPartnerNumbersOneShotContext(LimitedPartnerNumbersContext):
     and the number of suppliers, consumers, and optionally same-level competitors."""
 
     year: int = 2024
+    _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = ONESHOT_YEAR_WORLDS
+    """The world type of every year (std subclasses map years to std worlds)."""
 
     def __attrs_post_init__(self):
+        object.__setattr__(self, "world_type", type(self)._year_worlds[self.year])
         super().__attrs_post_init__()
-        object.__setattr__(
-            self,
-            "world_type",
-            ONESHOT_YEAR_WORLDS[self.year],
-        )
         _apply_year_generate_defaults(self)
 
 

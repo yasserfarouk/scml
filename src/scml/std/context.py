@@ -1,5 +1,7 @@
+from typing import Any, ClassVar
+
 import numpy as np
-from attr import define
+from attr import define, field
 
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.context import (
@@ -15,13 +17,6 @@ from scml.oneshot.context import (
     SupplierContext,
 )
 from scml.oneshot.world import (
-    SCML2021OneShotWorld,
-    SCML2022OneShotWorld,
-    SCML2023OneShotWorld,
-    SCML2024OneShotWorld,
-    SCML2025OneShotWorld,
-    SCML2026OneShotWorld,
-    SCML2027OneShotWorld,
     SCMLBaseWorld,
 )
 from scml.std.agents.greedy import GreedyStdAgent
@@ -56,6 +51,31 @@ __all__ = [
     "RepeatingStdContext",
 ]
 
+
+STD_YEAR_WORLDS: dict[int, type[SCMLBaseWorld]] = {
+    2027: SCML2027StdWorld,
+    2026: SCML2026StdWorld,
+    2025: SCML2025StdWorld,
+    2024: SCML2024StdWorld,
+}
+"""The std world type of every ANAC year (the std track started in 2024)."""
+
+STD_CONTEXT_DEFAULTS: dict[str, Any] = {
+    k: STD_DEFAULT_PARAMS[k]
+    for k in (
+        "perishable",
+        "disposal_cost",
+        "disposal_cost_dev",
+        "storage_cost",
+        "storage_cost_dev",
+        "price_multiplier",
+        "max_productivity",
+        "exogenous_supply_predictability",
+        "exogenous_sales_predictability",
+        "cap_exogenous_quantities",
+    )
+}
+"""Std world defaults of the context fields that the OneShot contexts also have (with OneShot defaults)."""
 
 WARN_ON_FAILURE = True
 RAISE_ON_FAILURE = False
@@ -104,60 +124,56 @@ class GeneralStdContext(GeneralContext):
 
 @define
 class FixedPartnerNumbersStdContext(FixedPartnerNumbersContext):
-    """Generates a world limiting the range of the agent level, production capacity
-    and the number of suppliers, consumers, and optionally same-level competitors."""
+    """Generates a std world fixing the agent level, production capacity
+    and the number of suppliers, consumers, and same-level competitors."""
 
     world_type: type[SCMLBaseWorld] = SCML2024StdWorld
     non_competitors: tuple[str | type[OneShotAgent], ...] = DefaultAgentsStd
+    perishable: bool = False
+    disposal_cost: tuple[float, float] | float = STD_DEFAULT_PARAMS["disposal_cost"]
+    disposal_cost_dev: tuple[float, float] | float = STD_DEFAULT_PARAMS["disposal_cost_dev"]
+    storage_cost: tuple[float, float] | float = STD_DEFAULT_PARAMS["storage_cost"]
+    storage_cost_dev: tuple[float, float] | float = STD_DEFAULT_PARAMS["storage_cost_dev"]
+    price_multiplier: np.ndarray | tuple[float, float] | float = STD_DEFAULT_PARAMS["price_multiplier"]
+    max_productivity: tuple[float, float] | float = STD_DEFAULT_PARAMS["max_productivity"]  # type: ignore
+    exogenous_supply_predictability: tuple[float, float] | float = STD_DEFAULT_PARAMS["exogenous_supply_predictability"]
+    exogenous_sales_predictability: tuple[float, float] | float = STD_DEFAULT_PARAMS["exogenous_sales_predictability"]
+    cap_exogenous_quantities: bool = STD_DEFAULT_PARAMS["cap_exogenous_quantities"]  # type: ignore
 
 
 @define
 class LimitedPartnerNumbersStdContext(LimitedPartnerNumbersOneShotContext):
-    """Generates a oneshot world limiting the range of the agent level, production capacity
+    """Generates a std world limiting the range of the agent level, production capacity
     and the number of suppliers, consumers, and optionally same-level competitors."""
 
-    year: int = 2024
-
-    def __attrs_post_init__(self):
-        super().__attrs_post_init__()
-        object.__setattr__(
-            self,
-            "world_type",
-            {
-                2027: SCML2027OneShotWorld,
-                2026: SCML2026OneShotWorld,
-                2025: SCML2025OneShotWorld,
-                2024: SCML2024OneShotWorld,
-                2023: SCML2023OneShotWorld,
-                2022: SCML2022OneShotWorld,
-                2021: SCML2021OneShotWorld,
-                2020: SCMLBaseWorld,
-            }[self.year],
-        )
+    _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = STD_YEAR_WORLDS
+    world_type: type[SCMLBaseWorld] = SCML2024StdWorld
+    non_competitors: tuple[str | type[OneShotAgent], ...] = DefaultAgentsStd
+    perishable: bool = False
+    disposal_cost: tuple[float, float] | float = STD_DEFAULT_PARAMS["disposal_cost"]
+    disposal_cost_dev: tuple[float, float] | float = STD_DEFAULT_PARAMS["disposal_cost_dev"]
+    storage_cost: tuple[float, float] | float = STD_DEFAULT_PARAMS["storage_cost"]
+    storage_cost_dev: tuple[float, float] | float = STD_DEFAULT_PARAMS["storage_cost_dev"]
+    price_multiplier: np.ndarray | tuple[float, float] | float = STD_DEFAULT_PARAMS["price_multiplier"]
+    max_productivity: tuple[float, float] | float = STD_DEFAULT_PARAMS["max_productivity"]  # type: ignore
+    exogenous_supply_predictability: tuple[float, float] | float = STD_DEFAULT_PARAMS["exogenous_supply_predictability"]
+    exogenous_sales_predictability: tuple[float, float] | float = STD_DEFAULT_PARAMS["exogenous_sales_predictability"]
+    cap_exogenous_quantities: bool = STD_DEFAULT_PARAMS["cap_exogenous_quantities"]  # type: ignore
 
 
 @define
 class ANACStdContext(GeneralStdContext):
-    """Generates a oneshot world with no constraints except compatibility with a specific ANAC competition year."""
+    """Generates a std world with no constraints except compatibility with a specific ANAC competition year."""
 
     year: int = 2024
 
     def __attrs_post_init__(self):
-        object.__setattr__(
-            self,
-            "world_type",
-            {
-                2027: SCML2027StdWorld,
-                2026: SCML2026StdWorld,
-                2025: SCML2025StdWorld,
-                2024: SCML2024StdWorld,
-            }[self.year],
-        )
+        object.__setattr__(self, "world_type", STD_YEAR_WORLDS[self.year])
 
 
 @define
-class MiddleManStdContext(LimitedPartnerNumbersOneShotContext):
-    """A world context that can generate any world compatible with the observation manager"""
+class MiddleManStdContext(LimitedPartnerNumbersStdContext):
+    """An agent in the middle level of a three-level std world (it has both suppliers and consumers)"""
 
     def __init__(self, *args, **kwargs):
         n_agents_per_process = (
@@ -165,11 +181,12 @@ class MiddleManStdContext(LimitedPartnerNumbersOneShotContext):
             max(N_SUPPLIERS[1], N_CONSUMERS[1]),  # type: ignore
         )
         kwargs |= {
-            "n_suppliers": N_SUPPLIERS,  # suppliers have no suppliers
+            "n_suppliers": N_SUPPLIERS,
             "n_consumers": N_CONSUMERS,
-            "n_competitors": (N_SUPPLIERS[0] - 1, N_SUPPLIERS[1] - 1),
+            "n_competitors": (n_agents_per_process[0] - 1, n_agents_per_process[1] - 1),
             "n_agents_per_process": n_agents_per_process,
-            "level": 0,  # suppliers are always in the first level
+            "n_processes": 3,
+            "level": 1,  # the middle level
         }
         super().__init__(*args, **kwargs)
 
@@ -203,10 +220,16 @@ class WeakMiddleManStdContext(MiddleManStdContext):
 
 @define
 class SupplierStdContext(SupplierContext):
-    """A world context that can generate any world compatible with the observation manager"""
+    """A std world context in which the agent is on the first level (it has no suppliers)"""
 
-    world_type: type[SCMLBaseWorld] = SCML2024StdWorld
-    non_competitors: tuple[str | type[OneShotAgent], ...] = DefaultAgentsStd
+    _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = STD_YEAR_WORLDS
+
+    def __init__(self, *args, **kwargs):
+        # an explicit __init__: an attrs-generated one would skip SupplierContext.__init__ (level, partner numbers)
+        for k, v in STD_CONTEXT_DEFAULTS.items():
+            kwargs.setdefault(k, v)
+        kwargs.setdefault("non_competitors", DefaultAgentsStd)
+        super().__init__(*args, **kwargs)
 
 
 @define
@@ -238,10 +261,16 @@ class WeakSupplierStdContext(SupplierStdContext):
 
 @define
 class ConsumerStdContext(ConsumerContext):
-    """A world context that can generate any world compatible with the observation manager"""
+    """A std world context in which the agent is on the last level (it has no consumers)"""
 
-    world_type: type[SCMLBaseWorld] = SCML2024StdWorld
-    non_competitors: tuple[str | type[OneShotAgent], ...] = DefaultAgentsStd
+    _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = STD_YEAR_WORLDS
+
+    def __init__(self, *args, **kwargs):
+        # an explicit __init__: an attrs-generated one would skip ConsumerContext.__init__ (level, partner numbers)
+        for k, v in STD_CONTEXT_DEFAULTS.items():
+            kwargs.setdefault(k, v)
+        kwargs.setdefault("non_competitors", DefaultAgentsStd)
+        super().__init__(*args, **kwargs)
 
 
 @define
@@ -282,3 +311,4 @@ class RepeatingStdContext(RepeatingContext):
 
     world_type: type[SCMLBaseWorld] = SCML2024StdWorld
     non_competitors: tuple[str | type[OneShotAgent], ...] = DefaultAgentsStd
+    configs: tuple[dict[str, Any], ...] = field(factory=lambda: (GeneralStdContext().make_config(),))
