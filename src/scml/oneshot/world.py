@@ -1285,8 +1285,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 1. Fixed placement: pass `agent_types` and `agent_processes` (one level per agent). Each agent (with
                    its params) is placed at its level. The config lists agents sorted by level (stably, so agents keep
                    their relative order within a level) because the world assigns levels in config order.
-                2. Fixed order: pass `random_agent_types=False`, `n_agents_per_process` as a list of counts and as many
-                   types as factories. Types are assigned in order: the first `n_agents_per_process[0]` to level 0, etc.
+                2. Fixed order: pass `random_agent_types=False`, `n_agents_per_process` as a list with one count per
+                   process and as many types as factories. Types are assigned in order: the first
+                   `n_agents_per_process[0]` to level 0, etc. (a list of another length is a pool to sample counts
+                   from and triggers a warning).
                 3. Single strategy: pass a single type to run every factory (see also `single_strategy_config`).
                 4. Random placement: pass `random_agent_types=True` (or a number of types that differs from the number
                    of factories) and every factory gets a type sampled from `agent_types`.
@@ -1383,6 +1385,13 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             # `_normalize_placement` sorted the agents by level and checked that every level has agents
             n_agents_per_process = np.bincount(np.asarray(agent_processes, dtype=int), minlength=n_processes)
         else:
+            if isinstance(n_agents_per_process, (list, np.ndarray)) and len(n_agents_per_process) != n_processes:
+                warnings.warn(
+                    f"`n_agents_per_process` has {len(n_agents_per_process)} values but there are {n_processes} processes: "
+                    "the number of agents of every process will be sampled from these values (pass one count per process "
+                    "or `agent_processes` to fix the counts)",
+                    stacklevel=3,
+                )
             n_agents_per_process = make_array(n_agents_per_process, n_processes, dtype=int)
         profit_means = make_array(profit_means, n_processes, dtype=float)
         profit_stddevs = make_array(profit_stddevs, n_processes, dtype=float)

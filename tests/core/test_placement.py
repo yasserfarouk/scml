@@ -281,3 +281,10 @@ def test_deep_chain_in_short_world(world_type):
     config = world_type.generate(a, n_processes=4, n_agents_per_process=1, n_steps=2)
     assert len(config["catalog_prices"]) == 5
     assert all(p > 0 for p in config["catalog_prices"])
+
+
+@pytest.mark.parametrize("world_type", [SCML2024OneShotWorld, SCML2024StdWorld])
+def test_n_agents_per_process_wrong_length_warns(world_type):
+    a, _, _ = _agents_for(world_type)
+    with pytest.warns(UserWarning, match="n_agents_per_process"):
+        world_type.generate(a, n_agents_per_process=[2, 3, 4], n_processes=2, n_steps=3)
