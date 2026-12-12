@@ -8,12 +8,14 @@ import numpy as np
 import pytest
 
 from scml.oneshot import SCML2024OneShotWorld
-from scml.oneshot.agents import EqualDistOneShotAgent, RandDistOneShotAgent
+from scml.oneshot.agents import EqualDistOneShotAgent, RandDistOneShotAgent, RandomOneShotAgent
 from scml.std import SCML2024StdWorld
 from scml.std.agents import SyncRandomStdAgent
 
 
-class FaultyProposeOneShot(EqualDistOneShotAgent):
+# Not a sync agent: a sync agent's propose() runs only in negotiations lasting more than one round, so in some
+# worlds it is never called after step 1 and the fault never fires. RandomOneShotAgent calls it on every offer.
+class FaultyProposeOneShot(RandomOneShotAgent):
     def propose(self, negotiator_id, state):
         if self.awi.current_step >= 2:
             raise RuntimeError("boom")
