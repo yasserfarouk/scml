@@ -241,6 +241,11 @@ class GreedyOneShotAgent(OneShotAgent):
                     ]
                 ),
             )
+        # the slack-based limits above may leave the issue (e.g. a selling floor below the only allowed price);
+        # clamp them so every price this agent offers or requires is an allowed one
+        lo, hi = nmi.issues[UNIT_PRICE].min_value, nmi.issues[UNIT_PRICE].max_value
+        mn = min(max(mn, lo), hi)
+        mx = max(min(mx, hi), lo)
         return int(mn), int(mx)
 
     def _th(self, step, n_steps):
