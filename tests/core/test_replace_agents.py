@@ -106,6 +106,12 @@ def test_old_type_not_found_raises():
         W.replace_agents(_base(), [S], [R])
 
 
+def test_some_old_types_not_found_warns():
+    with pytest.warns(UserWarning, match="not found"):
+        config = W.replace_agents(_base(), [G, S], [S, R])
+    assert _types(config) == [R, S, S, R]
+
+
 def test_length_mismatch_raises():
     with pytest.raises(ValueError):
         W.replace_agents(_base(), [R, G], [S])
