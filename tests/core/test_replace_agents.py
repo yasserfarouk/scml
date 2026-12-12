@@ -17,9 +17,20 @@ from scml.oneshot.world import SCML2024OneShotWorld, SCML2027OneShotWorld
 from scml.std.agents import GreedyStdAgent, RandomStdAgent, SyncRandomStdAgent
 from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
 
-BUG = pytest.mark.xfail(strict=True, reason="replace_agents maps by type name (fixed in the next commit)")
 W = SCML2024OneShotWorld
 R, G, S = RandomOneShotAgent, GreedyOneShotAgent, SyncRandomOneShotAgent
+
+
+class TaggedOneShot(SyncRandomOneShotAgent):
+    def __init__(self, *args, tag=None, **kwargs):
+        self.tag = tag
+        super().__init__(*args, **kwargs)
+
+
+class TaggedStd(SyncRandomStdAgent):
+    def __init__(self, *args, tag=None, **kwargs):
+        self.tag = tag
+        super().__init__(*args, **kwargs)
 
 
 def _types(config):
@@ -40,7 +51,6 @@ def test_replace_one_type_replaces_all_of_it():
     assert _cparams(config) == [{}, {"p": 1}, {"p": 1}, {}]
 
 
-@BUG
 def test_replace_same_new_type_from_two_old_types_keeps_params_apart():
     """The known bug: params were keyed by the *new* type name, so both got the last params."""
     config = W.replace_agents(_base(), [R, G], [S, S], [{"p": 1}, {"p": 2}])
@@ -48,7 +58,6 @@ def test_replace_same_new_type_from_two_old_types_keeps_params_apart():
     assert _cparams(config) == [{"p": 1}, {"p": 2}, {"p": 2}, {"p": 1}]
 
 
-@BUG
 def test_repeated_old_type_maps_occurrences_in_order():
     """placeholder_types=(X, X) with types=(A, B): the first X agent gets A, the second gets B."""
     config = W.replace_agents(_base(), [G, G], [S, R], [{"p": 1}, {"p": 2}])
@@ -56,7 +65,6 @@ def test_repeated_old_type_maps_occurrences_in_order():
     assert _cparams(config) == [{}, {"p": 1}, {"p": 2}, {}]
 
 
-@BUG
 def test_per_agent_list_maps_positionally():
     """Passing the full per-agent type list (as WorldRunner(control_all_agents=True) does) is positional."""
     base = _base()
@@ -66,7 +74,6 @@ def test_per_agent_list_maps_positionally():
     assert _cparams(config) == [{"i": i} for i in range(4)]
 
 
-@BUG
 def test_params_are_independent_copies():
     params = {"p": [1]}
     config = W.replace_agents(_base(), [G], [S], [params])
@@ -75,20 +82,17 @@ def test_params_are_independent_copies():
     assert cps[1] is not cps[2] and cps[1] is not params
 
 
-@BUG
 def test_explicit_indices():
     config = W.replace_agents(_base(), [R, G], [S, S], [{"p": 1}, {"p": 2}], indices=[3, 2])
     assert _types(config) == [R, G, S, S]
     assert _cparams(config) == [{}, {}, {"p": 2}, {"p": 1}]
 
 
-@BUG
 def test_explicit_indices_must_match_old_types():
     with pytest.raises(ValueError, match="index 1"):
         W.replace_agents(_base(), [R], [S], indices=[1])
 
 
-@BUG
 def test_placeholder_indices_in_info_are_used():
     base = _base(types=(G, G, G, G))
     base["info"]["placeholder_indices"] = [2, 0]
@@ -97,13 +101,11 @@ def test_placeholder_indices_in_info_are_used():
     assert _cparams(config) == [{"p": "b"}, {}, {"p": "a"}, {}]
 
 
-@BUG
 def test_old_type_not_found_raises():
     with pytest.raises(ValueError, match="not found"):
         W.replace_agents(_base(), [S], [R])
 
 
-@BUG
 def test_length_mismatch_raises():
     with pytest.raises(ValueError):
         W.replace_agents(_base(), [R, G], [S])
@@ -123,7 +125,6 @@ def test_input_config_is_not_modified():
     assert [dict(p) for p in base["agent_params"]] == before
 
 
-@BUG
 def test_replace_agents_at():
     base = _base()
     config = W.replace_agents_at(base, {1: S, 3: (G, {"q": 3})})
@@ -133,36 +134,33 @@ def test_replace_agents_at():
         W.replace_agents_at(base, {4: S})
 
 
-@BUG
 @pytest.mark.parametrize(
     "world_type,agents",
     [
-        (SCML2024OneShotWorld, (R, G, S)),
-        (SCML2027OneShotWorld, (R, G, S)),
-        (SCML2024StdWorld, (RandomStdAgent, GreedyStdAgent, SyncRandomStdAgent)),
-        (SCML2027StdWorld, (RandomStdAgent, GreedyStdAgent, SyncRandomStdAgent)),
+        (SCML2024OneShotWorld, (R, G, TaggedOneShot)),
+        (SCML2027OneShotWorld, (R, G, TaggedOneShot)),
+        (SCML2024StdWorld, (RandomStdAgent, GreedyStdAgent, TaggedStd)),
+        (SCML2027StdWorld, (RandomStdAgent, GreedyStdAgent, TaggedStd)),
     ],
 )
 def test_world_gets_the_replaced_agents_with_their_params(world_type, agents):
     a, b, c = agents
     base = world_type.generate([a, b, b, a], agent_processes=[0, 0, 1, 1], n_steps=3)
-    config = world_type.replace_agents(base, [b, b], [c, c], [{"name": "first"}, {"name": "second"}])
+    config = world_type.replace_agents(base, [b, b], [c, c], [{"tag": "first"}, {"tag": "second"}])
     world = world_type(**config)
     objs = [world.agents[aid]._obj for aid in world.non_system_agent_ids]
     assert [type(o) for o in objs] == [a, c, c, a]
-    assert [objs[1].name, objs[2].name] == ["first", "second"]
+    assert [objs[1].tag, objs[2].tag] == ["first", "second"]
 
 
-@BUG
 def test_context_same_type_placeholders_get_their_own_params():
     """Contexts call replace_agents with repeated placeholder types."""
-    context = ANACOneShotContext(placeholder_types=(S, S), n_steps=3)
-    world, _ = context.generate(types=(S, S), params=({"name": "p0"}, {"name": "p1"}))
-    names = sorted(a._obj.name for a in world.agents.values() if isinstance(a._obj, S))
-    assert names == ["p0", "p1"]
+    context = ANACOneShotContext(placeholder_types=(TaggedOneShot, TaggedOneShot), n_steps=3)
+    world, _ = context.generate(types=(TaggedOneShot, TaggedOneShot), params=({"tag": "p0"}, {"tag": "p1"}))
+    tags = sorted(a._obj.tag for a in world.agents.values() if isinstance(a._obj, TaggedOneShot))
+    assert tags == ["p0", "p1"]
 
 
-@BUG
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(data=st.data(), n=st.integers(2, 7))
 def test_hypothesis_full_positional_replacement(data, n):

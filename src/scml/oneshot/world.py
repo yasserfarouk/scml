@@ -977,29 +977,111 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         old_types: tuple[str | type[OneShotAgent], ...] | list[str | type[OneShotAgent]],
         types: tuple[str | type[OneShotAgent], ...] | list[str | type[OneShotAgent]],
         params: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
-    ):
+        indices: list[int] | tuple[int, ...] | None = None,
+    ) -> dict[str, Any]:
         """
-        Replaces all agents of a given type by agents of a new type
+        Replaces agents of the given old types in a config by agents of new types (returns a new config).
+
+        Args:
+            config: A world configuration (e.g. from `generate`). It is not modified.
+            old_types: The types (or full type names) to replace. Entry `i` is replaced by `types[i]`.
+            types: The new types (or full type names), one per entry of `old_types`.
+            params: Constructor parameters of the new agents, one dict per entry of `types` (default: none).
+            indices: The factory (agent index in config order) that each entry replaces. Each must currently run
+                     `old_types[i]`. If not given and `config["info"]["placeholder_indices"]` (recorded by contexts)
+                     has one index per entry, it is used.
+
+        Returns:
+            The new config.
+
+        Remarks:
+            - Without indices, the mapping is positional per old type: the j-th factory (in config order) running
+              an old type `X` is replaced by the j-th entry whose old type is `X` (cycling if there are more
+              factories than entries). Hence:
+                - an old type listed once replaces *all* its factories (with the same new type and params),
+                - `placeholder_types=(X, X)` with `types=(A, B)` puts `A` in the first `X` factory and `B` in the second,
+                - passing the full per-factory list of old types is a positional replacement of every factory.
+            - Every replaced factory gets its own deep copy of its params, so two factories of the same new type can
+              have different params.
+            - Raises a `ValueError` if the lengths do not match, an old type is not found, or an index is invalid.
         """
-        assert len(old_types) == len(types)
+
+        def _name(x):
+            return get_full_type_name(x) if not isinstance(x, str) else x
+
+        old_types, types = list(old_types), list(types)
+        if len(old_types) != len(types):
+            raise ValueError(f"Got {len(old_types)} old types but {len(types)} new types")
+        params = [{} for _ in types] if not params else list(params)
+        if len(params) != len(types):
+            raise ValueError(f"Got {len(params)} params for {len(types)} types")
         config = copy.deepcopy(config)
-        if not params:
-            params = [{} for _ in types]
-        found_types = [_["controller_type"] for _ in config["agent_params"]]
-        found_type_names = [get_full_type_name(_) if not isinstance(_, str) else _ for _ in found_types]
-        type_names = [get_full_type_name(_) if not isinstance(_, str) else _ for _ in types]
-        old_type_names = [get_full_type_name(_) if not isinstance(_, str) else _ for _ in old_types]
-        mapping = dict(zip(old_type_names, type_names, strict=True))
-        params_map = dict(zip(type_names, params, strict=True))
-        for i, found in enumerate(found_type_names):
-            if found not in mapping:
-                continue
-            t = mapping[found]
-            config["agent_params"][i] = {}
-            config["agent_params"][i]["controller_type"] = t
-            p = params_map[t]
+        found = [_name(_["controller_type"]) for _ in config["agent_params"]]
+        old_names = [_name(_) for _ in old_types]
+        if indices is None:
+            recorded = (config.get("info", None) or {}).get("placeholder_indices", None)
+            if recorded is not None and len(recorded) == len(types) and all(found[i] == old_names[k] for k, i in enumerate(recorded)):
+                indices = recorded
+        assignment: dict[int, int] = {}  # factory index -> entry index
+        if indices is not None:
+            indices = [int(_) for _ in indices]
+            if len(indices) != len(types):
+                raise ValueError(f"Got {len(indices)} indices for {len(types)} types")
+            if len(set(indices)) != len(indices):
+                raise ValueError(f"Repeated indices: {indices}")
+            for k, i in enumerate(indices):
+                if not 0 <= i < len(found):
+                    raise ValueError(f"Invalid index {i}: the config has {len(found)} agents")
+                if found[i] != old_names[k]:
+                    raise ValueError(f"Agent at index {i} runs {found[i]} not {old_names[k]}")
+                assignment[i] = k
+        else:
+            entries: dict[str, list[int]] = defaultdict(list)
+            for k, n in enumerate(old_names):
+                entries[n].append(k)
+            missing = [n for n in entries if n not in found]
+            if missing:
+                raise ValueError(f"Types {missing} not found in the config (found {sorted(set(found))})")
+            seen: dict[str, int] = defaultdict(int)
+            for i, n in enumerate(found):
+                if n not in entries:
+                    continue
+                ks = entries[n]
+                assignment[i] = ks[seen[n] % len(ks)]
+                seen[n] += 1
+        for i, k in assignment.items():
+            config["agent_params"][i] = {"controller_type": _name(types[k])}
+            if params[k]:
+                config["agent_params"][i]["controller_params"] = copy.deepcopy(params[k])
+        return config
+
+    @classmethod
+    def replace_agents_at(
+        cls,
+        config: dict,
+        replacements: dict[int, str | type[OneShotAgent] | tuple[str | type[OneShotAgent], dict[str, Any] | None]],
+    ) -> dict[str, Any]:
+        """
+        Replaces the agents of specific factories in a config (returns a new config).
+
+        Args:
+            config: A world configuration (e.g. from `generate`). It is not modified.
+            replacements: Maps a factory index (config order, see `scml.placement.agent_indices_at_level`) to a new
+                          type or to a tuple of a new type and its constructor parameters.
+
+        Remarks:
+            - Everything else in the config (other agents, exogenous contracts, costs, ...) is unchanged.
+            - Raises a `ValueError` for an invalid index.
+        """
+        config = copy.deepcopy(config)
+        n = len(config["agent_params"])
+        for i, r in replacements.items():
+            if not 0 <= int(i) < n:
+                raise ValueError(f"Invalid index {i}: the config has {n} agents")
+            t, p = r if isinstance(r, tuple) else (r, None)
+            config["agent_params"][int(i)] = {"controller_type": get_full_type_name(t) if not isinstance(t, str) else t}
             if p:
-                config["agent_params"][i]["controller_params"] = p
+                config["agent_params"][int(i)]["controller_params"] = copy.deepcopy(p)
         return config
 
     @classmethod
