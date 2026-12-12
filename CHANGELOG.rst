@@ -8,6 +8,11 @@ Unreleased
   the ``anac2027_oneshot``/``anac2027_std`` tournament runners (with their config and world generators),
   ``DefaultAgentsOneShot2027``/``DefaultAgentsStd2027``, ``year=2027`` in the ANAC contexts, and the
   ``scml run2027``/``scml tournament2027`` commands. The 2027 competition uses the same rules as 2024 (and 2025).
+* The RL training environments (``OneShotEnv``, ``StdEnv``, ``OneShotMAEnv``, ``StdMAEnv``) now run the negotiations
+  of the worlds they generate with negmas's ``sync_calls=True`` (negotiators are called directly instead of through
+  the thread pool that enforces per-call time limits). Observations, rewards, contracts and scores are unchanged.
+  Pass ``sync_calls=False`` to the environment to enforce per-call time limits; a ``sync_calls`` value in the
+  context's ``world_params`` takes precedence. Worlds, contexts, tournaments and deployed RL agents are not affected.
 
 
 0.8.4 (2026.09.01)
