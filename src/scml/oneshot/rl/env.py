@@ -1,5 +1,6 @@
 import random
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any
 
 import gymnasium as gym
@@ -23,7 +24,7 @@ except ImportError:  # negmas is too old to have a global seed
         return None
 
 
-__all__ = ["OneShotEnv", "make_vector_env"]
+__all__ = ["OneShotEnv", "make_vector_env", "make_rl_env", "fast_simulator_unsupported", "use_fast_simulator"]
 
 
 def _disable_per_step_details(world: SCMLBaseWorld, world_params: dict[str, Any]) -> None:
@@ -121,9 +122,7 @@ class OneShotEnv(gym.Env):
               worlds have no wall-clock limits (the world waits for the learner; see `remove_time_limits`).
         """
         if deployment_timing and not (agent_type is Placeholder or _is_rl_agent_type(agent_type)):
-            raise ValueError(
-                f"With deployment_timing, agent_type must be Placeholder or a OneShotRLAgent subclass (got {agent_type})"
-            )
+            raise ValueError(f"With deployment_timing, agent_type must be Placeholder or a OneShotRLAgent subclass (got {agent_type})")
         # the managers must handle every world this environment can generate
         assert action_manager.context.contains_context(context, raise_on_failure=debug), (
             "Action Manager is not compatible with the given environment.\n"
@@ -268,9 +267,7 @@ class OneShotEnv(gym.Env):
             request = self._driver.next_request()
             if agent.has_no_valid_model():  # type: ignore[attr-defined]
                 self.close()
-                raise RuntimeError(
-                    f"The environment's managers do not accept a world its context generated ({self._world.name})"
-                )
+                raise RuntimeError(f"The environment's managers do not accept a world its context generated ({self._world.name})")
             if request is not None:
                 break
             # nothing to decide in this world (very rare): use another one
@@ -355,9 +352,11 @@ register(
 
 
 def make_vector_env(
-    make_env: Callable[[], gym.Env] | Sequence[Callable[[], gym.Env]],
+    make_env: Callable[..., gym.Env] | Sequence[Callable[..., gym.Env]] | None = None,
     n_envs: int | None = None,
     asynchronous: bool = True,
+    fast: bool | str | None = None,
+    env_params: dict[str, Any] | None = None,
     **kwargs,
 ) -> gym.vector.VectorEnv:
     """
@@ -366,9 +365,14 @@ def make_vector_env(
     Args:
         make_env: A callable that creates a *new* environment every time it is called (with its own
                   observation/action managers), or a list of such callables (one per environment).
-        n_envs: Number of environments. Required if `make_env` is a single callable.
+                  `None` means `make_rl_env` (with `env_params`).
+        n_envs: Number of environments. Required unless `make_env` is a list.
         asynchronous: If `True`, use `gymnasium.vector.AsyncVectorEnv` (one process per environment),
                       otherwise use `gymnasium.vector.SyncVectorEnv` (all environments in this process).
+        fast: The simulator (see `make_rl_env`): ``True``/``"fast"``, ``False``/``"standard"`` or ``"auto"``.
+              If given, it is passed to every `make_env` call as ``fast=...`` (so `make_env` must accept it).
+              `None` (default) passes nothing (`make_rl_env` then uses the standard simulator).
+        env_params: Passed to `make_rl_env` when `make_env` is `None` (e.g. ``{"context": context}``).
         **kwargs: Passed to the vector environment's constructor.
 
     Returns:
@@ -405,6 +409,13 @@ def make_vector_env(
                   obs, info = venv.reset(seed=42)
                   obs, rewards, terminated, truncated, info = venv.step(venv.action_space.sample())
     """
+    if make_env is None:
+        make_env = partial(make_rl_env, **(env_params or {}))
+    elif env_params:
+        raise ValueError("env_params are only used without make_env (pass them to make_env instead)")
+    if fast is not None:
+        _simulator(fast)  # fail early on unknown values
+        make_env = partial(make_env, fast=fast) if callable(make_env) else [partial(f, fast=fast) for f in make_env]
     if callable(make_env):
         if n_envs is None:
             raise ValueError("n_envs must be given when make_env is a single callable")
@@ -416,3 +427,145 @@ def make_vector_env(
     if asynchronous:
         return gym.vector.AsyncVectorEnv(fns, **kwargs)
     return gym.vector.SyncVectorEnv(fns, **kwargs)
+
+
+# ---------------------------------------------------------------------------------------------
+# Choosing the simulator: the fast one (scml.oneshot.rl.fastsim) or the standard one (real worlds)
+# ---------------------------------------------------------------------------------------------
+
+SIMULATORS = ("auto", "fast", "standard")
+"""Names of the simulator choices (`make_rl_env` and `make_marl_env` also accept ``True``/``False`` for fast/standard)."""
+
+
+def _simulator(fast: bool | str) -> bool | str:
+    """Normalizes a simulator choice to ``True``, ``False`` or ``"auto"``."""
+    if fast is True or fast == "fast":
+        return True
+    if fast is False or fast is None or fast == "standard":
+        return False
+    if fast == "auto":
+        return "auto"
+    raise ValueError(f"Unknown simulator {fast!r}: use True/'fast', False/'standard' or 'auto'")
+
+
+def is_std_context(context: BaseContext) -> bool:
+    """Whether the context generates standard-track worlds."""
+    world_type = getattr(context, "world_type", None)
+    return world_type is not None and world_type.__module__.startswith("scml.std")
+
+
+def fast_simulator_unsupported(context: BaseContext) -> str | None:
+    """
+    Why the fast simulator (`scml.oneshot.rl.fastsim`) cannot simulate the worlds of `context` (`None` if it can).
+
+    Remarks:
+        The fast simulator supports single-price (SCML 2027) OneShot contexts whose non-controlled agents
+        (``non_competitors``) all have a fast port (`scml.oneshot.rl.fastsim.FAST_PARTNERS`).
+    """
+    from scml.oneshot.rl.single_price import is_single_price_context
+
+    if is_std_context(context):
+        return "the fast simulator does not support standard-track (std) worlds"
+    if not is_single_price_context(context):
+        return "the fast simulator supports single-price (2027) OneShot contexts only"
+    partners = getattr(context, "non_competitors", None)
+    if partners:
+        from negmas.helpers import get_class
+
+        from scml.oneshot.rl.fastsim.partners import FAST_PARTNERS
+
+        missing = [t for t in (get_class(p) if isinstance(p, str) else p for p in partners) if t not in FAST_PARTNERS]
+        if missing:
+            return f"the fast simulator has no port of {[t.__name__ for t in missing]} (it supports {[t.__name__ for t in FAST_PARTNERS]})"
+    return None
+
+
+def use_fast_simulator(context: BaseContext, fast: bool | str) -> bool:
+    """
+    Whether to use the fast simulator for `context`.
+
+    Args:
+        context: The context generating the training worlds.
+        fast: ``True``/``"fast"``: always (raises `ValueError` if the fast simulator does not support `context`);
+              ``False``/``"standard"``: never; ``"auto"``: whenever the fast simulator supports `context`.
+    """
+    fast = _simulator(fast)
+    if not fast:
+        return False
+    reason = fast_simulator_unsupported(context)
+    if reason is not None and fast is True:
+        raise ValueError(f"Cannot use the fast simulator: {reason}. Use fast='auto' or the standard simulator (fast=False)")
+    return reason is None
+
+
+def make_rl_env(
+    context: BaseContext | None = None,
+    fast: bool | str = False,
+    observation_manager: ObservationManager | Callable[[BaseContext], ObservationManager] | None = None,
+    action_manager: ActionManager | Callable[[BaseContext], ActionManager] | None = None,
+    reward_function: RewardFunction | None = None,
+    year: int = 2027,
+    track: str = "oneshot",
+    observation_manager_params: dict[str, Any] | None = None,
+    action_manager_params: dict[str, Any] | None = None,
+    **context_params: Any,
+) -> gym.Env:
+    """
+    Creates a ready-to-train single-agent RL environment with the fast or the standard simulator.
+
+    The single-agent counterpart of `scml.oneshot.rl.marl.make_marl_env` (same managers, rewards and `fast`
+    switch).
+
+    Args:
+        context: The context generating the worlds, with ONE placeholder (the controlled factory). If `None`,
+                 ``make_marl_context(1, year, track=track, **context_params)``: competition-like worlds.
+        fast: The simulator. ``True`` (or ``"fast"``): `scml.oneshot.rl.fastsim.FastOneShotEnv` (single-price
+              2027 OneShot worlds with built-in partners; many times faster); raises `ValueError` for other
+              contexts. ``False`` (or ``"standard"``): `OneShotEnv` (`StdEnv` for std contexts), which runs
+              real worlds of any year. ``"auto"``: the fast simulator whenever it supports the context.
+        observation_manager: Any observation manager, or a callable creating one from the context. Default: that
+                             of a deployed `OneShotRLAgent` (price-free in single-price worlds).
+        action_manager: Any action manager, or a callable creating one from the context. Default: as above.
+        reward_function: The reward (default: the change of the agent's score).
+        year: Competition year (only used if `context` is `None`; 2027 means single-price worlds).
+        track: ``oneshot`` or ``std`` (only used if `context` is `None`).
+        observation_manager_params: Extra parameters of the default observation manager.
+        action_manager_params: Extra parameters of the default action manager.
+        **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
+
+    Remarks:
+        - Both simulators ask the policy at the same points (those at which a deployed `OneShotRLAgent` asks
+          its model) with the same managers, so a policy trained with either is deployed unchanged.
+        - Every call creates new managers, so environments made by separate calls share no state (as needed
+          by `make_vector_env`).
+    """
+    from scml.oneshot.rl.marl import _default_managers, make_marl_context
+
+    if context is None:
+        context = make_marl_context(1, year, track=track, **context_params)
+    elif context_params:
+        raise ValueError(f"Context parameters {sorted(context_params)} cannot be used with an explicit context")
+    if observation_manager is None or action_manager is None:
+        default_obs, default_action = _default_managers(context, observation_manager_params or {}, action_manager_params or {})
+        observation_manager = default_obs if observation_manager is None else observation_manager
+        action_manager = default_action if action_manager is None else action_manager
+    if not isinstance(observation_manager, ObservationManager):
+        observation_manager = observation_manager(context)
+    if not isinstance(action_manager, ActionManager):
+        action_manager = action_manager(context)
+    reward_function = reward_function if reward_function is not None else DefaultRewardFunction()
+    if use_fast_simulator(context, fast):
+        from scml.oneshot.rl.fastsim.env import FastOneShotEnv
+
+        return FastOneShotEnv(
+            action_manager=action_manager, observation_manager=observation_manager, reward_function=reward_function, context=context
+        )
+    if is_std_context(context):
+        from scml.std.rl.env import StdEnv
+
+        return StdEnv(
+            action_manager=action_manager, observation_manager=observation_manager, reward_function=reward_function, context=context
+        )  # type: ignore[arg-type]
+    return OneShotEnv(
+        action_manager=action_manager, observation_manager=observation_manager, reward_function=reward_function, context=context
+    )
