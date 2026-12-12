@@ -37,7 +37,9 @@ Train, deploy, evaluate (stable-baselines3)
     )
 
     # one PPO policy controls 4 factories of every 20-day training world (2027 rules)
-    model = train_shared_policy(total_timesteps=TIMESTEPS, n_agents=4, n_steps=20)
+    model = train_shared_policy(
+        total_timesteps=TIMESTEPS, n_agents=4, n_steps=20, fast=True
+    )
 
     # the same factory of the same worlds for every candidate: scores are comparable
     results = evaluate_single_factory(
@@ -88,6 +90,9 @@ flexible price-aware managers. Options:
   situation-aware managers of ``scml.oneshot.rl.situation``. Each agent gets its own copy. Pass
   ``check_context=False`` for managers whose context is broader than the environment's.
 - ``reward_function=``: one for all agents or one per agent (default: the change of the agent's score).
+- ``fast=True``: use ``FastOneShotMAEnv`` (2027 single-price OneShot with built-in partners): about 25x
+  more simulated days per second, and the policy is asked for actions exactly when a deployed
+  ``OneShotRLAgent`` is. ``fast="auto"`` uses it whenever it supports the context.
 
 ``as_pettingzoo(env)`` wraps it as a real ``pettingzoo.ParallelEnv`` (it passes
 ``pettingzoo.test.parallel_api_test``) for libraries that check the type.
@@ -142,10 +147,10 @@ template: train, evaluate, submit).
 Known limitations
 -----------------
 
-- Training and deployment query the policy at slightly different moments: the environments ask for an
-  action at every negotiation step (the first observation of a day has no offers yet), while a
-  deployed agent is first asked when its partners' offers arrive. Always evaluate the deployed agent
-  (``evaluate_single_factory``), not only training returns.
+- ``OneShotMAEnv`` (and ``StdMAEnv``) query the policy at slightly different moments than a deployed agent:
+  they ask for an action at every negotiation step (the first observation of a day has no offers yet),
+  while a deployed agent is first asked when its partners' offers arrive. ``fast=True`` does not have
+  this gap. Always evaluate the deployed agent (``evaluate_single_factory``), not only training returns.
 - With parameter sharing, agents without running negotiations in a step still appear in the SB3
   ``VecEnv``; their actions are ignored.
 - Each placeholder gets its own agent type and parameters (``agent_types=`` / ``agent_params=`` of
