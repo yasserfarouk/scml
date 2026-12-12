@@ -253,3 +253,19 @@ def test_template_trains_and_deploys_without_fallback(template):
     world, agents = context.generate(types=(myagent.MyAgent,), params=({},))
     world.run()
     assert not agents[0].has_no_valid_model()
+
+
+def test_make_marl_env_controls_all_factories():
+    from scml.oneshot.world import SCML2027OneShotWorld
+    from scml.placement import AllFactoriesContext
+
+    context = AllFactoriesContext(world_type=SCML2027OneShotWorld, agents_per_level=(2, 3), generate_kwargs={"n_steps": 5})
+    env = make_marl_env(context)
+    assert isinstance(env.observation_manager("agent_0"), PriceFreeObservationManager)
+    observations, infos = env.reset(seed=1)
+    assert len(env.possible_agents) == len(env.world.agents) - 2  # every factory (the two system agents excluded)
+    assert [infos[a]["level"] for a in env.possible_agents] == [0, 0, 1, 1, 1]
+    pytest.importorskip("pettingzoo")
+    from pettingzoo.test import parallel_api_test
+
+    parallel_api_test(as_pettingzoo(make_marl_env(context)), num_cycles=100)
