@@ -30,9 +30,20 @@ world. The report gives, per arm:
 
 ## Setup (any Linux/macOS machine, Python 3.11+, CPU only)
 
+The branch `rl-market-features` (based on the unmerged `rl-speed`) is not pushed. Either push it, or
+carry it as a git bundle:
+
 ```bash
+# on the development machine
+git bundle create situation.bundle master..rl-market-features
+# copy situation.bundle to the remote machine, then there:
 git clone https://github.com/yasserfarouk/scml.git && cd scml
-git fetch origin rl-market-features && git checkout rl-market-features   # or the branch/commit it was merged into
+git fetch /path/to/situation.bundle rl-market-features:rl-market-features && git checkout rl-market-features
+```
+
+If the branch has been merged, check out the merge instead. Then:
+
+```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh                          # if uv is missing
 uv venv && uv pip install -e ".[dev]" "stable-baselines3>=2.3" joblib
 export OMP_NUM_THREADS=1
