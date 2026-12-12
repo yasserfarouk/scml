@@ -1085,6 +1085,79 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         return config
 
     @classmethod
+    def single_strategy_config(
+        cls,
+        agent_type: str | type[OneShotAgent],
+        params: dict[str, Any] | None = None,
+        **generate_kwargs,
+    ) -> dict[str, Any]:
+        """
+        A configuration in which every factory (at every level) runs its own instance of `agent_type`.
+
+        Args:
+            agent_type: The strategy for every factory.
+            params: Constructor parameters of `agent_type` (every factory gets its own copy).
+            **generate_kwargs: Passed to `generate` (e.g. `n_steps`, `n_processes`, `n_agents_per_process`).
+
+        Remarks:
+            - See `scml.placement.single_strategy_config`.
+        """
+        from scml.placement import single_strategy_config
+
+        return single_strategy_config(cls, agent_type, params, **generate_kwargs)
+
+    @classmethod
+    def single_strategy(
+        cls,
+        agent_type: str | type[OneShotAgent],
+        params: dict[str, Any] | None = None,
+        world_params: dict[str, Any] | None = None,
+        **generate_kwargs,
+    ) -> SCMLBaseWorld:
+        """
+        A world in which every factory (at every level) runs its own instance of `agent_type` (self-play).
+
+        Args:
+            agent_type: The strategy for every factory.
+            params: Constructor parameters of `agent_type` (every factory gets its own copy).
+            world_params: Extra parameters for the world constructor only (e.g. `sync_calls`).
+            **generate_kwargs: Passed to `generate`.
+
+        Remarks:
+            - See `scml.placement.single_strategy_world`.
+        """
+        from scml.placement import single_strategy_world
+
+        return single_strategy_world(cls, agent_type, params, world_params, **generate_kwargs)
+
+    @classmethod
+    def centralized(
+        cls,
+        controller: Any,
+        controller_params: dict[str, Any] | None = None,
+        world_params: dict[str, Any] | None = None,
+        **generate_kwargs,
+    ) -> SCMLBaseWorld:
+        """
+        A world in which ONE controller decides for every factory (at every level).
+
+        Args:
+            controller: A `scml.oneshot.centralized.CentralizedController` instance or class.
+            controller_params: Constructor parameters if `controller` is a class.
+            world_params: Extra parameters for the world constructor only.
+            **generate_kwargs: Passed to `generate`.
+
+        Remarks:
+            - Every factory runs a `CentralizedProxy` forwarding its decisions to the controller, which is
+              available as `world.controller`.
+            - See `scml.oneshot.centralized` for the controller's interface and timing and
+              `scml.placement.centralized_world`.
+        """
+        from scml.placement import centralized_world
+
+        return centralized_world(cls, controller, controller_params, world_params=world_params, **generate_kwargs)
+
+    @classmethod
     def generate(
         cls,
         agent_types: (tuple[str | type[OneShotAgent], ...] | list[str | type[OneShotAgent]] | type[OneShotAgent] | str),
