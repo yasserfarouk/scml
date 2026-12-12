@@ -269,3 +269,27 @@ def test_make_marl_env_controls_all_factories():
     from pettingzoo.test import parallel_api_test
 
     parallel_api_test(as_pettingzoo(make_marl_env(context)), num_cycles=100)
+
+
+def _competition_world(rl_params, n_steps=10):
+    from scml.oneshot.world import SCML2027OneShotWorld
+
+    config = SCML2027OneShotWorld.generate(
+        agent_types=[GreedyOneShotAgent, OneShotRLAgent],
+        agent_params=[{}, {"controller_params": rl_params}],
+        n_steps=n_steps,
+        random_agent_types=False,
+    )
+    world = SCML2027OneShotWorld(**config)
+    rl = [a._obj for a in world.agents.values() if isinstance(getattr(a, "_obj", None), OneShotRLAgent)]
+    return world, rl
+
+
+def test_rl_agent_params_used_in_2027_competition_worlds():
+    """2027 competition worlds use economics outside ANACOneShotContext's ranges: the deployed policy must still run."""
+    policy = CountingPolicy(make_action_manager(make_marl_context(1)).make_space())
+    world, agents = _competition_world(rl_agent_params(policy))
+    before = CountingPolicy.total_calls
+    world.run()
+    assert agents and not any(a.has_no_valid_model() for a in agents)
+    assert CountingPolicy.total_calls > before
