@@ -1369,7 +1369,8 @@ def anac2020_tournament(
         competitors: A list of class names for the competitors
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (by rotating agents over factories).
@@ -1465,7 +1466,8 @@ def anac2020_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -1591,7 +1593,8 @@ def anac2020_collusion(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -1709,7 +1712,8 @@ def anac2021_tournament(
         competitors: A list of class names for the competitors
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (by rotating agents over factories).
@@ -1805,7 +1809,8 @@ def anac2021_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -1933,7 +1938,8 @@ def anac2021_collusion(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -2061,7 +2067,8 @@ def anac2021_oneshot(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -2187,7 +2194,8 @@ def anac2022_tournament(
         competitors: A list of class names for the competitors
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (by rotating agents over factories).
@@ -2283,7 +2291,8 @@ def anac2022_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -2411,7 +2420,8 @@ def anac2022_collusion(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -2626,7 +2636,8 @@ def anac2023_tournament(
         competitors: A list of class names for the competitors
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (by rotating agents over factories).
@@ -2723,7 +2734,8 @@ def anac2023_collusion(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -2851,7 +2863,8 @@ def anac2023_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -2978,7 +2991,8 @@ def anac2023_oneshot(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3113,7 +3127,8 @@ def anac2024_oneshot(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3250,7 +3265,8 @@ def anac2024_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3387,7 +3403,8 @@ def anac2025_oneshot(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3524,7 +3541,8 @@ def anac2025_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3661,7 +3679,8 @@ def anac2026_oneshot(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3798,7 +3817,8 @@ def anac2026_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -3935,7 +3955,8 @@ def anac2027_oneshot(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
@@ -4072,7 +4093,8 @@ def anac2027_std(
         competitor_params: A list of competitor parameters (used to initialize the competitors).
         agent_names_reveal_type: If True, agent names show each agent's type (e.g. `02Gr@0`; for debugging). If
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
-                                 world's default (type shown). The SCML 2027 runners default to False.
+                                 world's default (type shown). The SCML 2027 runners default to False. Has no
+                                 effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
         n_configs: The number of different world configs (up to competitor assignment) to be generated.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
