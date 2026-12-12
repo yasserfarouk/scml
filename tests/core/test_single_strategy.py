@@ -229,3 +229,33 @@ def test_seeded_runs_are_reproducible(world_type, mode):
         return all_factories_metrics(world)
 
     assert once() == once()
+
+
+@pytest.mark.parametrize("oneshot", [True, False])
+def test_all_factories_context_in_marl_env(oneshot):
+    """Every factory is a learning agent of a multi-agent environment."""
+    if oneshot:
+        from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager
+        from scml.oneshot.rl import OneShotMAEnv as Env
+
+        world_type = SCML2024OneShotWorld
+    else:
+        from scml.std.rl import FlexibleActionManager, FlexibleObservationManager
+        from scml.std.rl import StdMAEnv as Env
+
+        world_type = SCML2024StdWorld
+    context = AllFactoriesContext(world_type=world_type, agents_per_level=(2, 2), generate_kwargs={"n_steps": 2})
+    env = Env(
+        action_managers=FlexibleActionManager(context),
+        observation_managers=FlexibleObservationManager(context),
+        context=context,
+    )
+    assert len(env.possible_agents) == 4
+    _, infos = env.reset(seed=1)
+    for _ in range(3):
+        if not env.agents:
+            break
+        actions = {a: env.action_space(a).sample() for a in env.agents if infos[a]["active"]}
+        _, _, _, _, infos = env.step(actions)
+    p = context.extract_context_params(True, level=0)
+    assert (p.nsuppliers, p.nconsumers, p.perishable) == (0, 2, oneshot)

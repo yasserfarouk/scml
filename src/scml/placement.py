@@ -32,7 +32,7 @@ from negmas.helpers.strings import unique_name
 
 from scml.oneshot.centralized import CentralizedController, CentralizedProxy
 from scml.oneshot.common import is_system_agent
-from scml.oneshot.context import BaseContext
+from scml.oneshot.context import BaseContext, ContextParams
 from scml.oneshot.world import SCMLBaseWorld
 
 if TYPE_CHECKING:
@@ -308,6 +308,33 @@ class AllFactoriesContext(BaseContext):
     @property
     def n_factories(self) -> int:
         return sum(self.agents_per_level)
+
+    def extract_context_params(self, min_values: bool, level: int | None = None) -> ContextParams:
+        """Basic parameters of the generated worlds (used by RL observation/action managers to size their spaces).
+
+        Args:
+            min_values: Return the minimum (`True`) or maximum (`False`) values when they vary between worlds.
+            level: If given, the numbers of suppliers/consumers of a factory at this level (-1 is the last level).
+        """
+        from scml.std.world import StdWorld
+
+        perishable = self.generate_kwargs.get("perishable", None)
+        if perishable is None:
+            perishable = not issubclass(self.world_type, StdWorld)
+        n_lines = self.generate_kwargs.get("n_lines", 10)
+        if isinstance(n_lines, Iterable):
+            n_lines = min(n_lines) if min_values else max(n_lines)
+        counts = self.agents_per_level
+        n = len(counts)
+        if level is None:
+            suppliers, consumers = counts[:-1], counts[1:]
+            pick = min if min_values else max
+            nsuppliers, nconsumers = pick(suppliers), pick(consumers)
+        else:
+            level = level % n
+            nsuppliers = counts[level - 1] if level > 0 else 0
+            nconsumers = counts[level + 1] if level < n - 1 else 0
+        return ContextParams(bool(perishable), int(n_lines), int(nsuppliers), int(nconsumers))
 
     def make_config(self) -> dict[str, Any]:
         """A config with placeholder `i` in factory `i` (level order)."""
