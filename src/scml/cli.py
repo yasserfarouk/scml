@@ -134,6 +134,14 @@ DEFAULT_STD_NONCOMPETITORS = [
 ]
 
 
+def _reveal_names_by_default(year: int) -> bool:
+    """Whether agent names show agent types when --reveal-names/--hide-names is not given.
+
+    Official competitions hide types from 2027 on; earlier years keep showing them.
+    """
+    return year < 2027
+
+
 def _default_noncompetitor_names(year: int, oneshot: bool) -> str:
     """The year's default background agents for a tournament command, as the ';'-separated --non-competitors value.
 
@@ -1856,6 +1864,12 @@ def _run_anac_world_options(f):
             help="The method used for world generation",
         ),
         click_config_file.configuration_option(),
+        click.option(
+            "--reveal-names/--hide-names",
+            default=None,
+            help="Show agent types in agent names (e.g. 02Gr@0, for debugging) or hide them (e.g. 02@0). "
+            "Default: hidden from 2027 (as in the official competition), shown for earlier years.",
+        ),
     ]
     for decorator in reversed(decorators):
         f = decorator(f)
@@ -1878,7 +1892,10 @@ def _run_anac_world(
     oneshot,
     name,
     method,
+    reveal_names=None,
 ):
+    if reveal_names is None:
+        reveal_names = _reveal_names_by_default(year)
     if not competitors:
         competitors = (
             (DEFAULT_ONESHOT + ";" + ";".join(DEFAULT_ONESHOT_NONCOMPETITORS))
@@ -1947,7 +1964,7 @@ def _run_anac_world(
         kwargs.update({"storage_cost": 0, "storage_cost_dev": 0, "perishable": True})
     else:
         kwargs.update({"disposal_cost": 0, "disposal_cost_dev": 0, "perishable": False})
-    world = world_type(**world_type.generate(**kwargs))
+    world = world_type(**world_type.generate(**kwargs), agent_name_reveals_type=reveal_names)
     failed = False
     strt = perf_counter()
     try:
@@ -3643,6 +3660,12 @@ def _run_anac_tournament_options(f):
             help="A file to save the final results to",
         ),
         click_config_file.configuration_option(),
+        click.option(
+            "--reveal-names/--hide-names",
+            default=None,
+            help="Show agent types in agent names (e.g. 02Gr@0, for debugging) or hide them (e.g. 02@0). "
+            "Default: hidden from 2027 (as in the official competition), shown for earlier years.",
+        ),
     ]
     for decorator in reversed(decorators):
         f = decorator(f)
@@ -3672,7 +3695,10 @@ def _run_anac_tournament(
     cw,
     parallel,
     output,
+    reveal_names=None,
 ):
+    if reveal_names is None:
+        reveal_names = _reveal_names_by_default(year)
     oneshot = ttype == "oneshot"
     if not competitors:
         competitors = DEFAULT_ONESHOT if oneshot else DEFAULT_STD
@@ -3704,7 +3730,6 @@ def _run_anac_tournament(
     if compact:
         log_ufuns = False
 
-    reveal_names = True
     if not compact:
         verbosity = max(1, verbosity)
 
