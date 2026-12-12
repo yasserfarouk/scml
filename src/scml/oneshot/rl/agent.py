@@ -35,10 +35,11 @@ class OneShotRLAgent(OneShotPolicy):
     Remarks:
         - Default managers: if `action_managers` is not given, every model uses a `FlexibleActionManager`
           for `ANACOneShotContext`. If the world has a single price per negotiation (SCML 2027), the
-          defaults are instead the price-free managers that `make_action_manager` and
-          `make_observation_manager` return for ``make_single_price_context(ANACOneShotContext)``
-          (the defaults used for training in single-price worlds), and `observation_managers` may also
-          be omitted (one `PriceFreeObservationManager` per model).
+          defaults are instead the price-free managers of `default_single_price_managers` (spaces
+          identical to the managers that `make_action_manager` and `make_observation_manager` return for
+          ``make_single_price_context(ANACOneShotContext)``), and `observation_managers` may also be
+          omitted (one `PriceFreeObservationManager` per model). A default action manager paired with a
+          given price-aware observation manager stays a `FlexibleActionManager`.
     """
 
     def __init__(
@@ -112,7 +113,7 @@ class OneShotRLAgent(OneShotPolicy):
         """Uses price-free default managers in single-price worlds (see the class remarks)."""
         if not (self._default_action_managers or self._default_obs_managers):
             return
-        from scml.oneshot.rl.price_free import default_single_price_managers
+        from scml.oneshot.rl.price_free import PriceFreeObservationManager, default_single_price_managers
         from scml.oneshot.rl.single_price import is_single_price_world
 
         if not is_single_price_world(self.awi._world):  # type: ignore[attr-defined]
@@ -122,7 +123,12 @@ class OneShotRLAgent(OneShotPolicy):
         if self._default_obs_managers:
             self._obs_managers = [default_obs() for _ in range(n)]
         if self._default_action_managers:
-            self._action_managers = [default_action() for _ in self._obs_managers]
+            # the action default follows the paired observation manager: a price-aware observation
+            # manager (a model trained for multi-price worlds) keeps the price-aware default action manager
+            self._action_managers = [
+                default_action() if isinstance(o, PriceFreeObservationManager) else a
+                for o, a in zip(self._obs_managers, list(self._action_managers) + [None] * len(self._obs_managers), strict=False)
+            ]
 
     def encode_state(self, mechanism_states: dict[str, SAOState]) -> RLState:
         _ = mechanism_states
