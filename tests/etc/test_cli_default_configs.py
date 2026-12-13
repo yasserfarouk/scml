@@ -15,7 +15,7 @@ class _Stop(Exception):
     pass
 
 
-@pytest.mark.parametrize("year,ttype,expected", [(2024, "std", 5), (2026, "oneshot", 5), (2027, "oneshot", 5), (2027, "std", 20)])
+@pytest.mark.parametrize("year,ttype,expected", [(2024, "std", 5), (2026, "oneshot", 5), (2027, "oneshot", 20), (2027, "std", 20)])
 def test_year_runner_defaults(year, ttype, expected):
     assert inspect.signature(getattr(utils, f"anac{year}_{ttype}")).parameters["n_configs"].default == expected
 

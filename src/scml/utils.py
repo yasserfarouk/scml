@@ -3929,7 +3929,7 @@ def anac2027_oneshot(
     competitors: Sequence[str | type[OneShotAgent]],
     competitor_params: Sequence[dict[str, Any]] | None = None,
     agent_names_reveal_type=False,
-    n_configs: int = 5,
+    n_configs: int = 20,
     max_worlds_per_config: int | None = None,
     n_runs_per_world: int = 1,
     min_factories_per_level: int = 4,
@@ -3966,7 +3966,8 @@ def anac2027_oneshot(
                                  False, names show only the agent index and level (e.g. `02@0`). If None, the
                                  world's default (type shown). The SCML 2027 runners default to False. Has no
                                  effect on SCML2020-style worlds (2020-2023 Std), whose names always show types.
-        n_configs: The number of different world configs (up to competitor assignment) to be generated.
+        n_configs: The number of different world configs (up to competitor assignment) to be generated. 20 by
+                   default for 2027 (as in `anac2027_std`), so that close agents can be told apart.
         max_worlds_per_config: The maximum number of worlds to run per config. If None, then all possible assignments
                              of competitors within each config will be tried (all permutations).
         n_runs_per_world: Number of runs per world. All of these world runs will have identical competitor assignment

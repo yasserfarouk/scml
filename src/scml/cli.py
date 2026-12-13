@@ -3574,7 +3574,7 @@ def _run_anac_tournament_options(f):
             "--configs",
             default=None,
             type=int,
-            help="Number of unique configurations to generate (default: the year runner's default, e.g. 20 for 2027 std).",
+            help="Number of unique configurations to generate (default: the year runner's default, e.g. 20 for 2027).",
         ),
         click.option("--runs", default=2, help="Number of runs for each configuration"),
         click.option(

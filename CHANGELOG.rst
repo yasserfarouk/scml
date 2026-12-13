@@ -33,6 +33,8 @@ Changelog
   0.4-0.8 (dev 0-0.05), disposal cost 0.05-0.15 (dev 0-0.01), and profit means 0.15/0.40 for the two levels of the
   official two-level worlds (also when the levels come from ``agent_processes``).
 * ``private_scoring_ufun`` and ``isolate_agent_exceptions`` are on (see below).
+* Tournament settings: ``anac2027_oneshot`` defaults to 20 configurations (like ``anac2027_std``; older years keep 5),
+  and ``scml tournament2027`` uses it unless ``--configs`` is given.
 
 **SCML 2027 Std rules (``SCML2027_STD_WORLD_RULES``, ``SCML2027_STD_GENERATE_RULES``)**
 
