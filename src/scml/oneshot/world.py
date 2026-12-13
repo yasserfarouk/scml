@@ -219,19 +219,31 @@ def to_lists(d):
     return {k: v.tolist() if isinstance(v, np.ndarray) else list(v) for k, v in d.items()}
 
 
+def _tuple_outcome(result: tuple[SAOResponse | None, bool]) -> tuple[SAOResponse | None, bool]:
+    """Turns a list offer in the result of `SAOMechanism._safe_counter` into a tuple (NegMAS outcomes are tuples)."""
+    response, has_exceptions = result
+    if response is not None and isinstance(response.outcome, list):
+        response = SAOResponse(response.response, tuple(response.outcome), response.data)
+    return response, has_exceptions
+
+
 def _recording_safe_counter(self, negotiator, *args, **kwargs):
     """`SAOMechanism._safe_counter` that also records the offers it discards as invalid.
 
     Bound to each SAO mechanism of an SCML world. It returns exactly what NegMAS returns: the offer checks of
     `SAOMechanism._safe_counter` (validity, then issue types and casting) are applied here to the raw
     response instead of inside NegMAS, so that a discarded offer can be recorded before it is replaced by None.
+
+    Remarks:
+        - An offer given as a list (e.g. ``[quantity, time, price]``) is turned into a tuple first. NegMAS outcomes
+          are tuples and NegMAS (0.18 on) keeps each negotiator's offers in a set, so a list offer would crash it.
     """
     cls_counter = type(self)._safe_counter
     if not self.check_offers:
-        return cls_counter(self, negotiator, *args, **kwargs)
+        return _tuple_outcome(cls_counter(self, negotiator, *args, **kwargs))
     self.check_offers = False
     try:
-        response, has_exceptions = cls_counter(self, negotiator, *args, **kwargs)
+        response, has_exceptions = _tuple_outcome(cls_counter(self, negotiator, *args, **kwargs))
     finally:
         self.check_offers = True
     if response is None or response.outcome is None:

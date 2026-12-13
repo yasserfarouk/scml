@@ -4,7 +4,8 @@ Changelog
 0.9.0 (2026.12.13)
 ------------------
 
-* Compatibility with negmas 0.18.0 (now the minimum required version)
+* Compatibility with negmas 0.18.0 (now the minimum required version). An offer given as a list (e.g. ``[q, t, p]``) is turned into a tuple before
+  negmas sees it (negmas 0.18 keeps offers in sets, so list offers crashed the world).
 
 **New competition years (every year 2019-2027 is now complete)**
 
