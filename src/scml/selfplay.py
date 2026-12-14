@@ -45,6 +45,7 @@ import time
 import types
 import warnings
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import contextmanager
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,7 @@ __all__ = [
     "selfplay_config",
     "selfplay_world",
     "selfplay_metrics",
+    "preserved_random_state",
     "selfplay_evaluation",
     "SelfPlayResults",
     "isolation_roots",
@@ -160,7 +162,38 @@ def _seed_everything(seed: int) -> None:
     np.random.seed(int(seed))
 
 
-def _generate_config(
+@contextmanager
+def preserved_random_state():
+    """A context manager restoring python's, numpy's and negmas' global random state (incl. negmas' global seed) on exit."""
+    py_state, np_state = random.getstate(), np.random.get_state()
+    try:
+        import negmas.helpers.rand as negmas_rand
+    except ImportError:  # negmas without global seeding
+        negmas_rand = None
+    saved = None
+    if negmas_rand is not None:
+        id_rng = getattr(negmas_rand, "_id_rng", None)
+        saved = (getattr(negmas_rand, "_seed", None), id_rng, id_rng.getstate() if id_rng is not None else None)
+    try:
+        yield
+    finally:
+        random.setstate(py_state)
+        np.random.set_state(np_state)
+        if negmas_rand is not None and saved is not None:
+            seed, id_rng, id_state = saved
+            negmas_rand._seed = seed  # type: ignore[attr-defined]
+            if id_rng is not None and id_state is not None:
+                id_rng.setstate(id_state)
+            negmas_rand._id_rng = id_rng  # type: ignore[attr-defined]
+
+
+def _generate_config(*args, **kwargs) -> dict[str, Any]:
+    """`_generate_config_seeded` without changing the caller's global random state (it seeds the generators)."""
+    with preserved_random_state():
+        return _generate_config_seeded(*args, **kwargs)
+
+
+def _generate_config_seeded(
     track: str,
     year: int,
     seed: int,
@@ -685,6 +718,11 @@ def selfplay_metrics(world: SCMLBaseWorld) -> dict[str, Any]:
 
 def _run_one(task: dict[str, Any]) -> dict[str, Any]:
     """Runs one (competitor, config) world. Executed in worker processes in parallel mode."""
+    with preserved_random_state():  # serial runs happen in the caller's process: do not leave the world's seed behind
+        return _run_one_seeded(task)
+
+
+def _run_one_seeded(task: dict[str, Any]) -> dict[str, Any]:
     for p in task.get("sys_path", ()):  # worker processes do not see sys.path changes of the parent
         if p not in sys.path:
             sys.path.append(p)

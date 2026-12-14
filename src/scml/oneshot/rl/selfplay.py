@@ -57,7 +57,7 @@ from scml.oneshot.rl.multi_env import agent_key
 from scml.oneshot.rl.observation import ObservationManager
 from scml.oneshot.rl.reward import RewardFunction
 from scml.placement import AllFactoriesContext, _default_placeholder
-from scml.selfplay import selfplay_config, selfplay_world_type
+from scml.selfplay import preserved_random_state, selfplay_config, selfplay_world_type
 
 try:  # stable-baselines3 is optional: only SelfPlayCallback needs it
     from stable_baselines3.common.callbacks import BaseCallback as _CallbackBase
@@ -204,15 +204,11 @@ class SelfPlayTrainingContext(AllFactoriesContext):
     def make_config(self) -> dict[str, Any]:
         """A tournament-like config with a placeholder in every factory (placeholder `i` is factory `i`)."""
         seed = int(np.random.randint(0, 2**31 - 1))
-        # selfplay_config seeds the global generators: keep the caller's random sequence going
-        py_state, np_state = random.getstate(), np.random.get_state()
-        try:
+        # selfplay_config seeds the global generators (and negmas'): keep the caller's random state
+        with preserved_random_state():
             config = selfplay_config(
                 seed, self.track, self.year, n_steps=self.n_steps, agents_per_level=self.agents_per_level, **self.tournament_kwargs
             )
-        finally:
-            random.setstate(py_state)
-            np.random.set_state(np_state)
         config["info"]["placeholder_indices"] = list(range(self.n_factories))
         if self.name:
             from negmas.helpers.strings import unique_name

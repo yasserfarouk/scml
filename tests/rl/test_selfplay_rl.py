@@ -85,6 +85,12 @@ def test_training_context_uses_the_selfplay_generator(track):
     assert tuple(np.bincount(agent_levels(config))) == size
     again = selfplay_config(7, track, n_steps=N_STEPS, agents_per_level=size)
     assert pickle.dumps(config["profiles"]) == pickle.dumps(again["profiles"])
+    # generation does not change negmas' global seed (unseeded environments stay unseeded)
+    from negmas.helpers.rand import get_seed
+
+    before = get_seed()
+    context.make_config()
+    assert get_seed() == before
     # generation does not reset the caller's random sequence
     np.random.seed(5)
     random.seed(5)
