@@ -250,9 +250,15 @@ def decode_offers_no_time(
             responses[p] = None
             return
 
-        price = w[1] + minprice
-        if n_prices:
-            price *= n_prices / (maxprice - minprice + 1)
+        if n_prices and not continuous and n_prices < maxprice - minprice + 1:
+            # fewer price indices than prices (e.g. the std track's wide price ranges): w[1] is an index in
+            # [0, n_prices - 1], spread over the issue's range (scaling the price itself gave prices below the range)
+            scale = (maxprice - minprice) / (n_prices - 1) if n_prices > 1 else 0
+            price = min(maxprice, max(minprice, int(round(minprice + w[1] * scale))))
+        else:
+            price = w[1] + minprice
+            if n_prices:
+                price *= n_prices / (maxprice - minprice + 1)
         outcome = (int(w[0] + 0.5), step, price)
         r = responses[p]
         if r is None:

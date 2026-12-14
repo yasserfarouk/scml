@@ -642,8 +642,14 @@ def test_encode_offers_no_time_supplier():
         if not group:
             continue
         assert "+".join(group) in decoded
-    assert decoded["a11+a12+a13"] == (6, 0, ((40 + 8) / 6) * (np / (maxp - minp + 1)))
-    assert decoded["a21"] == (3, 0, 6 * (np / (maxp - minp + 1)))
+    # with fewer price indices than prices, index i maps to minp + i * (maxp - minp) / (np - 1), clipped to the
+    # issue (the encoded offsets 5 and 3 are beyond the last index, so both become the maximum price)
+    assert decoded["a11+a12+a13"] == (6, 0, maxp)
+    assert decoded["a21"] == (3, 0, maxp)
+    indices = [(2, 0), (3, 1), (0, 0), (0, 0), (0, 0), (0, 0)]
+    decoded = decode_offers_no_time(indices, len(groups), 0, groups, [], 0, False, minp, -1, maxp, n_prices=np)
+    assert decoded["a11+a12+a13"] == (2, 0, minp)
+    assert decoded["a21"] == (3, 0, maxp)
 
 
 def test_encode_offers_no_time_consumer():
@@ -697,8 +703,14 @@ def test_encode_offers_no_time_consumer():
         if not group:
             continue
         assert "+".join(group) in decoded
-    assert decoded["a11+a12+a13"] == (6, 0, ((40 + 8) / 6) * (np / (maxp - minp + 1)))
-    assert decoded["a21"] == (3, 0, 6 * (np / (maxp - minp + 1)))
+    # with fewer price indices than prices, index i maps to minp + i * (maxp - minp) / (np - 1), clipped to the
+    # issue (the encoded offsets 5 and 3 are beyond the last index, so both become the maximum price)
+    assert decoded["a11+a12+a13"] == (6, 0, maxp)
+    assert decoded["a21"] == (3, 0, maxp)
+    indices = [(2, 0), (3, 1), (0, 0), (0, 0), (0, 0), (0, 0)]
+    decoded = decode_offers_no_time(indices, len(groups), 0, groups, [], 0, False, minp, -1, maxp, n_prices=np)
+    assert decoded["a11+a12+a13"] == (2, 0, minp)
+    assert decoded["a21"] == (3, 0, maxp)
 
 
 def test_encode_offers_no_time_both():
@@ -781,13 +793,12 @@ def test_encode_offers_no_time_both():
         if not group:
             continue
         assert "+".join(group) in decoded
-    assert decoded["a11+a12+a13"] == (6, 0, (np / (maxip - minip + 1)) * (40 + 8) / 6)
-    assert decoded["a21"] == (3, 0, (np / (maxip - minip + 1)) * 6)
-    assert decoded["b11+b12"] == (5, 0, (np / (maxop - minop + 1)) * (18 + 66) / 5)
-    assert (
-        decoded["b21+b22"] is not None
-        and sum(abs(a - b) for a, b in zip(decoded["b21+b22"], (11, 0, (np / (maxop - minop + 1)) * (88 + 39) / 11), strict=False)) < 1e-4
-    )
+    # fewer price indices than prices: the encoded offsets are beyond the last index (1) so they become the maximum
+    # price of the issue (scaling the price itself, as before, gave prices below the issue's minimum)
+    assert decoded["a11+a12+a13"] == (6, 0, maxip)
+    assert decoded["a21"] == (3, 0, maxip)
+    assert decoded["b11+b12"] == (5, 0, maxop)
+    assert decoded["b21+b22"] == (11, 0, maxop)
 
 
 @mark.parametrize("extend", [False, True])
