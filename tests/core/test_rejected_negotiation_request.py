@@ -1,0 +1,115 @@
+"""A negotiation request rejected by the partner must fail cleanly, not crash the world.
+
+negmas returns a truthy ``NegotiationInfo`` without a mechanism when a partner rejects a
+request. ``SCMLBaseWorld._request_negotiation`` used to assert that the mechanism existed,
+so SCML2020 agents (run through ``OneShotSCML2020Adapter``) crashed 2024+ OneShot and Std
+worlds whenever they requested negotiations.
+"""
+
+from __future__ import annotations
+
+import pytest
+from negmas import SAONegotiator
+from negmas.situated import NegotiationInfo
+
+from scml.oneshot.adapter import OneShotSCML2020Adapter
+from scml.oneshot.agents import RandomOneShotAgent
+from scml.oneshot.helper import AWIHelper
+from scml.oneshot.world import (
+    SCML2024OneShotWorld,
+    SCML2027OneShotWorld,
+)
+from scml.scml2020.agents import DecentralizingAgent, DoNothingAgent
+from scml.std.agents import RandomStdAgent
+from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
+
+N_STEPS = 5
+
+
+@pytest.mark.parametrize("agent_type", [DecentralizingAgent, DoNothingAgent])
+@pytest.mark.parametrize(
+    "world_type,other",
+    [
+        (SCML2024OneShotWorld, RandomOneShotAgent),
+        (SCML2027OneShotWorld, RandomOneShotAgent),
+        (SCML2024StdWorld, RandomStdAgent),
+        (SCML2027StdWorld, RandomStdAgent),
+    ],
+)
+def test_scml2020_agent_in_new_worlds_does_not_crash(world_type, other, agent_type):
+    """SCML2020 agents reject requests (``DoNothingAgent`` rejects all of them) and request negotiations themselves."""
+    world = world_type(
+        **world_type.generate(
+            agent_types=[agent_type, other],
+            n_steps=N_STEPS,
+            n_processes=2,
+            random_agent_types=False,
+        ),
+        construct_graphs=False,
+    )
+    world.run()
+    assert world.current_step == N_STEPS
+
+
+def _world_with_adapter():
+    world = SCML2024OneShotWorld(
+        **SCML2024OneShotWorld.generate(
+            agent_types=[DecentralizingAgent, RandomOneShotAgent],
+            n_steps=3,
+            n_processes=2,
+            random_agent_types=False,
+        ),
+        construct_graphs=False,
+    )
+    world.step()
+    adapter = next(a for a in world.agents.values() if isinstance(a, OneShotSCML2020Adapter) and world.agent_suppliers[a.id])
+    return world, adapter
+
+
+def _rejected(world):
+    def rejected(*args, caller=None, partners=(), annotation=None, issues=None, **kwargs):
+        return NegotiationInfo(
+            mechanism=None,
+            partners=list(partners),
+            annotation=annotation or {},
+            issues=issues or [],
+            requested_at=world.current_step,
+            rejectors=[_ for _ in partners if _ is not caller],
+            caller=caller,
+        )
+
+    return rejected
+
+
+@pytest.mark.parametrize("rejection", ["no_mechanism", "none"])
+def test_rejected_request_returns_failure(monkeypatch, rejection):
+    world, adapter = _world_with_adapter()
+    aid = adapter.id
+    monkeypatch.setattr(
+        world,
+        "request_negotiation_about",
+        _rejected(world) if rejection == "no_mechanism" else (lambda *args, **kwargs: None),
+    )
+    product = world.agent_profiles[aid].input_product
+    partner = next(iter(world.agent_suppliers[aid]))
+    before = dict(world._agent_negotiations[aid]["buy"])
+
+    result = world._request_negotiation(agent_id=aid, product=product, partner=partner, negotiator=SAONegotiator(), is_buy=True)
+    assert result is None
+    assert world._agent_negotiations[aid]["buy"] == before
+
+    # the AWI used by SCML2020 agents in OneShot/Std worlds reports the failure as False
+    helper = adapter._obj.awi
+    assert isinstance(helper, AWIHelper)
+    assert (
+        helper.request_negotiation(
+            is_buy=True,
+            product=product,
+            quantity=1,
+            unit_price=1,
+            time=world.current_step,
+            partner=partner,
+            negotiator=SAONegotiator(),
+        )
+        is False
+    )

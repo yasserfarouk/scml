@@ -2544,7 +2544,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
 
         Returns:
 
-            `True` if the partner accepted and the negotiation is ready to start
+            The `NegotiationInfo` if the partner accepted and the negotiation is ready to start, `None` if the
+            request was rejected (by the caller or the partner).
 
         """
         if is_buy:
@@ -2591,9 +2592,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             req_id=req_id,
             annotation=annotation,
         )
-        # signal failure if the request is rejected
-        if not result:
-            return result
+        # signal failure if the request is rejected. negmas returns a (truthy)
+        # NegotiationInfo without a mechanism when a partner rejects the request
+        if not result or result.mechanism is None:
+            return None
         partner_ = [_ for _ in partners if _ != agent.id][0]
         if is_buy:
             buyer, seller = agent.id, partner_

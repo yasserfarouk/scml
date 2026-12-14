@@ -50,6 +50,13 @@ Unreleased
   Generating self-play configs and running self-play worlds serially no longer leave the global generators (and
   negmas' global seed) changed (``scml.selfplay.preserved_random_state``).
 
+**Bug fixes**
+
+* A negotiation request rejected by the partner no longer crashes OneShot and Std worlds (2024+):
+  ``SCMLBaseWorld._request_negotiation`` returns ``None`` (and the AWI's ``request_negotiation`` ``False``) when negmas
+  reports the rejection as a ``NegotiationInfo`` without a mechanism. SCML2020 agents running through
+  ``OneShotSCML2020Adapter`` (which reject or request negotiations) crashed these worlds with an ``AssertionError``.
+
 0.9.0 (2026.12.14)
 ------------------
 
