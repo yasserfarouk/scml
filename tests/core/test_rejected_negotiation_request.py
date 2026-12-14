@@ -1,4 +1,6 @@
-"""A negotiation request rejected by the partner must fail cleanly, not crash the world.
+"""SCML2020 agents in the 2024+ OneShot/Std worlds and negotiation requests that are rejected.
+
+A negotiation request rejected by the partner must fail cleanly, not crash the world.
 
 negmas returns a truthy ``NegotiationInfo`` without a mechanism when a partner rejects a
 request. ``SCMLBaseWorld._request_negotiation`` used to assert that the mechanism existed,
@@ -10,16 +12,24 @@ from __future__ import annotations
 
 import pytest
 from negmas import SAONegotiator
+from negmas.sao import SAOMechanism
+from negmas.sao.controllers import ControlledSAONegotiator
 from negmas.situated import NegotiationInfo
 
 from scml.oneshot.adapter import OneShotSCML2020Adapter
 from scml.oneshot.agents import RandomOneShotAgent
 from scml.oneshot.helper import AWIHelper
+from scml.oneshot.sysagents import DefaultOneShotAdapter
 from scml.oneshot.world import (
     SCML2024OneShotWorld,
     SCML2027OneShotWorld,
 )
-from scml.scml2020.agents import DecentralizingAgent, DoNothingAgent
+from scml.scml2020.agents import (
+    DecentralizingAgent,
+    DoNothingAgent,
+    IndDecentralizingAgent,
+    MarketAwareIndDecentralizingAgent,
+)
 from scml.std.agents import RandomStdAgent
 from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
 
@@ -148,3 +158,47 @@ def test_scml2020_awi_rejected_request_returns_false(monkeypatch):
     )
     assert calls, "the request did not reach the world"
     assert world._registered_negs[key] == before
+
+
+@pytest.mark.parametrize("agent_type", [IndDecentralizingAgent, MarketAwareIndDecentralizingAgent])
+@pytest.mark.parametrize(
+    "world_type,other",
+    [
+        (SCML2024OneShotWorld, RandomOneShotAgent),
+        (SCML2024StdWorld, RandomStdAgent),
+    ],
+)
+def test_scml2020_agent_requesting_several_negotiations_with_a_partner(world_type, other, agent_type):
+    """These agents request several negotiations with the same partner in one step."""
+    world = world_type(
+        **world_type.generate(agent_types=[agent_type, other], n_steps=N_STEPS, random_agent_types=False),
+        construct_graphs=False,
+    )
+    world.run()
+    assert world.current_step == N_STEPS
+
+
+def test_oneshot_agent_rejects_a_second_negotiation_with_the_same_partner():
+    """A OneShot agent keys its negotiators by partner: a second request must not replace the running negotiator."""
+    world = SCML2024OneShotWorld(
+        **SCML2024OneShotWorld.generate(agent_types=RandomOneShotAgent, n_steps=3, n_processes=2),
+        construct_graphs=False,
+    )
+    world.step()
+    adapter = next(a for a in world.agents.values() if isinstance(a, DefaultOneShotAdapter))
+    agent = adapter._obj
+    issues = world._current_issues[world.agent_profiles[adapter.id].output_product]
+    running = agent.create_negotiator(ControlledSAONegotiator, id="partner", name="partner")
+    assert SAOMechanism(issues=issues, n_steps=10).add(running) is not False
+    assert running.nmi is not None and not running.nmi.state.ended
+    stale = agent.create_negotiator(ControlledSAONegotiator, id="stale", name="stale")  # its request was rejected
+
+    def respond(partner):
+        return adapter._respond_to_negotiation_request(partner, [partner, adapter.id], issues, {}, None, None, None)
+
+    assert respond("partner") is None
+    assert agent.negotiators["partner"][0] is running
+    # a negotiator that never joined a negotiation is replaced, as are new partners
+    replacement = respond("stale")
+    assert replacement is not None and replacement is not stale
+    assert respond("another") is not None

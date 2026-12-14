@@ -257,6 +257,13 @@ class DefaultOneShotAdapter(Adapter, OneShotUFunCreatorMixin):
         partner = [_ for _ in partners if _ != self.id][0]
         if not self._obj:
             return None
+        # the agent's negotiators are keyed by the partner's ID (one negotiation per partner): a second request from the
+        # same partner (e.g. an SCML2020 agent requesting several negotiations) would replace the running negotiator.
+        # A negotiator that never joined a negotiation (rejected request) or whose negotiation ended can be replaced.
+        if partner in self._obj.negotiators:
+            nmi = self._obj.negotiators[partner][0].nmi
+            if nmi is not None and not nmi.state.ended:
+                return None
         neg = self._obj.create_negotiator(
             ControlledSAONegotiator,  # type: ignore
             name=partner,

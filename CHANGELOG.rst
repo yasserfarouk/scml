@@ -59,6 +59,10 @@ Unreleased
 * SCML2020/2021 worlds: ``SCML2020AWI.request_negotiation`` returns ``False`` for a request the partner rejected
   (it returned the truthy ``NegotiationInfo``, so the rejection was reported as a success, counted towards the pair's
   registered negotiations and its negotiator added to the controller).
+* OneShot/Std worlds (2024+): a OneShot or Std agent rejects a negotiation request from a partner it is already
+  negotiating with (its negotiators are keyed by the partner's ID). SCML2020 agents that request several negotiations
+  with the same partner in a step (e.g. ``IndDecentralizingAgent``, ``MarketAwareIndDecentralizingAgent``,
+  ``DecentralizingAgent``) replaced the running negotiator, and the world crashed with a ``KeyError`` in ``get_nmi``.
 
 0.9.0 (2026.12.14)
 ------------------
