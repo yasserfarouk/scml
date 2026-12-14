@@ -11,3 +11,7 @@ sphinxcontrib-fulltoc
 sphinxcontrib-napoleon
 sphinxcontrib-websupport
 stringcase
+docutils>=0.23.1 # not directly required, pinned by Snyk to avoid a vulnerability
+mistune>=3.3.4 # not directly required, pinned by Snyk to avoid a vulnerability
+soupsieve>=4.0 # not directly required, pinned by Snyk to avoid a vulnerability
+tornado>=6.6.1 # not directly required, pinned by Snyk to avoid a vulnerability
