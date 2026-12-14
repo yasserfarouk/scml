@@ -1014,6 +1014,8 @@ def selfplay_evaluation(
         - With a `path`, a resumed evaluation must use the same track and year; `n_configs` may grow (configs
           depend only on the seed and their index).
         - Worlds that raise are recorded with an `error` and are not saved, so a resumed run tries them again.
+        - A resumed run matches saved worlds by competitor label (the class name, ``#k`` for repeated classes) and
+          config index: use a new `path` after changing a competitor's code or params.
     """
     track = _check_track(track)
     isolation = _check_isolation(isolation)
