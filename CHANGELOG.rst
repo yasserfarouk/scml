@@ -56,6 +56,9 @@ Unreleased
   ``SCMLBaseWorld._request_negotiation`` returns ``None`` (and the AWI's ``request_negotiation`` ``False``) when negmas
   reports the rejection as a ``NegotiationInfo`` without a mechanism. SCML2020 agents running through
   ``OneShotSCML2020Adapter`` (which reject or request negotiations) crashed these worlds with an ``AssertionError``.
+* SCML2020/2021 worlds: ``SCML2020AWI.request_negotiation`` returns ``False`` for a request the partner rejected
+  (it returned the truthy ``NegotiationInfo``, so the rejection was reported as a success, counted towards the pair's
+  registered negotiations and its negotiator added to the controller).
 
 0.9.0 (2026.12.14)
 ------------------

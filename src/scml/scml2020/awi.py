@@ -341,8 +341,10 @@ class AWI(AgentWorldInterface):
             extra=dict(**extra),
         )
         result = self.request_negotiation_about(issues=issues, partners=partners, req_id=req_id, annotation=annotation)
-        if result:
-            self._world._registered_negs[tuple(sorted([partner, self.agent.id]))] += 1
+        # negmas returns a (truthy) NegotiationInfo without a mechanism when the partner rejects the request
+        if not result or result.mechanism is None:
+            return False
+        self._world._registered_negs[tuple(sorted([partner, self.agent.id]))] += 1
         return result
 
     def schedule_production(

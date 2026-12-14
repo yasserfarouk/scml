@@ -113,3 +113,38 @@ def test_rejected_request_returns_failure(monkeypatch, rejection):
         )
         is False
     )
+
+
+def test_scml2020_awi_rejected_request_returns_false(monkeypatch):
+    """The SCML2020 AWI reports a rejected request as failed and does not count it as a registered negotiation."""
+    from scml.scml2020 import SCML2020World
+
+    world = SCML2020World(
+        **SCML2020World.generate(agent_types=[DecentralizingAgent, DoNothingAgent], n_steps=5),
+        construct_graphs=False,
+    )
+    world.step()
+    calls = []
+    reject = _rejected(world)
+
+    def rejected(*args, **kwargs):
+        calls.append(kwargs)
+        return reject(*args, **kwargs)
+
+    monkeypatch.setattr(world, "request_negotiation_about", rejected)
+    agent = next(a for a in world.agents.values() if isinstance(a, DecentralizingAgent) and a.awi.my_suppliers)
+    awi = agent.awi
+    partner = awi.my_suppliers[0]
+    key = tuple(sorted([partner, agent.id]))
+    before = world._registered_negs[key]
+    assert not awi.request_negotiation(
+        is_buy=True,
+        product=awi.my_input_product,
+        quantity=(1, 2),
+        unit_price=(1, 2),
+        time=(world.current_step + 1, world.current_step + 2),
+        partner=partner,
+        negotiator=SAONegotiator(),
+    )
+    assert calls, "the request did not reach the world"
+    assert world._registered_negs[key] == before
