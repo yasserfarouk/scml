@@ -62,6 +62,7 @@ __all__ = [
     "PRIMARY_METRIC",
     "selfplay_world_type",
     "selfplay_configs",
+    "selfplay_config",
     "selfplay_world",
     "selfplay_metrics",
     "selfplay_evaluation",
@@ -99,6 +100,7 @@ _SUMMARY_COLUMNS = (
     "disposal_cost",
     "storage_cost",
     "idle_line_cost",
+    "n_rl_fallbacks",
 )
 
 
@@ -167,12 +169,16 @@ def _generate_config(
     max_factories_per_level: int,
     n_processes: int | tuple[int, int] | None,
     generate_kwargs: dict[str, Any],
+    agents_per_level: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     from scml.utils import anac_config_generator_oneshot, anac_config_generator_std
 
     world_type = selfplay_world_type(track, year)
     placeholder = _placeholder(track)
     _seed_everything(seed)
+    if agents_per_level is not None:
+        agents_per_level = tuple(int(_) for _ in agents_per_level)
+        n_processes = len(agents_per_level)
     if n_processes is None:
         # as in the year's runners: OneShot tournaments have two levels, Std ones 2-4
         n_processes = 2 if track == "oneshot" else (2, 4)
@@ -199,6 +205,9 @@ def _generate_config(
     world_params = {k: v for k, v in world_params.items() if k not in ("__exact_params", "__context", "agent_types", "agent_params")}
     world_params.pop("name", None)
     world_params.pop("random_agent_types", None)
+    if agents_per_level is not None:  # a pinned world size: everything else as sampled by the generator
+        world_params["agent_processes"] = [lvl for lvl, k in enumerate(agents_per_level) for _ in range(k)]
+        world_params["n_processes"] = len(agents_per_level)
     _seed_everything(seed)
     config = single_strategy_config(world_type, placeholder, **world_params)
     for p in config["profiles"]:  # as the tournament generator does
@@ -268,6 +277,44 @@ def selfplay_configs(
             _atomic_write(file, pickle.dumps(config))
         configs.append(config)
     return configs
+
+
+def selfplay_config(
+    seed: int,
+    track: str = "oneshot",
+    year: int = 2027,
+    n_steps: int | tuple[int, int] | None = None,
+    agents_per_level: Sequence[int] | None = None,
+    min_factories_per_level: int = 4,
+    max_factories_per_level: int = 6,
+    n_processes: int | tuple[int, int] | None = None,
+    **generate_kwargs,
+) -> dict[str, Any]:
+    """ONE configuration of the kind `selfplay_configs` generates (a placeholder in every factory), from `seed`.
+
+    Args:
+        seed: The seed of this configuration (the same seed gives the same configuration).
+        track, year, n_steps, min_factories_per_level, max_factories_per_level, n_processes, generate_kwargs: As in
+            `selfplay_configs`.
+        agents_per_level: If given, the number of factories at every level (e.g. ``(4, 5)``), which also fixes the
+                          number of levels. Every other setting is sampled by the year's tournament generator as in
+                          the evaluation. RL self-play training uses it to train on worlds of one size
+                          (`scml.oneshot.rl.selfplay.SelfPlayTrainingContext`).
+
+    Remarks:
+        - Seeds python's and numpy's global generators (as every configuration of `selfplay_configs`).
+    """
+    return _generate_config(
+        _check_track(track),
+        year,
+        int(seed),
+        n_steps,
+        min_factories_per_level,
+        max_factories_per_level,
+        n_processes,
+        generate_kwargs,
+        agents_per_level=agents_per_level,
+    )
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -583,6 +630,15 @@ def _idle_line_cost(world: SCMLBaseWorld, ids: Sequence[str]) -> float:
     return total
 
 
+def _n_rl_fallbacks(world: SCMLBaseWorld, ids: Sequence[str]) -> int:
+    n = 0
+    for aid in ids:
+        agent = getattr(world.agents[aid], "_obj", world.agents[aid])
+        check = getattr(agent, "has_no_valid_model", None)
+        n += bool(callable(check) and check())
+    return n
+
+
 def selfplay_metrics(world: SCMLBaseWorld) -> dict[str, Any]:
     """The metrics of a finished self-play world.
 
@@ -600,6 +656,8 @@ def selfplay_metrics(world: SCMLBaseWorld) -> dict[str, Any]:
         - `idle_line_cost`: total cost of idle production lines (Std 2027 middle levels; 0 otherwise). It is
           already part of every profit and score; it is derived from the daily productivity of every factory.
         - `expected_welfare`: the reference used for `normalized_welfare`.
+        - `n_rl_fallbacks`: factories run by an RL agent that did not use its model but its fallback agent (its
+          managers rejected the world). 0 for other agents. Scores of such worlds are not the model's.
     """
     m = all_factories_metrics(world)
     ids = [aid for aid in world.non_system_agent_ids if not is_system_agent(aid)]
@@ -618,6 +676,7 @@ def selfplay_metrics(world: SCMLBaseWorld) -> dict[str, Any]:
             "profit_std": float(profits.std()) if len(profits) else math.nan,
             "profit_spread": float(profits.max() - profits.min()) if len(profits) else math.nan,
             "idle_line_cost": _idle_line_cost(world, ids),
+            "n_rl_fallbacks": _n_rl_fallbacks(world, ids),
         }
     )
     m.pop("relative_welfare", None)  # same as normalized_welfare (which is NaN instead of None when unknown)
@@ -937,6 +996,7 @@ def _normalize_competitors(
     competitors: Sequence[type | str],
     params: Sequence[dict[str, Any] | None] | None,
     track: str,
+    names_: Sequence[str | None] | None = None,
 ) -> list[tuple[str, type | str, dict[str, Any] | None]]:
     if isinstance(competitors, (str, type)):
         competitors = [competitors]
@@ -953,6 +1013,10 @@ def _normalize_competitors(
             c = prefix + c
         resolved.append(c)
     names = [c.split(".")[-1] if isinstance(c, str) else c.__name__ for c in resolved]
+    if names_given := list(names_ or []):
+        if len(names_given) != len(competitors):
+            raise ValueError(f"Got {len(names_given)} competitor names for {len(competitors)} competitors")
+        names = [str(g) if g else n for g, n in zip(names_given, names, strict=True)]
     labels = []
     for i, n in enumerate(names):
         label = n if names.count(n) == 1 else f"{n}#{names[:i].count(n) + 1}"
@@ -990,6 +1054,7 @@ def selfplay_evaluation(
     extra_modules: Iterable[str] = (),
     progress_callback: Callable[[dict[str, Any], int, int], None] | None = None,
     verbose: bool = False,
+    competitor_names: Sequence[str | None] | None = None,
     **generate_kwargs,
 ) -> SelfPlayResults:
     """Self-play evaluation: every competitor runs in every factory (independent copies) of the same worlds.
@@ -1015,6 +1080,9 @@ def selfplay_evaluation(
         extra_modules: Extra modules to re-import (``"process"``) or watch (``"check"``) for every competitor.
         progress_callback: Called with (row, n_done, n_total) after every world.
         verbose: Print progress.
+        competitor_names: Optional labels, one per competitor (``None`` keeps the class name). Use them to tell apart
+                          competitors of the same class, e.g. RL agents running different models (see
+                          `scml.oneshot.rl.selfplay.rl_competitor`).
         **generate_kwargs: Passed to the year's tournament config generator.
 
     Returns:
@@ -1028,12 +1096,15 @@ def selfplay_evaluation(
         - Worlds that raise are recorded with an `error` and are not saved, so a resumed run tries them again.
         - A resumed run matches saved worlds by competitor label (the class name, ``#k`` for repeated classes) and
           config index: use a new `path` after changing a competitor's code or params.
+        - An RL agent (`scml.oneshot.rl.OneShotRLAgent` or `scml.std.rl.StdRLAgent`) can compete: pass the class and
+          its parameters (`scml.oneshot.rl.selfplay.rl_competitor` builds both from a trained model). The column
+          `n_rl_fallbacks` counts the factories of a world in which it did NOT use its model but its fallback agent.
     """
     track = _check_track(track)
     isolation = _check_isolation(isolation)
     world_type = selfplay_world_type(track, year)
     jobs = _parse_parallelism(parallelism, n_jobs)
-    comps = _normalize_competitors(competitors, competitor_params, track)
+    comps = _normalize_competitors(competitors, competitor_params, track, competitor_names)
     for label, comp, _ in comps:
         if isinstance(comp, str):
             try:

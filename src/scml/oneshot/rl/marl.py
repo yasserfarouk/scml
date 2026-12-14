@@ -145,6 +145,7 @@ def make_marl_env(
     track: str = "oneshot",
     fast: bool | str = False,
     deployment_timing: bool = False,
+    control: str = "some",
     **context_params: Any,
 ) -> OneShotMAEnv:
     """
@@ -175,6 +176,12 @@ def make_marl_env(
                            fast simulator, which always has deployment timing.
         check_context: Check that the managers' context covers the environment's context. Pass `False` for
                        managers whose context is broader than any generated context (e.g. deployment managers).
+        control: ``"some"`` (default): the policy controls `n_agents` factories, built-in agents run the others.
+                 ``"all"``: the policy controls EVERY factory of worlds drawn as in the self-play evaluation (no
+                 built-in agents): returns ``scml.oneshot.rl.selfplay.make_selfplay_env(track=track, year=year,
+                 fast=fast, ...)``, to which `**context_params` (e.g. ``agents_per_level=(4, 5)``, ``pad=True``,
+                 ``reward="mean"``, ``n_steps=20``) and the managers/reward arguments are passed. `context`,
+                 `n_agents` and `check_context` are not used.
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
 
     Returns:
@@ -187,6 +194,25 @@ def make_marl_env(
         - For a world in which ALL factories are controlled, pass a context whose generated worlds
           contain only placeholders (number of placeholders == number of factories).
     """
+    if control == "all":
+        if context is not None:
+            raise ValueError("control='all' generates its own worlds (as the self-play evaluation): do not pass a context")
+        from scml.oneshot.rl.selfplay import make_selfplay_env
+
+        return make_selfplay_env(  # type: ignore[return-value]
+            track=track,
+            year=year,
+            fast=fast,
+            observation_manager=observation_manager,
+            action_manager=action_manager,
+            observation_manager_params=observation_manager_params,
+            action_manager_params=action_manager_params,
+            reward_function=reward_function,  # type: ignore[arg-type]
+            deployment_timing=deployment_timing,
+            **context_params,
+        )
+    if control != "some":
+        raise ValueError(f"Unknown control {control!r}: use 'some' (n_agents factories) or 'all' (every factory)")
     if context is None:
         context = make_marl_context(n_agents, year, track=track, **context_params)
     elif context_params:
@@ -511,14 +537,17 @@ def _max(x: Any) -> int:
 
 
 def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
-    """Whether the managers of `context` can encode the world: same rules (year group, track, single price), same
-    number of levels, lines and at most as many factories per level as the context allows."""
+    """Whether the managers of `context` can encode the world: same rules (year group, track, single price), a number
+    of levels the context generates (its value, or any value of its range), at most as many lines and factories per
+    level as the context allows."""
     ok, reason = _same_rules(context, world)
     if not ok:
         return ok, reason
     n_processes = getattr(context, "n_processes", None)
-    if n_processes is not None and world.n_processes != _max(n_processes):
-        return False, f"{world.n_processes=} but the managers handle {n_processes} levels"
+    if n_processes is not None:
+        low, high = (min(n_processes), max(n_processes)) if isinstance(n_processes, (tuple, list)) else (n_processes, n_processes)
+        if not low <= world.n_processes <= high:
+            return False, f"{world.n_processes=} but the managers handle {n_processes} levels"
     n_lines = getattr(context, "n_lines", None)
     info = world.info or {}
     if n_lines is not None and "n_lines" in info and _max(info["n_lines"]) > _max(n_lines):
@@ -553,6 +582,18 @@ def _is_valid_world_for_deployment(self, world, raise_on_failure=False, warn_on_
 _DEPLOYMENT_TYPES: dict[type, type] = {}
 
 
+def _rebuild_deployment(base: type, state: Any) -> BaseContext:
+    """Unpickles a deployment context (its class is created on demand, also in other processes)."""
+    obj = object.__new__(_deployment_type(base))
+    obj.__setstate__(state)  # type: ignore[attr-defined]
+    return obj
+
+
+def _reduce_deployment(self) -> tuple:
+    # the class is created at run time: pickle the context through its base class (importable everywhere)
+    return _rebuild_deployment, (type(self).__bases__[0], self.__getstate__())
+
+
 def _deployment_type(cls: type) -> type:
     """A subclass of a context type (same fields and slots) whose world check is only structural."""
     if cls not in _DEPLOYMENT_TYPES:
@@ -560,7 +601,13 @@ def _deployment_type(cls: type) -> type:
         sub = type(
             name,
             (cls,),
-            {"__slots__": (), "__module__": __name__, "__qualname__": name, "is_valid_world": _is_valid_world_for_deployment},
+            {
+                "__slots__": (),
+                "__module__": __name__,
+                "__qualname__": name,
+                "is_valid_world": _is_valid_world_for_deployment,
+                "__reduce__": _reduce_deployment,
+            },
         )
         globals()[name] = sub
         _DEPLOYMENT_TYPES[cls] = sub

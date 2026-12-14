@@ -1,0 +1,366 @@
+"""Tests of self-play RL training (scml.oneshot.rl.selfplay): every factory controlled, frozen snapshots, evaluation."""
+
+from __future__ import annotations
+
+import pickle
+import random
+
+import numpy as np
+import pytest
+
+from scml.oneshot.rl.env import make_rl_env
+from scml.oneshot.rl.marl import make_marl_env, rl_agent_params
+from scml.oneshot.rl.selfplay import (
+    FrozenPolicy,
+    OpponentPool,
+    SelfPlayMAEnv,
+    SelfPlaySingleEnv,
+    SelfPlayTrainingContext,
+    make_selfplay_env,
+    reward_weight,
+    rl_competitor,
+    sample_size,
+    selfplay_managers,
+    selfplay_sizes,
+)
+from scml.placement import agent_levels
+from scml.selfplay import selfplay_config, selfplay_configs, selfplay_world, selfplay_world_type
+
+N_STEPS = 4
+
+
+def _episode(env, seed: int = 0, policy=None):
+    """Runs one episode with random (or policy) actions for every agent; returns (steps, summed rewards, infos)."""
+    obs, infos = env.reset(seed=seed)
+    totals = dict.fromkeys(env.possible_agents, 0.0)
+    n = 0
+    while env.agents:
+        actions = {k: (env.action_space(k).sample() if policy is None else policy(obs[k])) for k in env.agents}
+        obs, rewards, terms, truncs, infos = env.step(actions)
+        for k in env.possible_agents:
+            assert env.observation_space(k).contains(obs[k])
+            totals[k] += rewards[k]
+        assert not any(truncs.values())
+        n += 1
+    assert all(terms.values())
+    return n, totals, infos
+
+
+# ---------------------------------------------------------------------------------------------- sizes and context
+
+
+def test_sizes_cover_the_generator_range():
+    assert len(selfplay_sizes("oneshot")) == 9
+    assert set(selfplay_sizes("oneshot")) == {(a, b) for a in range(4, 7) for b in range(4, 7)}
+    std = selfplay_sizes("std")
+    assert {len(s) for s in std} == {2, 3, 4}
+    assert len(std) == 9 + 27 + 81
+    assert sample_size(3) == sample_size(3)
+    assert sample_size(3, "std") in std
+    with pytest.raises(ValueError):
+        selfplay_sizes("unknown")
+
+
+def test_reward_weights():
+    assert reward_weight("own") == 0.0
+    assert reward_weight("mean") == 1.0
+    assert reward_weight(0.25) == 0.25
+    for bad in ("best", 1.5, -0.1):
+        with pytest.raises(ValueError):
+            reward_weight(bad)
+
+
+@pytest.mark.parametrize("track", ["oneshot", "std"])
+def test_training_context_uses_the_selfplay_generator(track):
+    size = (4, 5) if track == "oneshot" else (4, 5, 4)
+    context = SelfPlayTrainingContext(agents_per_level=size, track=track, n_steps=N_STEPS)
+    assert context.world_type is selfplay_world_type(track, 2027)
+    assert context.non_competitors == ()
+    np.random.seed(1)
+    world, agents = context.generate()
+    assert tuple(np.bincount(agent_levels(world))) == size
+    assert len(agents) == sum(size) and world.n_steps == N_STEPS
+    # the same seed gives the evaluation's config with the size pinned
+    config = selfplay_config(7, track, n_steps=N_STEPS, agents_per_level=size)
+    assert tuple(np.bincount(agent_levels(config))) == size
+    again = selfplay_config(7, track, n_steps=N_STEPS, agents_per_level=size)
+    assert pickle.dumps(config["profiles"]) == pickle.dumps(again["profiles"])
+    # generation does not reset the caller's random sequence
+    np.random.seed(5)
+    random.seed(5)
+    context.make_config()
+    a, b = np.random.rand(), random.random()
+    np.random.seed(5)
+    random.seed(5)
+    np.random.randint(0, 2**31 - 1)  # what make_config draws
+    assert (a, b) == (np.random.rand(), random.random())
+
+
+def test_selfplay_configs_unchanged_by_pinning_option():
+    """Existing evaluation configs do not depend on the new agents_per_level option."""
+    first = selfplay_configs(2, "oneshot", n_steps=N_STEPS, seed=3)
+    second = selfplay_configs(2, "oneshot", n_steps=N_STEPS, seed=3)
+    assert [c["info"]["selfplay_hash"] for c in first] == [c["info"]["selfplay_hash"] for c in second]
+
+
+# ---------------------------------------------------------------------------------------------- all-factory MARL
+
+
+@pytest.mark.parametrize("track,fast", [("oneshot", True), ("oneshot", False), ("std", False)])
+def test_all_factories_controlled(track, fast):
+    size = (4, 5) if track == "oneshot" else (4, 4, 5)
+    env = make_marl_env(control="all", track=track, fast=fast, n_steps=N_STEPS, agents_per_level=size)
+    assert isinstance(env, SelfPlayMAEnv)
+    assert env.possible_agents == [f"agent_{i}" for i in range(sum(size))]
+    n, totals, infos = _episode(env, seed=0)
+    assert n > 0
+    assert env.world_size == size
+    if fast:
+        assert type(env.inner).__name__ == "FastOneShotMAEnv"
+        sim = env.inner.sim
+        assert sim.market.n_agents == sum(size) and len(sim.market.rl_indices) == sum(size)
+        assert all(p is None for p in sim.partners)  # no built-in partner
+    else:
+        world = env.world
+        assert len(world.non_system_agent_ids) == sum(size)
+        assert {a.id for a in env.controlled_agents.values()} == set(world.non_system_agent_ids)
+        levels = [infos[k]["level"] for k in env.possible_agents]
+        assert levels == sorted(levels)  # keys in level order
+    # spaces are those of a deployed agent
+    obs, act = selfplay_managers(track)
+    assert repr(env.observation_space("agent_0")) == repr(obs.make_space())
+    assert repr(env.action_space("agent_0")) == repr(act.make_space())
+
+
+def test_fixed_size_is_drawn_from_the_range_by_default():
+    env = make_selfplay_env(fast=True, n_steps=N_STEPS, size_seed=11)
+    assert env.sizes == [sample_size(11)]
+    assert env.sizes[0] in selfplay_sizes()
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_padded_mode(fast):
+    env = make_selfplay_env(fast=fast, pad=True, n_steps=N_STEPS)
+    assert len(env.possible_agents) == 12
+    seen = set()
+    for seed in range(6):
+        _, totals, infos = _episode(env, seed=seed)
+        size = env.world_size
+        seen.add(size)
+        padding = env.padding_agents
+        assert len(padding) == 12 - sum(size)
+        for k in padding:
+            assert infos[k]["padding"] and not infos[k]["active"]
+            assert totals[k] == 0.0
+    assert len(seen) > 1
+
+
+def test_padded_env_works_with_supersuit_vector_env():
+    pytest.importorskip("supersuit")
+    pytest.importorskip("stable_baselines3")
+    from scml.oneshot.rl.marl import make_sb3_vec_env
+
+    venv = make_sb3_vec_env(n_envs=1, control="all", fast=True, pad=True, n_steps=N_STEPS)
+    assert venv.num_envs == 12
+    venv.seed(0)
+    venv.reset()
+    episodes = 0
+    for _ in range(2000):
+        _, _, dones, _ = venv.step(np.stack([venv.action_space.sample() for _ in range(venv.num_envs)]))
+        episodes += bool(dones.all())
+        if episodes >= 3:
+            break
+    assert episodes >= 3
+    venv.close()
+
+
+@pytest.mark.parametrize("reward", ["own", "mean", 0.5])
+def test_rewards(reward):
+    own_env = make_selfplay_env(fast=True, n_steps=N_STEPS, agents_per_level=(4, 4))
+    env = make_selfplay_env(fast=True, n_steps=N_STEPS, agents_per_level=(4, 4), reward=reward)
+    w = reward_weight(reward)
+    obs, infos = env.reset(seed=3)
+    own_env.reset(seed=3)
+    rng = np.random.default_rng(0)
+    while env.agents:
+        actions = {k: rng.integers(0, env.action_space(k).nvec) for k in env.agents}
+        _, rewards, _, _, infos = env.step(actions)
+        _, own, _, _, _ = own_env.step(actions)
+        mean = np.mean([own[k] for k in env.possible_agents])
+        for k in env.possible_agents:
+            assert infos[k]["own_reward"] == pytest.approx(own[k])
+            assert rewards[k] == pytest.approx((1 - w) * own[k] + w * mean)
+
+
+def test_control_all_rejects_a_context():
+    from scml.oneshot.rl.marl import make_marl_context
+
+    with pytest.raises(ValueError):
+        make_marl_env(make_marl_context(2), control="all")
+    with pytest.raises(ValueError):
+        make_marl_env(control="several")
+
+
+# ---------------------------------------------------------------------------------------------- single learner
+
+
+def test_frozen_policy_and_pool():
+    calls = []
+
+    def a(obs):
+        calls.append("a")
+        return obs
+
+    pool = OpponentPool(max_size=2, latest_probability=1.0)
+    rng = np.random.default_rng(0)
+    assert pool.sample(rng) is None
+    pool.add(a)
+    pool.add(lambda obs: obs)
+    pool.add(a)
+    assert len(pool) == 2 and pool.n_added == 3
+    assert pool.sample(rng) is a
+    league = OpponentPool(max_size=3, latest_probability=0.0)
+    for f in ("x", "y", "z"):
+        league.add(FrozenPolicy(lambda obs, f=f: f))
+    assert {league.sample(rng)(None) for _ in range(30)} == {"x", "y"}
+    with pytest.raises(ValueError):
+        OpponentPool(max_size=0)
+
+
+@pytest.mark.parametrize("track,fast", [("oneshot", True), ("oneshot", False), ("std", False)])
+def test_single_learner_env(track, fast):
+    env = make_rl_env(opponents="self", fast=fast, track=track, n_steps=N_STEPS)
+    assert isinstance(env, SelfPlaySingleEnv)
+    calls = []
+
+    def frozen(obs):
+        calls.append(obs)
+        return np.zeros(env.action_space.shape, dtype=np.int64)
+
+    env.set_opponents(frozen)
+    seats = set()
+    for seed in range(4):
+        obs, _ = env.reset(seed=seed)
+        seats.add(env.agent)
+        assert env.observation_space.contains(obs)
+        done = False
+        while not done:
+            obs, reward, done, truncated, info = env.step(env.action_space.sample())
+            assert not truncated
+    assert calls, "the frozen opponents were never asked"
+    assert len(seats) > 1
+    with pytest.raises(ValueError):
+        make_rl_env(opponents="others")
+
+
+def test_single_learner_env_passes_gymnasium_checks():
+    from gymnasium.utils.env_checker import check_env
+
+    check_env(make_rl_env(opponents="self", fast=True, n_steps=N_STEPS), skip_render_check=True)
+
+
+def test_snapshot_refresh_with_sb3():
+    pytest.importorskip("stable_baselines3")
+    from stable_baselines3 import A2C
+    from stable_baselines3.common.vec_env import DummyVecEnv
+
+    from scml.oneshot.rl.selfplay import SelfPlayCallback, make_selfplay_single_env
+
+    venv = DummyVecEnv([lambda: make_selfplay_single_env(fast=True, n_steps=N_STEPS, pool_size=3)] * 2)
+    model = A2C("MlpPolicy", venv, n_steps=8, seed=0)
+    callback = SelfPlayCallback(refresh_every=2)
+    model.learn(64, callback=callback)
+    n_rollouts = callback.n_rollouts
+    assert n_rollouts >= 4
+    assert callback.n_refreshes == 1 + n_rollouts // 2
+    pools = venv.get_attr("opponents")
+    assert all(p.n_added == callback.n_refreshes and len(p) == min(3, callback.n_refreshes) for p in pools)
+    # snapshots are frozen copies: training on does not change them
+    snapshot = pools[0].snapshots[-1]
+    obs = venv.observation_space.sample()
+    before = snapshot(obs).copy()
+    params = [p.detach().clone() for p in snapshot.policy.parameters()]
+    model.learn(64, callback=SelfPlayCallback(refresh_every=1000))
+    assert all((a == b).all() for a, b in zip(params, snapshot.policy.parameters(), strict=True))
+    assert (snapshot(obs) == before).all()
+
+
+@pytest.mark.parametrize("track", ["oneshot", "std"])
+def test_train_selfplay_single(track):
+    pytest.importorskip("stable_baselines3")
+    from scml.oneshot.rl.selfplay import train_selfplay_single
+
+    model = train_selfplay_single(256, refresh_every=1, track=track, n_steps=N_STEPS, algorithm_params={"n_steps": 64, "batch_size": 64})
+    assert model.num_timesteps >= 256
+
+
+@pytest.mark.parametrize("track", ["oneshot", "std"])
+def test_train_selfplay_policy(track):
+    pytest.importorskip("supersuit")
+    pytest.importorskip("stable_baselines3")
+    from scml.oneshot.rl.selfplay import train_selfplay_policy
+
+    model = train_selfplay_policy(
+        512, track=track, n_steps=N_STEPS, fast="auto", reward=0.5, algorithm_params={"n_steps": 16, "batch_size": 64}
+    )
+    assert model.num_timesteps >= 512
+    obs, act = selfplay_managers(track)
+    assert repr(model.observation_space) == repr(obs.make_space())
+
+
+# ---------------------------------------------------------------------------------------------- evaluation hooks
+
+
+class _Seeded:
+    """A picklable random policy (the evaluation may run it in worker processes)."""
+
+    def __init__(self, nvec):
+        self.nvec = np.asarray(nvec)
+        self.rng = np.random.default_rng(0)
+
+    def __call__(self, obs):
+        return self.rng.integers(0, self.nvec)
+
+
+@pytest.mark.parametrize("track", ["oneshot", "std"])
+def test_rl_competitor_runs_in_every_factory_without_fallback(track):
+    _, act = selfplay_managers(track)
+    agent_type, params = rl_competitor(_Seeded(act.make_space().nvec), track=track)
+    pickle.loads(pickle.dumps(params))
+    for config in selfplay_configs(2, track, n_steps=N_STEPS, seed=5):
+        world = selfplay_world(config, agent_type, params)
+        world.run()
+        agents = [world.agents[aid]._obj for aid in world.non_system_agent_ids]
+        assert all(type(a) is agent_type for a in agents)
+        assert not any(a.has_no_valid_model() for a in agents)
+        assert world.negotiated_contract_records, "RL factories never agreed on anything"
+
+
+def test_trained_model_as_selfplay_competitor():
+    """A trained model in the self-play evaluation, in parallel worker processes, next to a built-in agent."""
+    pytest.importorskip("supersuit")
+    pytest.importorskip("stable_baselines3")
+    from scml.oneshot.rl.marl import evaluate_single_factory
+    from scml.oneshot.rl.selfplay import evaluate_selfplay, train_selfplay_policy
+    from scml.selfplay import selfplay_evaluation
+
+    model = train_selfplay_policy(256, n_steps=N_STEPS, fast=True, algorithm_params={"n_steps": 16, "batch_size": 64})
+    results = evaluate_selfplay(
+        {"policy": model, "greedy": "GreedyOneShotAgent"}, n_configs=2, n_steps=N_STEPS, seed=1, parallelism="parallel:2", isolation="check"
+    )
+    assert results.competitors == ["policy", "greedy"]
+    w = results.worlds
+    assert len(w) == 4 and not w["error"].astype(bool).any()
+    assert (w["n_rl_fallbacks"] == 0).all()
+    assert results.summary()["n_rl_fallbacks"].tolist() == [0.0, 0.0]
+    # the same through the plain API, two RL competitors told apart by name
+    t, p = rl_competitor(model)
+    named = selfplay_evaluation(
+        [t, t], competitor_params=[p, p], competitor_names=["a", "b"], n_configs=1, n_steps=N_STEPS, seed=1, parallelism="serial"
+    )
+    assert named.competitors == ["a", "b"]
+    with pytest.raises(ValueError):
+        selfplay_evaluation([t], competitor_params=[p], competitor_names=["a", "b"], n_configs=1)
+    # and the normal tournament view keeps working
+    scores = evaluate_single_factory({"policy": rl_agent_params(model)}, n_worlds=1, n_steps=N_STEPS)
+    assert scores["policy"]["fallbacks"] == 0

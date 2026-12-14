@@ -550,7 +550,7 @@ class _LoggingRLAgent(_RecordingRLAgent):
         return action
 
 
-def _record_many(n_agents: int, seed: int, monkeypatch):
+def _record_many(n_agents: int, seed: int, monkeypatch, context=None):
     from scml.oneshot.agents import Placeholder
 
     random.seed(seed)
@@ -564,7 +564,8 @@ def _record_many(n_agents: int, seed: int, monkeypatch):
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
     _, am = default_single_price_managers()
-    context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * n_agents)
+    if context is None:
+        context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * n_agents)
     config = context.world_type.replace_agents(
         context.make_config(), (Placeholder,), (_LoggingRLAgent,), ({"models": [_random_model(seed, am().make_space().nvec, [])]},)
     )
@@ -583,6 +584,22 @@ def _record_many(n_agents: int, seed: int, monkeypatch):
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_replay_parity_several_controlled_agents(n_agents, seed, monkeypatch):
     world, agents, mechanisms = _record_many(n_agents, seed, monkeypatch)
+    _check_replay_parity(world, agents, mechanisms)
+
+
+@pytest.mark.parametrize("size", [(4, 4), (5, 6)])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_replay_parity_every_factory_controlled(size, seed, monkeypatch):
+    """Self-play training worlds: RL agents in every factory, no built-in partner."""
+    from scml.oneshot.rl.selfplay import SelfPlayTrainingContext
+
+    context = SelfPlayTrainingContext(agents_per_level=size, n_steps=10)
+    world, agents, mechanisms = _record_many(sum(size), seed, monkeypatch, context=context)
+    assert len(agents) == len(world.non_system_agent_ids)
+    _check_replay_parity(world, agents, mechanisms)
+
+
+def _check_replay_parity(world, agents, mechanisms):
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_ids=tuple(a.id for a in agents))
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))

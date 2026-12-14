@@ -516,6 +516,7 @@ def make_rl_env(
     track: str = "oneshot",
     observation_manager_params: dict[str, Any] | None = None,
     action_manager_params: dict[str, Any] | None = None,
+    opponents: str | None = None,
     **context_params: Any,
 ) -> gym.Env:
     """
@@ -539,6 +540,13 @@ def make_rl_env(
         track: ``oneshot`` or ``std`` (only used if `context` is `None`).
         observation_manager_params: Extra parameters of the default observation manager.
         action_manager_params: Extra parameters of the default action manager.
+        opponents: ``None`` (default): the other factories run the context's agents (built-in ones by default).
+                   ``"self"``: single-learner self-play: every factory of worlds drawn as in the self-play evaluation
+                   is controlled, one by the learner (a random one each episode) and every other by a frozen
+                   snapshot of the learner's policy. Returns ``scml.oneshot.rl.selfplay.make_selfplay_single_env``
+                   (refresh its snapshots with ``SelfPlayCallback`` or its ``add_snapshot`` method), to which
+                   `**context_params` (e.g. ``agents_per_level=(4, 5)``, ``n_steps=20``, ``pool_size=4``,
+                   ``reward="mean"``) are passed. `context` is not used.
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
 
     Remarks:
@@ -549,6 +557,24 @@ def make_rl_env(
     """
     from scml.oneshot.rl.marl import _default_managers, make_marl_context
 
+    if opponents == "self":
+        if context is not None:
+            raise ValueError("opponents='self' generates its own worlds (as the self-play evaluation): do not pass a context")
+        from scml.oneshot.rl.selfplay import make_selfplay_single_env
+
+        return make_selfplay_single_env(
+            fast=fast,
+            observation_manager=observation_manager,
+            action_manager=action_manager,
+            reward_function=reward_function,
+            year=year,
+            track=track,
+            observation_manager_params=observation_manager_params,
+            action_manager_params=action_manager_params,
+            **context_params,
+        )
+    if opponents is not None:
+        raise ValueError(f"Unknown opponents {opponents!r}: use None (the context's agents) or 'self' (frozen copies)")
     if context is None:
         context = make_marl_context(1, year, track=track, **context_params)
     elif context_params:
