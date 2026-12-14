@@ -70,6 +70,7 @@ Unreleased
   ``MarketAwareDecentralizingAgent`` crashed OneShot/Std worlds with ``ValueError: attempt to get argmax of an empty
   sequence`` in ``scml2020.services.SyncController.counter_all``, which now also returns no responses when it gets no
   offers.
+* ``OneShotSCML2020Adapter.on_neg_request_accepted`` reported accepted requests to the SCML2020 agent as rejected.
 
 0.9.0 (2026.12.14)
 ------------------

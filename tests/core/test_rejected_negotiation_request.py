@@ -245,3 +245,14 @@ def test_world_requests_keep_the_requesting_controller_defaults():
 def test_sync_controller_counter_all_with_no_offers():
     """negmas calls counter_all with no offers when every offer came from a negotiation that ended meanwhile."""
     assert SyncController(is_seller=True, parent=None).counter_all({}, {}) == {}
+
+
+def test_scml2020_adapter_forwards_accepted_requests_as_accepted(monkeypatch):
+    world, adapter = _world_with_adapter()
+    calls = []
+    monkeypatch.setattr(adapter._obj, "on_neg_request_accepted", lambda *args: calls.append(("accepted", args)))
+    monkeypatch.setattr(adapter._obj, "on_neg_request_rejected", lambda *args: calls.append(("rejected", args)))
+    mechanism = object()
+    adapter.on_neg_request_accepted("req", mechanism)
+    adapter.on_neg_request_rejected("req2", ["partner"])
+    assert calls == [("accepted", ("req", mechanism)), ("rejected", ("req2", ["partner"]))]

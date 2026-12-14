@@ -76,4 +76,4 @@ class OneShotSCML2020Adapter(DefaultOneShotAdapter):
         return self._obj.on_neg_request_rejected(req_id, by)
 
     def on_neg_request_accepted(self, req_id, mechanism):
-        return self._obj.on_neg_request_rejected(req_id, mechanism)  # type: ignore
+        return self._obj.on_neg_request_accepted(req_id, mechanism)
