@@ -2,6 +2,11 @@
 Multi-agent reinforcement learning
 =====================================
 
+.. note::
+
+   To train with the policy in EVERY factory (no built-in agents, the worlds of the self-play evaluation), or one
+   learner against frozen copies of itself, see :doc:`rl_selfplay`.
+
 Why MARL in SCML
 ----------------
 

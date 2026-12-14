@@ -12,6 +12,7 @@ Contents
    placement
    selfplay
    marl
+   rl_selfplay
    rl_training_speed
    rl_situation
    faq

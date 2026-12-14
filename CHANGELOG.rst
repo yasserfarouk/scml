@@ -21,6 +21,33 @@ Unreleased
 * ``anac2027_oneshot_selfplay``/``anac2027_std_selfplay`` in ``scml.utils``, the ``scml selfplay2027`` command and
   ``examples/selfplay``.
 
+**Self-play RL training** (``scml.oneshot.rl.selfplay``, see ``docs/rl_selfplay.rst``; OneShot and Std)
+
+* All-factory MARL: ``make_marl_env(control="all")`` / ``make_selfplay_env`` control EVERY factory of worlds drawn by
+  the self-play evaluation's generator (``SelfPlayTrainingContext``, an ``AllFactoriesContext``; no built-in
+  agents), each factory with its own observation and its own negotiations. One world size per training run by
+  default (``agents_per_level``, or drawn from the 2027 range), or ``pad=True`` for every size of the range padded
+  to the largest (padding agents are inactive, observe zeros, get no reward; works with SuperSuit/SB3).
+  ``train_selfplay_policy`` is a thin layer over ``train_shared_policy``. Both simulators: the fast simulator runs
+  worlds without built-in partners, with step-by-step replay parity tests against real worlds.
+* Rewards: ``reward="own"`` (default: own score change), ``"mean"`` (mean score change of all factories, what the
+  self-play evaluation ranks; it trains cooperation that may be exploitable in a normal tournament) or a weight in
+  [0, 1] mixing them.
+* Single learner against frozen copies: ``make_rl_env(opponents="self")`` (a gymnasium environment with a random
+  learning seat each episode; ``add_snapshot``/``set_opponents`` for any trainer), ``SelfPlayCallback`` (refreshes
+  frozen snapshots every K rollouts in any stable-baselines3 algorithm and vector environment), an ``OpponentPool`` of
+  past snapshots (league) and ``train_selfplay_single``.
+* Evaluation hooks: ``rl_competitor(model)`` returns ``(agent type, params)`` for ``selfplay_evaluation`` (the policy
+  is frozen into a picklable copy, so worlds run in worker processes) and ``evaluate_selfplay`` evaluates named
+  models and agent types. ``selfplay_evaluation`` takes ``competitor_names``; ``selfplay_config`` generates one
+  configuration with an optional pinned ``agents_per_level``; ``selfplay_metrics`` reports ``n_rl_fallbacks``.
+* MARL template: ``--mode selfplay-all`` next to ``selfplay`` and ``single``; ``evaluate --selfplay N`` adds the
+  self-play evaluation; ``run_experiment.sh`` compares the three modes on the same budget under both evaluations.
+* Fixes: the price-aware action managers decoded price indices into prices below the negotiation's price range when
+  the range had more prices than ``n_prices`` (all Std RL agents offered invalid prices and never agreed with each
+  other); indices are now spread over the range. Deployment contexts accept every number of levels in their range
+  (Std 2027 managers rejected 2-level worlds) and can be pickled (RL agents can run in worker processes).
+
 0.9.0 (2026.12.14)
 ------------------
 
