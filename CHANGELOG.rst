@@ -1,6 +1,26 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+**Self-play evaluation** (``scml.selfplay``, see ``docs/selfplay.rst``)
+
+* ``selfplay_evaluation(competitors, track="oneshot"|"std", year=2027, n_configs=20, ...)``: every factory runs its own,
+  independent copy of one competitor; all competitors play the same configurations generated once with the year's
+  tournament generator (paired design, one seed per config). Worlds run in parallel or serially; with ``path`` the
+  configs and every finished world are saved so an interrupted evaluation resumes.
+* Metrics per world: the mean factory score (the normal SCML score, primary), welfare normalized by the generator's
+  expected welfare, fairness (min profit, profit std and spread), bankruptcies, agreement rate, shortfall, disposal,
+  storage and (Std 2027) idle-line costs, plus ``all_factories_metrics``.
+* ``SelfPlayResults``: per-world table, per-competitor summary with paired bootstrap confidence intervals,
+  ``ranking()``, ``pairwise()`` (Wilcoxon signed-rank with Holm correction), ``save()``/``load()``.
+* ``isolation="check"`` (default) flags competitors whose class-level or module-level state changes during a world;
+  ``"process"`` gives every factory a class from a fresh import of the competitor's modules (no shared class
+  attributes or module globals; not operating-system isolation); ``"off"``.
+* ``anac2027_oneshot_selfplay``/``anac2027_std_selfplay`` in ``scml.utils``, the ``scml selfplay2027`` command and
+  ``examples/selfplay``.
+
 0.9.0 (2026.12.14)
 ------------------
 

@@ -10,6 +10,7 @@ Contents
    usage
    tutorials
    placement
+   selfplay
    marl
    rl_training_speed
    rl_situation

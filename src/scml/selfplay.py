@@ -707,7 +707,8 @@ class SelfPlayResults:
 
     Attributes:
         worlds: One row per (competitor, config) world with every metric of `selfplay_metrics` and the columns
-                `competitor`, `competitor_type`, `config`, `seed`, `isolation`, `isolation_flags`, `flagged`,
+                `competitor`, `competitor_type`, `config`, `config_hash` (identifies the config), `seed`,
+                `isolation`, `isolation_flags`, `flagged`,
                 `error` and `time` (seconds).
         settings: The evaluation settings (track, year, seeds, ...).
         path: Where the results are saved (or None).
