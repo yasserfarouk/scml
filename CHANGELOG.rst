@@ -47,6 +47,8 @@ Unreleased
   the range had more prices than ``n_prices`` (all Std RL agents offered invalid prices and never agreed with each
   other); indices are now spread over the range. Deployment contexts accept every number of levels in their range
   (Std 2027 managers rejected 2-level worlds) and can be pickled (RL agents can run in worker processes).
+  Generating self-play configs and running self-play worlds serially no longer leave the global generators (and
+  negmas' global seed) changed (``scml.selfplay.preserved_random_state``).
 
 0.9.0 (2026.12.14)
 ------------------
