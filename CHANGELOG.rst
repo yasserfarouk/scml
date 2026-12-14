@@ -63,6 +63,13 @@ Unreleased
   negotiating with (its negotiators are keyed by the partner's ID). SCML2020 agents that request several negotiations
   with the same partner in a step (e.g. ``IndDecentralizingAgent``, ``MarketAwareIndDecentralizingAgent``,
   ``DecentralizingAgent``) replaced the running negotiator, and the world crashed with a ``KeyError`` in ``get_nmi``.
+* Creating a negotiator with an explicit ID no longer changes the controller's default negotiator parameters (negmas'
+  ``Controller.make_negotiator`` updates them in place), so later negotiators created without an ID no longer share
+  that ID and replace each other in the controller. The world created the requester's negotiators this way in the
+  SCML2020 agents' controllers, and ``MovingRangeAgent``, ``MarketAwareMovingRangeAgent`` and
+  ``MarketAwareDecentralizingAgent`` crashed OneShot/Std worlds with ``ValueError: attempt to get argmax of an empty
+  sequence`` in ``scml2020.services.SyncController.counter_all``, which now also returns no responses when it gets no
+  offers.
 
 0.9.0 (2026.12.14)
 ------------------

@@ -19,6 +19,7 @@ from negmas import (
 )
 from negmas.helpers import get_class, instantiate
 
+from scml.common import create_negotiator_keeping_defaults
 from scml.scml2020.awi import AWI
 from scml.scml2020.common import TIME
 from scml.scml2020.components.prediction import MeanERPStrategy
@@ -477,7 +478,7 @@ class StepNegotiationManager(MeanERPStrategy, NegotiationManager):
             controller = controller_info.controller
 
         # create a new negotiator, add it to the controller and return it
-        return controller.create_negotiator(id=initiator)
+        return create_negotiator_keeping_defaults(controller, id=initiator)
 
     def all_negotiations_concluded(self, controller_index: int, is_seller: bool) -> None:
         """Called by the `StepController` to affirm that it is done negotiating for some time-step"""

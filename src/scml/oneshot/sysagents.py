@@ -17,6 +17,7 @@ from negmas import (
 )
 from negmas.sao import ControlledSAONegotiator
 
+from ..common import create_negotiator_keeping_defaults
 from .agent import OneShotAgent
 from .awi import OneShotAWI
 from .helper import AWIHelper
@@ -264,7 +265,8 @@ class DefaultOneShotAdapter(Adapter, OneShotUFunCreatorMixin):
             nmi = self._obj.negotiators[partner][0].nmi
             if nmi is not None and not nmi.state.ended:
                 return None
-        neg = self._obj.create_negotiator(
+        neg = create_negotiator_keeping_defaults(
+            self._obj,
             ControlledSAONegotiator,  # type: ignore
             name=partner,
             id=partner,

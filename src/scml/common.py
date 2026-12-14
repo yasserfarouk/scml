@@ -480,3 +480,23 @@ def distribute(
             lst[i] += 1
             excess -= 1
     return lst
+
+
+def create_negotiator_keeping_defaults(controller, *args, **kwargs):
+    """
+    Calls `controller.create_negotiator(*args, **kwargs)` without changing the controller's default negotiator parameters.
+
+    Remarks:
+        - negmas' `Controller.make_negotiator` updates the controller's default negotiator parameters in place with the
+          keyword arguments it gets: creating a negotiator with `id=x` makes every later `create_negotiator()` call of
+          that controller (without an explicit `id`) create a negotiator with the same ID `x`. Negotiators with the same
+          ID replace each other in the controller, which then fails to find the running negotiation.
+    """
+    defaults = getattr(controller, "_Controller__default_negotiator_params", None)
+    saved = dict(defaults) if isinstance(defaults, dict) else None
+    try:
+        return controller.create_negotiator(*args, **kwargs)
+    finally:
+        if saved is not None:
+            defaults.clear()
+            defaults.update(saved)

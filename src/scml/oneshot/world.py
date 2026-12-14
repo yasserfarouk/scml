@@ -39,6 +39,7 @@ from negmas.situated import NegotiationInfo
 from scml.oneshot.ufun import OneShotUFun
 
 from ..common import (
+    create_negotiator_keeping_defaults,
     distribute_quantities,
     integer_cut,
     intin,
@@ -2487,7 +2488,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             if side_negotiators is None:
                 assert controller is not None
                 side_negotiators = [
-                    controller.create_negotiator(ControlledSAONegotiator, name=_, id=_)  # type: ignore
+                    create_negotiator_keeping_defaults(controller, ControlledSAONegotiator, name=_, id=_)  # type: ignore
                     for _ in partners
                 ]
             results += [

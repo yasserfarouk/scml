@@ -313,6 +313,10 @@ class SyncController(SAOSyncController):
 
         """
 
+        # negmas drops the offers of negotiations that ended meanwhile: nothing left to respond to
+        if not offers:
+            return {}
+
         # find the best offer
         negotiator_ids = list(offers.keys())
         utils = np.array([self.utility(o, self.negotiators[nid][0].nmi.issues[UNIT_PRICE].max_value) for nid, o in offers.items()])

@@ -16,6 +16,7 @@ from negmas.sao import SAOMechanism
 from negmas.sao.controllers import ControlledSAONegotiator
 from negmas.situated import NegotiationInfo
 
+from scml.common import create_negotiator_keeping_defaults
 from scml.oneshot.adapter import OneShotSCML2020Adapter
 from scml.oneshot.agents import RandomOneShotAgent
 from scml.oneshot.helper import AWIHelper
@@ -28,8 +29,12 @@ from scml.scml2020.agents import (
     DecentralizingAgent,
     DoNothingAgent,
     IndDecentralizingAgent,
+    MarketAwareDecentralizingAgent,
     MarketAwareIndDecentralizingAgent,
+    MarketAwareMovingRangeAgent,
+    MovingRangeAgent,
 )
+from scml.scml2020.services.controllers import SyncController
 from scml.std.agents import RandomStdAgent
 from scml.std.world import SCML2024StdWorld, SCML2027StdWorld
 
@@ -202,3 +207,41 @@ def test_oneshot_agent_rejects_a_second_negotiation_with_the_same_partner():
     replacement = respond("stale")
     assert replacement is not None and replacement is not stale
     assert respond("another") is not None
+
+
+@pytest.mark.parametrize("agent_type", [MovingRangeAgent, MarketAwareMovingRangeAgent, MarketAwareDecentralizingAgent])
+@pytest.mark.parametrize(
+    "world_type,other",
+    [
+        (SCML2024OneShotWorld, RandomOneShotAgent),
+        (SCML2024StdWorld, RandomStdAgent),
+    ],
+)
+def test_scml2020_agent_creating_negotiators_without_ids(world_type, other, agent_type):
+    """These agents create negotiators without IDs in the controllers the world creates negotiators in."""
+    world = world_type(
+        **world_type.generate(agent_types=[agent_type, other], n_steps=N_STEPS, random_agent_types=False),
+        construct_graphs=False,
+    )
+    world.run()
+    assert world.current_step == N_STEPS
+
+
+def test_creating_a_negotiator_with_an_id_keeps_the_controller_defaults():
+    controller = SyncController(is_seller=True, parent=None)
+    assert create_negotiator_keeping_defaults(controller, ControlledSAONegotiator, name="partner", id="partner").id == "partner"
+    assert controller.create_negotiator().id != "partner"
+
+
+def test_world_requests_keep_the_requesting_controller_defaults():
+    """The world creates the requester's negotiators (one per partner) in its controller, an SCML2020 agent's one here."""
+    world, adapter = _world_with_adapter()
+    controller = SyncController(is_seller=False, parent=None)
+    world._request_negotiations(adapter.id, controller=controller)
+    partners = set(world.agent_suppliers[adapter.id]) | set(world.agent_consumers[adapter.id])
+    assert controller.create_negotiator().id not in partners
+
+
+def test_sync_controller_counter_all_with_no_offers():
+    """negmas calls counter_all with no offers when every offer came from a negotiation that ended meanwhile."""
+    assert SyncController(is_seller=True, parent=None).counter_all({}, {}) == {}
