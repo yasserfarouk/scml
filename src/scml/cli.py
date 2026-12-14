@@ -3885,6 +3885,130 @@ def tournament2027(**kwargs):
     _run_anac_tournament(2027, **kwargs)
 
 
+DEFAULT_ONESHOT_SELFPLAY = "GreedyOneShotAgent;RandDistOneShotAgent;EqualDistOneShotAgent;RandomOneShotAgent"
+DEFAULT_STD_SELFPLAY = "GreedyStdAgent;RandomStdAgent;SyncRandomStdAgent"
+
+
+def _split_competitors(values) -> list[str]:
+    """Competitors given as repeated options, positional arguments and/or ';', ',' or space separated lists."""
+    out = []
+    for v in values:
+        for part in str(v).replace(";", " ").replace(",", " ").split():
+            if part:
+                out.append(part)
+    return out
+
+
+def _run_selfplay(year, ttype, competitors, extra_competitors, configs, steps, isolation, path, parallel, jobs, seed, pythonpath, name):
+    from scml.selfplay import selfplay_evaluation
+
+    oneshot = ttype == "oneshot"
+    names = _split_competitors(tuple(competitors) + tuple(extra_competitors))
+    if not names:
+        names = _split_competitors([DEFAULT_ONESHOT_SELFPLAY if oneshot else DEFAULT_STD_SELFPLAY])
+    for p in (pythonpath or "").split(os.pathsep):
+        if p:
+            sys.path.append(p)
+    if not path:
+        path = default_tournament_path() / "selfplay" / (name or unique_name(f"selfplay{year}{ttype}", rand_digits=3, sep="-"))
+    path = _path(str(path))
+    print(f"Self-play evaluation ({ttype} {year}) of {len(names)} competitors on {configs} configs. Results in {path}")
+    _start = perf_counter()
+    results = selfplay_evaluation(
+        names,
+        track=ttype,
+        year=year,
+        n_configs=configs,
+        n_steps=steps if steps and steps > 0 else None,
+        isolation=isolation,
+        parallelism="parallel" if parallel else "serial",
+        n_jobs=jobs if jobs and jobs > 0 else None,
+        path=path,
+        seed=seed,
+        verbose=True,
+    )
+    cols = [
+        "rank",
+        "competitor",
+        "n_configs",
+        "mean_factory_score",
+        "mean_factory_score_low",
+        "mean_factory_score_high",
+        "normalized_welfare",
+        "min_profit",
+        "profit_std",
+        "n_bankrupt",
+        "agreement_fraction",
+        "flagged",
+    ]
+    ranking = results.ranking()
+    print(tabulate(ranking[[c for c in cols if c in ranking.columns]], headers="keys", tablefmt="psql", showindex=False))
+    flagged = ranking[ranking["flagged"]] if "flagged" in ranking.columns else ranking.iloc[:0]
+    for _, row in flagged.iterrows():
+        print(f"[yellow]{row['competitor']} changed class/module state: {row['isolation_flags']}[/yellow]")
+    pw = results.pairwise()
+    print(
+        tabulate(
+            pw[["a", "b", "n", "mean_diff", "a_wins", "b_wins", "p_value", "p_holm", "significant"]],
+            headers="keys",
+            tablefmt="psql",
+            showindex=False,
+        )
+    )
+    print(f"Finished in {humanize_time(perf_counter() - _start)}. Results saved to {path}")
+    return results
+
+
+def _selfplay_options(f):
+    options = [
+        click.option("--oneshot", "ttype", flag_value="oneshot", default=True, help="Evaluate on OneShot worlds (default)"),
+        click.option("--std", "ttype", flag_value="std", help="Evaluate on Std worlds"),
+        click.option(
+            "--competitors",
+            "-c",
+            multiple=True,
+            default=(),
+            show_default=False,
+            help="Competitor classes (full class names, or bare names of built-in agents). Repeat the option, separate "
+            "names with ';' or ',', or list them after the option: --competitors A B C. Default: the built-in agents.",
+        ),
+        click.argument("extra_competitors", nargs=-1),
+        click.option("--configs", default=20, type=int, help="Number of world configurations (every competitor plays all)"),
+        click.option("--steps", default=0, type=int, help="Simulation steps (0: the year's tournament range)"),
+        click.option(
+            "--isolation",
+            type=click.Choice(["check", "process", "off"]),
+            default="check",
+            help="check: flag class/module state changes; process: a fresh import of the competitor for every factory; off",
+        ),
+        click.option(
+            "--path",
+            default="",
+            help="Results folder (configs, one file per finished world, CSV files). Running again with the same "
+            "folder resumes. Default: a new folder under ~/negmas/logs/tournaments/selfplay",
+        ),
+        click.option("--parallel/--serial", default=True, help="Run worlds in parallel processes or serially"),
+        click.option("--jobs", default=0, type=int, help="Worker processes in parallel mode (0: all cores)"),
+        click.option("--seed", default=None, type=int, help="Base seed (default: random, saved in the results)"),
+        click.option(
+            "--pythonpath",
+            default="",
+            help="Folders to add to PYTHONPATH to find the competitors (separated by the OS path separator). "
+            "(The tournament commands call this --path; here --path is the results folder.)",
+        ),
+        click.option("--name", default="", help="Name of the results folder when --path is not given"),
+    ]
+    for o in reversed(options):
+        f = o(f)
+    return f
+
+
+@main.command(help="Self-play evaluation (SCML 2027): every factory runs its own independent copy of one competitor")  # type: ignore
+@_selfplay_options
+def selfplay2027(ttype, competitors, extra_competitors, configs, steps, isolation, path, parallel, jobs, seed, pythonpath, name):
+    _run_selfplay(2027, ttype, competitors, extra_competitors, configs, steps, isolation, path, parallel, jobs, seed, pythonpath, name)
+
+
 @main.command(help="Prints SCML version and NegMAS version")  # type: ignore
 def version():
     print(f"SCML: {scml.__version__} (NegMAS: {negmas.__version__})")

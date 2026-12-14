@@ -98,6 +98,8 @@ __all__ = [
     "anac2026_std",
     "anac2027_oneshot",
     "anac2027_std",
+    "anac2027_oneshot_selfplay",
+    "anac2027_std_selfplay",
 ]
 
 ONESHOT_TIMEOUT = 60 * 15
@@ -4200,5 +4202,84 @@ def anac2027_std(
         forced_logs_fraction=forced_logs_fraction,
         publish_exogenous_summary=True,
         publish_trading_prices=True,
+        **kwargs,
+    )
+
+
+def anac2027_oneshot_selfplay(
+    competitors: Sequence[str | type[OneShotAgent]],
+    competitor_params: Sequence[dict[str, Any] | None] | None = None,
+    n_configs: int = 20,
+    n_steps: int | tuple[int, int] | None = None,
+    isolation: str = "check",
+    parallelism: str = "parallel",
+    tournament_path: str | Path | None = None,
+    seed: int | None = None,
+    **kwargs,
+):
+    """Self-play evaluation on SCML 2027 OneShot worlds: every factory runs its own copy of one competitor.
+
+    Args:
+        competitors: Agent classes or full class names.
+        competitor_params: Constructor parameters, one per competitor.
+        n_configs: Number of world configurations shared by all competitors.
+        n_steps: Simulation length (default: the 2027 tournament range).
+        isolation: ``"check"`` (default), ``"process"`` or ``"off"``.
+        parallelism: ``"parallel"``, ``"parallel:<n>"`` or ``"serial"``.
+        tournament_path: Where configs and finished worlds are saved (an interrupted run resumes from it).
+        seed: Base seed.
+        kwargs: Passed to `scml.selfplay.selfplay_evaluation`.
+
+    Returns:
+        `scml.selfplay.SelfPlayResults`.
+    """
+    from scml.selfplay import selfplay_evaluation
+
+    return selfplay_evaluation(
+        competitors,
+        competitor_params,
+        track="oneshot",
+        year=2027,
+        n_configs=n_configs,
+        n_steps=n_steps,
+        isolation=isolation,
+        parallelism=parallelism,
+        path=tournament_path,
+        seed=seed,
+        **kwargs,
+    )
+
+
+def anac2027_std_selfplay(
+    competitors: Sequence[str | type[StdAgent]],
+    competitor_params: Sequence[dict[str, Any] | None] | None = None,
+    n_configs: int = 20,
+    n_steps: int | tuple[int, int] | None = None,
+    isolation: str = "check",
+    parallelism: str = "parallel",
+    tournament_path: str | Path | None = None,
+    seed: int | None = None,
+    **kwargs,
+):
+    """Self-play evaluation on SCML 2027 Std worlds: every factory runs its own copy of one competitor.
+
+    Args: as in `anac2027_oneshot_selfplay`.
+
+    Returns:
+        `scml.selfplay.SelfPlayResults`.
+    """
+    from scml.selfplay import selfplay_evaluation
+
+    return selfplay_evaluation(
+        competitors,
+        competitor_params,
+        track="std",
+        year=2027,
+        n_configs=n_configs,
+        n_steps=n_steps,
+        isolation=isolation,
+        parallelism=parallelism,
+        path=tournament_path,
+        seed=seed,
         **kwargs,
     )
