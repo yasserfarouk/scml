@@ -15,6 +15,7 @@ from scml.oneshot.rl import model_wrapper
 from scml.oneshot.rl.marl import deployment_context, make_marl_context, make_marl_env
 from scml.oneshot.rl.multi_env import OneShotMAEnv
 from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.selfplay import SelfPlayMAEnv, make_selfplay_env
 from scml.oneshot.rl.single_price import make_single_price_context
 
 YEAR = 2027
@@ -32,6 +33,17 @@ ALGORITHM = "PPO"
 SIMULATOR = "auto"  # "fast", "standard" or "auto"
 """Training simulator for both modes (self-play and single): "fast" (2027 OneShot only, many times faster),
 "standard" (real worlds of any year or track) or "auto" (fast whenever it supports the training worlds)."""
+
+SELFPLAY_REWARD = "own"
+"""Reward in ``selfplay-all`` mode (every factory controlled): "own" (own score change), "mean" (mean score change
+of all factories: what the self-play evaluation ranks, but it trains cooperation that other agents can exploit in a
+normal tournament) or a weight in [0, 1] mixing them."""
+
+SELFPLAY_SIZE: tuple[int, ...] | None = None
+"""Factories per level of the ``selfplay-all`` training worlds (None: one size drawn from the 2027 range, 4-6 per level)."""
+
+SELFPLAY_PAD = False
+"""``selfplay-all``: train on every world size of the 2027 range, padded to the largest one (instead of one size)."""
 
 MODEL_PATH = Path(__file__).parent / "models" / "policy.zip"
 """Where train.py saves the policy and from where MyAgent loads it."""
@@ -65,16 +77,43 @@ def make_env(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS, simulator: 
     )
 
 
+def make_all_env(
+    n_steps: int = TRAINING_DAYS,
+    simulator: str = SIMULATOR,
+    reward: str | float = SELFPLAY_REWARD,
+    agents_per_level: tuple[int, ...] | None = SELFPLAY_SIZE,
+    pad: bool = SELFPLAY_PAD,
+) -> SelfPlayMAEnv:
+    """A training environment in which the policy controls EVERY factory (no built-in agents), for ``selfplay-all``.
+
+    Its worlds come from the generator of the self-play evaluation (``scml.selfplay``).
+    """
+    return make_selfplay_env(
+        year=YEAR,
+        n_steps=n_steps,
+        fast=simulator,
+        reward=reward,
+        agents_per_level=agents_per_level,
+        pad=pad,
+        observation_manager=observation_manager,
+        action_manager=action_manager,
+    )
+
+
 def deployment_managers():
     """Managers for the deployed agent: same spaces as in training, but accepting any competition world."""
     context = deployment_context(make_single_price_context(ANACOneShotContext, year=YEAR))
     return observation_manager(context), action_manager(context)
 
 
+def load_model(path: str | Path | None = None):
+    """Loads a trained stable-baselines3 model."""
+    import stable_baselines3
+
+    return getattr(stable_baselines3, ALGORITHM).load(path or MODEL_PATH, device="cpu")
+
+
 @cache
 def load_policy(path: str | None = None):
     """Loads the trained policy once per process (all MyAgent instances share it)."""
-    import stable_baselines3
-
-    model = getattr(stable_baselines3, ALGORITHM).load(path or MODEL_PATH, device="cpu")
-    return model_wrapper(model, deterministic=True)
+    return model_wrapper(load_model(path), deterministic=True)

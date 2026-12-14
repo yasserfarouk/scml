@@ -25,8 +25,10 @@ policy only decides quantities (the price-free observation and action managers o
 - `myagent/myagent.py`: the agent you submit (`MyAgent`). It loads `models/policy.zip`.
 - `myagent/common.py`: settings shared by training and the agent: number of controlled factories, days per
   training world, observation/action managers, algorithm, model path. Most of your work happens here.
-- `myagent/train.py`: trains and saves the policy (self-play, or a single-agent baseline with `--mode single`).
-- `myagent/evaluate.py`: evaluates the saved policy in one factory of normal 2027 worlds.
+- `myagent/train.py`: trains and saves the policy (self-play in some factories, `--mode selfplay-all` for every
+  factory, or a single-agent baseline with `--mode single`).
+- `myagent/evaluate.py`: evaluates the saved policy in one factory of normal 2027 worlds (and, with `--selfplay N`,
+  in the self-play evaluation where every factory runs a copy).
 - `myagent/helpers/runner.py`: a small ANAC 2027 tournament (not needed for submission).
 - `myagent/report/`: put your 2-4 page report here (see the earlier templates for latex/docx skeletons).
 
@@ -58,10 +60,27 @@ policy only decides quantities (the price-free observation and action managers o
    python -m myagent.evaluate --exploitability 200000
    ```
 
-   `sh run_experiment.sh 2000000 4` runs all of the above (self-play vs single-agent RL on the same budget)
-   and saves the outputs in `results/`.
+   `sh run_experiment.sh 2000000 4` runs all of the above and saves the outputs in `results/`. It trains three
+   modes on the same budget and scores each one by both evaluations below:
 
-   **Simulator.** Both modes train with the simulator chosen by `SIMULATOR` in `myagent/common.py` (or
+   | mode (`--mode`) | who the policy controls in training | saved to |
+   | --- | --- | --- |
+   | `selfplay` (default) | `N_AGENTS` factories; built-in agents run the others | `models/policy.zip` |
+   | `selfplay-all` | EVERY factory (no built-in agents; the worlds of the self-play evaluation) | `models/selfplay_all.zip` |
+   | `single` | one factory; built-in agents run the others | `models/single.zip` |
+
+   **Two evaluations.** The normal one (`evaluate`) puts each candidate in ONE factory next to built-in agents
+   (or past winners), as the competition does. The self-play evaluation (`evaluate --selfplay 20`) runs a copy of
+   the candidate in EVERY factory of 20 shared 2027 worlds and ranks candidates by the mean factory score (see
+   `scml.selfplay`). A policy can rank well in one and badly in the other.
+
+   **`selfplay-all` reward** (`SELFPLAY_REWARD` in `common.py` or `--reward`): `own` (each factory's own score
+   change, the default), `mean` (the mean score change of all factories, which is what the self-play evaluation
+   ranks) or a weight in [0, 1] mixing them. `mean` teaches the policy to cooperate with its own copies. In the
+   competition, other teams' agents may exploit that cooperation, so check the normal evaluation and the
+   exploitability too. `SELFPLAY_SIZE` and `SELFPLAY_PAD` choose the size of the training worlds.
+
+   **Simulator.** All modes train with the simulator chosen by `SIMULATOR` in `myagent/common.py` (or
    `--simulator auto|fast|standard`; third argument of `run_experiment.sh`). `fast` is a plain-python
    simulator of 2027 OneShot worlds with the built-in partners: many times faster, and it asks the policy
    exactly when the deployed agent does, so use it for training. `standard` runs real scml worlds (asking the policy at the same points): use it for

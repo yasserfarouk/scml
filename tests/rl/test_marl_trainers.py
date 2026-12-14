@@ -250,6 +250,25 @@ def test_template_trains_and_deploys_without_fallback(template):
     assert not agents[0].has_no_valid_model()
 
 
+def test_template_selfplay_all_mode_trains_and_is_evaluated_both_ways(template, tmp_path):
+    train = importlib.import_module("myagent.train")
+    evaluate = importlib.import_module("myagent.evaluate")
+    train.train(256, mode="selfplay-all", n_days=5, path=template.MODEL_PATH, simulator="fast")
+    other = tmp_path / "selfplay_all_mean.zip"
+    train.train(256, mode="selfplay-all", n_days=5, path=other, simulator="standard", reward="mean")
+    myagent = importlib.import_module("myagent.myagent")
+    context = make_single_price_context(ANACOneShotContext, n_steps=5)
+    world, agents = context.generate(types=(myagent.MyAgent,), params=({},))
+    world.run()
+    assert not agents[0].has_no_valid_model()
+    results = evaluate.evaluate(1, 5, {"mean": other}, selfplay=1, parallelism="serial")
+    assert results["MyAgent"]["fallbacks"] == 0 and results["mean"]["fallbacks"] == 0
+    summary = results["selfplay"].summary().set_index("competitor")
+    assert {"MyAgent", "mean", "Greedy"} <= set(summary.index)
+    assert summary.loc[["MyAgent", "mean"], "n_rl_fallbacks"].tolist() == [0.0, 0.0]
+    assert (summary["n_failed"] == 0).all()
+
+
 def test_make_marl_env_controls_all_factories():
     from scml.oneshot.world import SCML2027OneShotWorld
     from scml.placement import AllFactoriesContext
