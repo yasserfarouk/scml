@@ -2274,8 +2274,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 self._profits[aid]
             )  # type: ignore
             if abs(assets_multiplier) > 1e-6:
-                scores[aid] += self._inventory_input[aid] * self.trading_prices[self.agent_profiles[aid].input_product]
-                scores[aid] += self._inventory_output[aid] * self.trading_prices[self.agent_profiles[aid].output_product]
+                scores[aid] += assets_multiplier * self._inventory_input[aid] * self.trading_prices[self.agent_profiles[aid].input_product]
+                scores[aid] += (
+                    assets_multiplier * self._inventory_output[aid] * self.trading_prices[self.agent_profiles[aid].output_product]
+                )
             scores[aid] /= self.initial_balances[aid]  # type: ignore
         return scores
 
