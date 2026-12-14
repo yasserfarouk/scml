@@ -420,6 +420,11 @@ def selfplay_managers(
     ``deployment_context(make_marl_context(1, year, track=track))`` so that they accept every world of the
     tournament and self-play generators (for Std, 2-4 levels).
     """
+    return _default_managers(_manager_context(track, year), observation_manager_params or {}, action_manager_params or {})
+
+
+def _manager_context(track: str, year: int) -> BaseContext:
+    """The context of the default managers: the tournament context, as a deployment context covering 2-4 std levels."""
     track = _check_track(track)
     context = make_marl_context(1, year, track=track)
     if track == "std":
@@ -428,7 +433,7 @@ def selfplay_managers(
         if n is not None:
             nlo, nhi = (min(n), max(n)) if isinstance(n, (tuple, list)) else (n, n)
             context = attrs.evolve(context, n_processes=(min(lo, nlo), max(hi, nhi)))
-    return _default_managers(deployment_context(context), observation_manager_params or {}, action_manager_params or {})
+    return deployment_context(context)
 
 
 def _make_manager(manager: Any, context: BaseContext, kind: type) -> Any:
@@ -508,7 +513,8 @@ def make_selfplay_env(
         min_factories_per_level, max_factories_per_level, n_processes: The range of world sizes (as
             `scml.selfplay.selfplay_configs`; default 4-6 factories per level, 2 levels for OneShot, 2-4 for Std).
         size_seed: Seed used to draw the size when `agents_per_level` is ``None``.
-        observation_manager, action_manager: Managers (or callables creating them from the manager context).
+        observation_manager, action_manager: Managers (or callables creating them from the managers' context: the
+                                             tournament context as a deployment context, see `selfplay_managers`).
                                              Default: `selfplay_managers`, i.e. those of a deployed agent.
         observation_manager_params, action_manager_params: Extra parameters of the default managers.
         reward_function: The per-factory reward (default: score change); `reward` mixes these.
@@ -526,7 +532,7 @@ def make_selfplay_env(
           deploys with ``rl_agent_params(model)`` in a normal world and with `rl_competitor` in self-play worlds.
     """
     track = _check_track(track)
-    manager_context = make_marl_context(1, year, track=track)
+    manager_context = _manager_context(track, year)
     capacity = manager_context.extract_context_params(False)
     if max_factories_per_level > max(capacity.nsuppliers, capacity.nconsumers) and observation_manager is None:
         raise ValueError(
