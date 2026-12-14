@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 from negmas import SAONegotiator
-from negmas.sao import SAOMechanism
+from negmas.sao import SAOController, SAOMechanism
 from negmas.sao.controllers import ControlledSAONegotiator
 from negmas.situated import NegotiationInfo
 
@@ -256,3 +256,40 @@ def test_scml2020_adapter_forwards_accepted_requests_as_accepted(monkeypatch):
     adapter.on_neg_request_accepted("req", mechanism)
     adapter.on_neg_request_rejected("req2", ["partner"])
     assert calls == [("accepted", ("req", mechanism)), ("rejected", ("req2", ["partner"]))]
+
+
+def test_scml2020_awi_request_negotiations_counts_each_negotiation_once(monkeypatch):
+    from scml.scml2020 import SCML2020World
+
+    world = SCML2020World(
+        **SCML2020World.generate(agent_types=[DecentralizingAgent], n_steps=5),
+        construct_graphs=False,
+    )
+    world.step()
+
+    def accepted(*args, caller=None, partners=(), annotation=None, issues=None, **kwargs):
+        return NegotiationInfo(
+            mechanism=object(),
+            partners=list(partners),
+            annotation=annotation or {},
+            issues=issues or [],
+            requested_at=world.current_step,
+            caller=caller,
+        )
+
+    monkeypatch.setattr(world, "request_negotiation_about", accepted)
+    agent = next(a for a in world.agents.values() if isinstance(a, DecentralizingAgent) and a.awi.my_input_product > 0)
+    awi = agent.awi
+    partners = list(awi.my_suppliers)
+    assert partners
+    before = {p: world.negs_between(p, agent.id) for p in partners}
+    assert awi.request_negotiations(
+        is_buy=True,
+        product=awi.my_input_product,
+        quantity=(1, 2),
+        unit_price=(1, 2),
+        time=(world.current_step + 1, world.current_step + 2),
+        controller=SAOController(),
+        partners=partners,
+    )
+    assert {p: world.negs_between(p, agent.id) - before[p] for p in partners} == dict.fromkeys(partners, 1)

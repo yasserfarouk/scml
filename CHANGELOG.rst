@@ -71,6 +71,8 @@ Unreleased
   sequence`` in ``scml2020.services.SyncController.counter_all``, which now also returns no responses when it gets no
   offers.
 * ``OneShotSCML2020Adapter.on_neg_request_accepted`` reported accepted requests to the SCML2020 agent as rejected.
+* SCML2020/2021 worlds: ``SCML2020AWI.request_negotiations`` counted every accepted negotiation twice towards the
+  pair's limit (``n_concurrent_negs_between_partners``; no effect with the default unlimited value).
 
 0.9.0 (2026.12.14)
 ------------------

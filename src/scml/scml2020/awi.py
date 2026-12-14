@@ -238,12 +238,12 @@ class AWI(AgentWorldInterface):
         # for r, n in zip(results, negotiators):
         #     if not r:
         #         controller.kill_negotiator(n.id, force=True)
-        for p, neg, r in zip(partners, negotiators, results, strict=False):
+        for neg, r in zip(negotiators, results, strict=False):
             if not r:
                 continue
             if controller is not None:
                 controller.add_negotiator(neg)
-            self._world._registered_negs[tuple(sorted([p, self.agent.id]))] += 1
+            # request_negotiation already counted this negotiation in the world's registered negotiations
         return any(results)
 
     def request_negotiation(
