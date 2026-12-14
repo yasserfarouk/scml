@@ -3946,6 +3946,9 @@ def _run_selfplay(year, ttype, competitors, extra_competitors, configs, steps, i
     flagged = ranking[ranking["flagged"]] if "flagged" in ranking.columns else ranking.iloc[:0]
     for _, row in flagged.iterrows():
         print(f"[yellow]{row['competitor']} changed class/module state: {row['isolation_flags']}[/yellow]")
+    if "error" in results.worlds.columns:
+        for label, group in results.worlds[results.worlds["error"].fillna("") != ""].groupby("competitor"):
+            print(f"[red]{label}: {len(group)} worlds failed, e.g. {group['error'].iloc[0]}[/red]")
     pw = results.pairwise()
     print(
         tabulate(

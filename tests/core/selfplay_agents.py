@@ -5,7 +5,7 @@ from __future__ import annotations
 from scml.oneshot.agents import EqualDistOneShotAgent
 from scml.std.agents import GreedyStdAgent
 
-__all__ = ["ClassColluder", "ModuleColluder", "HonestCounter", "GreedyStdColluder"]
+__all__ = ["ClassColluder", "ModuleColluder", "HelperColluder", "HonestCounter", "GreedyStdColluder"]
 
 _REGISTRY: dict[str, int] = {}
 """Module-level state written by `ModuleColluder`."""
@@ -35,6 +35,24 @@ class ModuleColluder(EqualDistOneShotAgent):
     @property
     def peers(self) -> list[str]:
         return list(_REGISTRY)
+
+
+class Board:
+    """A helper class (not in any competitor's MRO) used as a shared blackboard."""
+
+    notes: dict[str, int] = {}
+
+
+class HelperColluder(EqualDistOneShotAgent):
+    """Writes to a class attribute of a helper class of its module."""
+
+    def init(self):
+        super().init()
+        Board.notes[self.id] = len(Board.notes)
+
+    @property
+    def peers(self) -> list[str]:
+        return list(Board.notes)
 
 
 class HonestCounter(EqualDistOneShotAgent):

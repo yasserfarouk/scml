@@ -120,7 +120,10 @@ this:
     Worlds run normally. Before and after every world the class-level data of the competitor's own
     classes and the module-level variables of its own modules are fingerprinted (deeply, so in-place
     changes of lists or dicts count); everything that changed is listed in the world's
-    ``isolation_flags`` and the competitor is marked ``flagged`` in the summary. Flagged competitors
+    ``isolation_flags`` and the competitor is marked ``flagged`` in the summary. Watched are the
+    competitor's class and its non-framework base classes, every class defined in its modules and every
+    module-level variable of its modules (its top-level package, or only its module for the built-in
+    agents). Flagged competitors
     are kept in the results. Caches and counters kept on the class are flagged too: a flag means
     "shared state changed", not proof of collusion.
 
@@ -149,8 +152,10 @@ this:
     the agent/world interface, would make worlds orders of magnitude slower, and would break agents
     that rely on object identity.
 
-    Fresh imports cost time once per factory per world (a few milliseconds for a small module, more
-    for packages with heavy imports).
+    Fresh imports cost time once per factory per world: about 2 ms for a built-in agent or an agent of
+    the ``scml_agents`` package, more for packages that import heavy libraries or load models at import
+    time. Re-importing re-executes the modules, so their import-time side effects (registrations with
+    other libraries, file reads) happen once per copy.
 
 ``"off"``
     Nothing is checked or enforced.

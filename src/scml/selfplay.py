@@ -348,6 +348,9 @@ def fresh_class(cls: type | str, extra_modules: Iterable[str] = ()) -> type:
         - files, environment variables, sockets, shared memory or any other operating system resource;
         - reaching other objects through references (e.g. from the AWI to the world, or with `gc`).
 
+    Re-importing re-executes the modules, so their import-time side effects (registering something with another
+    library, reading files, loading models) happen once per copy.
+
     A class whose module cannot be imported again (defined in ``__main__``, in a notebook or inside a function)
     is copied instead: the copy is a subclass with its own copy of every class-level data attribute, which
     separates class attributes used through ``self``/``type(self)`` but not module globals or code that names the
@@ -463,9 +466,9 @@ def _digest(value: Any) -> str:
 def state_snapshot(cls: type, extra_modules: Iterable[str] = ()) -> dict[str, str]:
     """A digest of every class-level and module-level data value of the competitor's own code.
 
-    Watched: the class-level data attributes of `cls` and of its base classes that are not framework classes, and
-    the module-level variables of every loaded module under `isolation_roots(cls, extra_modules)` (functions,
-    classes, modules, descriptors and dunder names are skipped).
+    Watched: the class-level data attributes of `cls`, of its base classes that are not framework classes and of
+    every class defined in a watched module, and the module-level variables of every loaded module under
+    `isolation_roots(cls, extra_modules)` (functions, modules, descriptors and dunder names are skipped).
 
     Returns:
         Maps ``"<module>.<Class>.<attr>"`` or ``"<module>:<var>"`` to a digest of its value. Compare two snapshots
@@ -485,6 +488,10 @@ def state_snapshot(cls: type, extra_modules: Iterable[str] = ()) -> dict[str, st
         for k, v in list(vars(module).items()):
             if _is_data(k, v):
                 snap[f"{name}:{k}"] = _digest(v)
+            elif isinstance(v, type) and v.__module__ == name:  # helper classes defined here (not imported ones)
+                for a, x in list(vars(v).items()):
+                    if _is_data(a, x):
+                        snap[f"{name}.{v.__qualname__}.{a}"] = _digest(x)
     return snap
 
 
@@ -570,7 +577,7 @@ def _idle_line_cost(world: SCMLBaseWorld, ids: Sequence[str]) -> float:
         productivity = world.stats.get(f"productivity_{aid}", [])
         bankrupt = world.stats.get(f"bankrupt_{aid}", [False] * len(productivity))
         for p, b in zip(productivity, bankrupt, strict=False):
-            if b and not getattr(world, "penalize_bankrupt_for_future_contracts", False):
+            if b:  # the world never charges a bankrupt factory for idle lines
                 continue
             total += cost * max(0, profile.n_lines - int(round(p * profile.n_lines)))
     return total
@@ -619,22 +626,28 @@ def selfplay_metrics(world: SCMLBaseWorld) -> dict[str, Any]:
 
 def _run_one(task: dict[str, Any]) -> dict[str, Any]:
     """Runs one (competitor, config) world. Executed in worker processes in parallel mode."""
+    for p in task.get("sys_path", ()):  # worker processes do not see sys.path changes of the parent
+        if p not in sys.path:
+            sys.path.append(p)
     competitor = task["competitor"]
-    cls = get_class(competitor) if isinstance(competitor, str) else competitor
     isolation = task["isolation"]
     extra = task.get("extra_modules", ())
-    _seed_everything(task["seed"])
-    before = state_snapshot(cls, extra) if isolation == "check" else None
     row: dict[str, Any] = {
         "competitor": task["label"],
-        "competitor_type": get_full_type_name(cls),
+        "competitor_type": competitor if isinstance(competitor, str) else get_full_type_name(competitor),
         "config": int(task["config_index"]),
         "seed": int(task["seed"]),
         "config_hash": (task["config"].get("info") or {}).get("selfplay_hash", ""),
         "isolation": isolation,
+        "isolation_flags": "",
+        "flagged": False,
     }
     _t0 = time.perf_counter()
+    cls, before = None, None
     try:
+        cls = get_class(competitor) if isinstance(competitor, str) else competitor
+        _seed_everything(task["seed"])
+        before = state_snapshot(cls, extra) if isolation == "check" else None
         world = selfplay_world(
             task["config"],
             cls,
@@ -649,13 +662,10 @@ def _run_one(task: dict[str, Any]) -> dict[str, Any]:
     except Exception as e:  # recorded, not raised: one broken competitor must not stop the evaluation
         row["error"] = f"{type(e).__name__}: {e}"
     row["time"] = time.perf_counter() - _t0
-    if before is not None:
+    if before is not None and cls is not None:
         changes = state_changes(before, state_snapshot(cls, extra))
         row["isolation_flags"] = "; ".join(changes)
         row["flagged"] = bool(changes)
-    else:
-        row["isolation_flags"] = ""
-        row["flagged"] = False
     return row
 
 
@@ -751,7 +761,7 @@ class SelfPlayResults:
         n_bootstrap: int = 2000,
         seed: int = 0,
     ) -> pd.DataFrame:
-        """One row per competitor: the mean of every main metric over the paired configs.
+        """One row per competitor (also one whose worlds all failed, with NaN metrics): main metrics over paired configs.
 
         `metric` also gets a bootstrap confidence interval (`<metric>_low`, `<metric>_high`; configs are resampled).
         The other columns: `n_configs` (paired configs used), `n_failed` (worlds that raised), `flagged` (any world
@@ -764,15 +774,17 @@ class SelfPlayResults:
         rng = np.random.default_rng(seed)
         boot = _bootstrap_means(mat.to_numpy(), n_bootstrap, rng) if len(mat) else np.zeros((0, mat.shape[1]))
         rows = []
-        for k, c in enumerate(mat.columns):
+        columns = list(mat.columns)
+        for c in self.competitors:
+            k = columns.index(c) if c in columns else None
             sub = w[(w["competitor"] == c) & (w["config"].isin(configs))]
             allw = self.worlds[self.worlds["competitor"] == c]
             flags = sorted({f for s in allw.get("isolation_flags", pd.Series(dtype=str)).fillna("") for f in s.split("; ") if f})
             row: dict[str, Any] = {"competitor": c, "n_configs": len(sub)}
             for col in dict.fromkeys((metric, *_SUMMARY_COLUMNS)):
-                if col in sub.columns:
+                if col in w.columns:
                     row[col] = float(sub[col].mean()) if len(sub) else math.nan
-            if len(boot):
+            if len(boot) and k is not None:
                 row[f"{metric}_low"] = float(np.quantile(boot[:, k], alpha))
                 row[f"{metric}_high"] = float(np.quantile(boot[:, k], 1 - alpha))
             else:
@@ -1022,6 +1034,12 @@ def selfplay_evaluation(
     world_type = selfplay_world_type(track, year)
     jobs = _parse_parallelism(parallelism, n_jobs)
     comps = _normalize_competitors(competitors, competitor_params, track)
+    for label, comp, _ in comps:
+        if isinstance(comp, str):
+            try:
+                get_class(comp)
+            except Exception as e:
+                raise ValueError(f"Cannot import competitor {label} ({comp}): {e}") from e
     folder = Path(path).expanduser().absolute() if path is not None else None
     settings: dict[str, Any] = {}
     if folder is not None and (folder / _META_FILE).exists():
@@ -1089,6 +1107,7 @@ def selfplay_evaluation(
                     "isolation": isolation,
                     "world_params": world_params,
                     "extra_modules": tuple(extra_modules),
+                    "sys_path": list(sys.path),
                 }
             )
     rows = [done[(label, i)] for i in range(len(configs)) for label, _, _ in comps if (label, i) in done]

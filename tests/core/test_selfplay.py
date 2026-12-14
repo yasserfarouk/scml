@@ -32,7 +32,7 @@ from scml.std.agents import GreedyStdAgent, RandomStdAgent
 from scml.std.world import SCML2027StdWorld
 from scml.utils import anac2027_oneshot_selfplay, anac2027_std_selfplay
 
-from .selfplay_agents import ClassColluder, GreedyStdColluder, HonestCounter, ModuleColluder
+from .selfplay_agents import Board, ClassColluder, GreedyStdColluder, HelperColluder, HonestCounter, ModuleColluder
 
 FAST: dict = {"n_steps": 3, "parallelism": "serial"}
 
@@ -46,6 +46,7 @@ def _reset_colluders():
     import tests.core.selfplay_agents as m
 
     ClassColluder.members.clear()
+    Board.notes.clear()
     GreedyStdColluder.members.clear()
     m._REGISTRY.clear()
     yield
@@ -158,6 +159,24 @@ def test_isolation_check_flags_colluders():
     assert set(res.ranking()["competitor"]) == {"ClassColluder", "ModuleColluder", "HonestCounter", "GreedyOneShotAgent"}
 
 
+def test_isolation_check_flags_helper_class_state():
+    res = selfplay_evaluation([HelperColluder, HonestCounter], n_configs=1, seed=2, **FAST)
+    s = res.summary().set_index("competitor")
+    assert s.loc["HelperColluder", "flagged"]
+    assert "selfplay_agents.Board.notes" in s.loc["HelperColluder", "isolation_flags"]
+    assert not s.loc["HonestCounter", "flagged"]
+
+
+def test_failing_competitor_stays_in_the_summary():
+    res = selfplay_evaluation([GreedyOneShotAgent, GreedyOneShotAgent], [None, {"no_such_param": 1}], n_configs=2, seed=2, **FAST)
+    s = res.ranking().set_index("competitor")
+    assert set(s.index) == {"GreedyOneShotAgent#1", "GreedyOneShotAgent#2"}
+    assert s.loc["GreedyOneShotAgent#2", "n_failed"] == 2
+    assert math.isnan(s.loc["GreedyOneShotAgent#2", "mean_factory_score"])
+    assert s.loc["GreedyOneShotAgent#1", "n_configs"] == 2 and s.loc["GreedyOneShotAgent#1", "rank"] == 1
+    assert res.worlds["error"].str.contains("no_such_param").sum() == 2
+
+
 def test_builtin_agents_are_never_flagged():
     res = selfplay_evaluation(
         [GreedyOneShotAgent, RandDistOneShotAgent, EqualDistOneShotAgent, RandomOneShotAgent], n_configs=1, seed=8, **FAST
@@ -165,7 +184,7 @@ def test_builtin_agents_are_never_flagged():
     assert not res.worlds["flagged"].any(), res.worlds["isolation_flags"].tolist()
 
 
-@pytest.mark.parametrize("agent", [ClassColluder, ModuleColluder])
+@pytest.mark.parametrize("agent", [ClassColluder, ModuleColluder, HelperColluder])
 def test_process_isolation_prevents_collusion(agent):
     config = selfplay_configs(1, n_steps=3, seed=6)[0]
     shared = selfplay_world(config, agent, isolation="off")
@@ -301,6 +320,8 @@ def test_invalid_arguments():
         selfplay_evaluation([], n_configs=1)
     with pytest.raises(ValueError):
         selfplay_evaluation([GreedyOneShotAgent], parallelism="threads", n_configs=1)
+    with pytest.raises(ValueError, match="Cannot import competitor"):
+        selfplay_evaluation(["no_such_package.NoAgent"], n_configs=1, **FAST)
 
 
 def test_cli_smoke(tmp_path):
@@ -330,3 +351,92 @@ def test_cli_smoke(tmp_path):
     assert (tmp_path / "summary.csv").exists() and (tmp_path / "pairwise.csv").exists()
     loaded = SelfPlayResults.load(tmp_path)
     assert set(loaded.worlds["competitor"]) == {"GreedyOneShotAgent", "RandomOneShotAgent"}
+
+
+EXT_AGENT = """
+from scml.oneshot.agents import EqualDistOneShotAgent
+
+from .helpers import SHARED
+
+
+class ExtAgent(EqualDistOneShotAgent):
+    def init(self):
+        super().init()
+        SHARED.append(self.id)
+"""
+
+MAIN_SCRIPT = """
+import json
+from scml.oneshot.agents import EqualDistOneShotAgent
+from scml.selfplay import selfplay_evaluation
+
+
+class MainAgent(EqualDistOneShotAgent):
+    members: list = []
+
+    def init(self):
+        super().init()
+        type(self).members.append(self.id)
+
+
+if __name__ == "__main__":
+    out = {}
+    for iso in ("check", "process"):
+        r = selfplay_evaluation([MainAgent], n_configs=2, n_steps=3, seed=1, parallelism="parallel:2", isolation=iso)
+        out[iso] = r.worlds[["error", "flagged"]].to_dict("records")
+    print("RESULT" + json.dumps(out))
+"""
+
+
+@pytest.mark.parametrize("isolation", ["check", "process"])
+def test_cli_external_package_in_parallel(tmp_path, isolation, monkeypatch):
+    from scml.cli import main
+
+    pkg = tmp_path / "src" / "selfplay_ext_pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("from .agent import ExtAgent\n")
+    (pkg / "helpers.py").write_text("SHARED: list = []\n")
+    (pkg / "agent.py").write_text(EXT_AGENT)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    for k in [k for k in sys.modules if k.startswith("selfplay_ext_pkg")]:
+        monkeypatch.delitem(sys.modules, k)
+    out = tmp_path / "results"
+    args = ["selfplay2027", "--competitors", "selfplay_ext_pkg.ExtAgent", "GreedyOneShotAgent", "--configs", "2", "--steps", "3"]
+    args += [
+        "--parallel",
+        "--jobs",
+        "2",
+        "--isolation",
+        isolation,
+        "--seed",
+        "1",
+        "--pythonpath",
+        str(tmp_path / "src"),
+        "--path",
+        str(out),
+    ]
+    result = CliRunner().invoke(main, args, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    for k in [k for k in sys.modules if k.startswith("selfplay_ext_pkg")]:
+        del sys.modules[k]
+    w = SelfPlayResults.load(out).worlds
+    assert len(w) == 4 and (w["error"].fillna("") == "").all()
+    ext = w[w["competitor"] == "ExtAgent"]
+    if isolation == "check":
+        assert ext["flagged"].all() and ext["isolation_flags"].str.contains("selfplay_ext_pkg.helpers:SHARED").all()
+    else:
+        assert not ext["flagged"].any()
+
+
+def test_main_module_classes_in_parallel(tmp_path):
+    import json
+    import subprocess
+
+    script = tmp_path / "main_agent.py"
+    script.write_text(MAIN_SCRIPT)
+    proc = subprocess.run([sys.executable, "-W", "ignore", str(script)], capture_output=True, text=True, timeout=600, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    line = next(_ for _ in proc.stdout.splitlines() if _.startswith("RESULT"))
+    out = json.loads(line[len("RESULT") :])
+    assert all(r["error"] == "" and r["flagged"] for r in out["check"])
+    assert all(r["error"] == "" and not r["flagged"] for r in out["process"])
