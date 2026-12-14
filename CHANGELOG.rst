@@ -1,7 +1,7 @@
 Changelog
 =========
 
-0.9.0 (2026.12.13)
+0.9.0 (2026.12.14)
 ------------------
 
 * Compatibility with negmas 0.18.0 (now the minimum required version). An offer given as a list (e.g. ``[q, t, p]``) is turned into a tuple before
