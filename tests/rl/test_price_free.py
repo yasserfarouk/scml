@@ -195,13 +195,15 @@ def test_deployed_rl_agent_uses_price_free_managers(context_type):
 
 
 def test_single_price_detection_uses_the_native_2027_world():
-    """2027 contexts are the real single-price contexts; other years only with ``world_params["single_price"]``."""
+    """Single-price detection follows the world rules: 2027 contexts use the rules' band unless they use the single-price
+    rule variant; other years are single-price only with ``world_params["single_price"]``."""
     from scml.oneshot.world import SCML2027OneShotWorld
 
     context = ANACOneShotContext(year=2027)
     assert context.world_type is SCML2027OneShotWorld
-    assert is_single_price_context(context)
-    assert make_single_price_context(ANACOneShotContext).world_type is SCML2027OneShotWorld
+    assert is_single_price_context(context) == (SCML2027OneShotWorld.world_rules.get("price_band", 0) == 0)
+    single = make_single_price_context(ANACOneShotContext)
+    assert issubclass(single.world_type, SCML2027OneShotWorld) and is_single_price_context(single)
     assert not is_single_price_context(ANACOneShotContext())
     old = ANACOneShotContext()
     object.__setattr__(old, "world_params", dict(old.world_params) | {"single_price": True})

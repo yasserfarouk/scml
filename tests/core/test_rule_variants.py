@@ -25,16 +25,37 @@ def _price_issues(world):
     return [world._make_issues(p)[0] for p in range(1, world.n_products - 1)]
 
 
-def _oneshot_config():
+BAND = int(SCML2027OneShotWorld.world_rules["price_band"])
+"""The price band of 2027 OneShot worlds (from their rules)."""
+
+SinglePriceWorld = make_candidate_world(SCML2027OneShotWorld, "SinglePriceOneShotWorld", world_rules={"price_band": 0})
+"""2027 OneShot worlds without the band (single price)."""
+
+
+class _OpenBandWorld(SinglePriceWorld):  # type: ignore[misc, valid-type]
+    """Single-price 2027 worlds that take ``price_band`` as a world parameter (it is not forced)."""
+
+    world_rules = {k: v for k, v in SinglePriceWorld.world_rules.items() if k != "price_band"}  # type: ignore[attr-defined]
+
+
+def _oneshot_config(world_type=SCML2027OneShotWorld):
     _seed()
-    return SCML2027OneShotWorld.generate(agent_types=[RandDistOneShotAgent], n_steps=5, n_processes=2)
+    return world_type.generate(agent_types=[RandDistOneShotAgent], n_steps=5, n_processes=2)
 
 
 # --- price band -------------------------------------------------------------------------------------------------
 
 
-def test_default_is_single_price():
+def test_2027_default_is_the_rule_band():
     world = SCML2027OneShotWorld(**_oneshot_config())
+    assert world.price_band == BAND > 0 and not world.single_price
+    assert all(hi - lo <= 2 * BAND for lo, hi in _price_issues(world))
+    assert not is_single_price_world(world)
+    assert world.bulletin_board.read("settings", "price_band") == BAND
+
+
+def test_single_price_variant():
+    world = SinglePriceWorld(**_oneshot_config(SinglePriceWorld))
     assert world.single_price and world.price_band == 0
     assert all(lo == hi for lo, hi in _price_issues(world))
     assert is_single_price_world(world)
@@ -43,16 +64,16 @@ def test_default_is_single_price():
 
 
 def test_zero_band_is_identical_to_single_price():
-    a = SCML2027OneShotWorld(**_oneshot_config())
-    b = SCML2027OneShotWorld(**(_oneshot_config() | {"price_band": 0}))
+    a = _OpenBandWorld(**_oneshot_config(_OpenBandWorld))
+    b = _OpenBandWorld(**(_oneshot_config(_OpenBandWorld) | {"price_band": 0}))
     assert _price_issues(a) == _price_issues(b)
     assert b.single_price
 
 
 @pytest.mark.parametrize("band", [1, 2])
 def test_band_widens_the_single_price(band):
-    single = SCML2027OneShotWorld(**_oneshot_config())
-    world = SCML2027OneShotWorld(**(_oneshot_config() | {"price_band": band}))
+    single = _OpenBandWorld(**_oneshot_config(_OpenBandWorld))
+    world = _OpenBandWorld(**(_oneshot_config(_OpenBandWorld) | {"price_band": band}))
     assert not world.single_price and world.price_band == band
     for (v, v2), (lo, hi) in zip(_price_issues(single), _price_issues(world), strict=True):
         assert v == v2
@@ -62,6 +83,13 @@ def test_band_widens_the_single_price(band):
     assert awi.price_range == 2 * band + 1
     assert world.bulletin_board.read("settings", "price_band") == band
     world.step()
+
+
+def test_the_2027_band_is_that_of_the_single_price():
+    single = SinglePriceWorld(**_oneshot_config(SinglePriceWorld))
+    world = SCML2027OneShotWorld(**_oneshot_config())
+    for (v, _), (lo, hi) in zip(_price_issues(single), _price_issues(world), strict=True):
+        assert (lo, hi) == (max(1, v - BAND), v + BAND)
 
 
 def test_band_works_without_single_price():
@@ -74,7 +102,7 @@ def test_band_works_without_single_price():
 
 def test_negative_band_is_rejected():
     with pytest.raises(ValueError):
-        SCML2027OneShotWorld(**(_oneshot_config() | {"price_band": -1}))
+        _OpenBandWorld(**(_oneshot_config(_OpenBandWorld) | {"price_band": -1}))
 
 
 # --- make_candidate_world ---------------------------------------------------------------------------------------
@@ -82,22 +110,24 @@ def test_negative_band_is_rejected():
 
 def test_world_rules_apply_and_base_is_unchanged():
     base_rules = dict(SCML2027OneShotWorld.world_rules)
-    cls = make_candidate_world(SCML2027OneShotWorld, "OneShotVariant", world_rules={"price_band": 2})
+    cls = make_candidate_world(SCML2027OneShotWorld, "OneShotVariant", world_rules={"price_band": BAND + 1})
     assert issubclass(cls, SCML2027OneShotWorld) and cls.is_candidate
     _seed()
     cfg = cls.generate(agent_types=[RandDistOneShotAgent], n_steps=5, n_processes=2)
     world = cls(**cfg)
-    assert world.price_band == 2 and not world.single_price
+    assert world.price_band == BAND + 1 and not world.single_price
     assert SCML2027OneShotWorld.world_rules == base_rules
-    assert "price_band" not in SCML2027OneShotWorld.world_rules
-    assert SCML2027OneShotWorld(**_oneshot_config()).price_band == 0
+    assert SCML2027OneShotWorld(**_oneshot_config()).price_band == BAND
 
 
 def test_price_band_in_rules_changes_single_price_context():
     cls = make_candidate_world(SCML2027OneShotWorld, "OneShotVariant", world_rules={"price_band": 1})
     assert not is_single_price_context(GeneralContext(world_type=cls))
-    assert not is_single_price_context(GeneralContext(world_type=SCML2027OneShotWorld, world_params={"price_band": 1}))
-    assert is_single_price_context(GeneralContext(world_type=SCML2027OneShotWorld))
+    assert not is_single_price_context(GeneralContext(world_type=SCML2027OneShotWorld))
+    assert is_single_price_context(GeneralContext(world_type=SinglePriceWorld))
+    # world_params cannot override a band the world type forces (as in the world)
+    assert is_single_price_context(GeneralContext(world_type=SinglePriceWorld, world_params={"price_band": 1}))
+    assert not is_single_price_context(GeneralContext(world_type=_OpenBandWorld, world_params={"price_band": 1}))
 
 
 def test_generate_rules_apply_and_world_rules_cannot_be_overridden():

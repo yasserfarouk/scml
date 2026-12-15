@@ -1,4 +1,4 @@
-"""The SCML 2027 OneShot rule set (v0.3) as set in SCML2027OneShotWorld."""
+"""The SCML 2027 OneShot rule set (v0.4) as set in SCML2027OneShotWorld."""
 
 from __future__ import annotations
 
@@ -24,7 +24,12 @@ def _cfg(cls, seed=11, **kwargs):
 
 
 def test_rule_values():
-    assert SCML2027_ONESHOT_WORLD_RULES == {"single_price": True, "private_scoring_ufun": True, "isolate_agent_exceptions": True}
+    assert SCML2027_ONESHOT_WORLD_RULES == {
+        "single_price": True,
+        "price_band": 1,
+        "private_scoring_ufun": True,
+        "isolate_agent_exceptions": True,
+    }
     n = SCML2027_ONESHOT_FACTORIES_PER_LEVEL
     assert {
         "n_agents_per_process": (n, n),
@@ -34,15 +39,18 @@ def test_rule_values():
         "disposal_cost": (0.05, 0.15),
         "disposal_cost_dev": (0.0, 0.01),
     } == SCML2027_ONESHOT_GENERATE_RULES
-    assert SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS == [0.15, 0.40]
+    assert SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS == [0.25, 0.25]
 
 
 def test_world_rules_are_always_applied():
-    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), single_price=False, private_scoring_ufun=False)
-    assert w.single_price and w.private_scoring_ufun and w.isolate_agent_exceptions
+    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), price_band=0, private_scoring_ufun=False)
+    band = SCML2027_ONESHOT_WORLD_RULES["price_band"]
+    assert w.price_band == band and w.private_scoring_ufun and w.isolate_agent_exceptions
+    # a positive band replaces the single price
+    assert w.single_price == (band == 0)
     w.step()
     a = next(a for aid, a in w.agents.items() if not aid.startswith(("SELLER", "BUYER")))
-    assert a.awi.price_range == 1
+    assert 1 <= a.awi.price_range <= 2 * band + 1
     w26 = SCML2026OneShotWorld(**_cfg(SCML2026OneShotWorld))
     assert not w26.single_price and not w26.private_scoring_ufun and not w26.isolate_agent_exceptions
 
@@ -64,7 +72,8 @@ def test_level_markups_raise_the_final_price():
     fixed = _cfg(SCML2027OneShotWorld, 5)
     explicit = _cfg(SCML2027OneShotWorld, 5, profit_means=list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS))
     assert list(fixed["catalog_prices"]) == list(explicit["catalog_prices"])
-    low = _cfg(SCML2027OneShotWorld, 5, profit_means=[0.15, 0.15])
+    means = list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS)
+    low = _cfg(SCML2027OneShotWorld, 5, profit_means=[means[0], means[1] - 0.1])
     assert fixed["catalog_prices"][2] > low["catalog_prices"][2]
     assert fixed["catalog_prices"][1] == low["catalog_prices"][1]
 
@@ -100,7 +109,8 @@ def test_rules_reach_anac2027_oneshot_worlds(monkeypatch, tmp_path):
     )
     assert worlds
     for w in worlds:
-        assert w.single_price and w.private_scoring_ufun and w.isolate_agent_exceptions
+        assert w.price_band == SCML2027_ONESHOT_WORLD_RULES["price_band"]
+        assert w.private_scoring_ufun and w.isolate_agent_exceptions
         for aid, profile in w.agent_profiles.items():
             if "@" not in aid:
                 continue
@@ -108,6 +118,6 @@ def test_rules_reach_anac2027_oneshot_worlds(monkeypatch, tmp_path):
             assert profile.cost in ((2, 3) if profile.level == 0 else (4, 6))
             assert 0.4 <= profile.shortfall_penalty_mean <= 0.8
             assert 0.05 <= profile.disposal_cost_mean <= 0.15
-            assert w.agents[aid].awi.price_range == 1
+            assert 1 <= w.agents[aid].awi.price_range <= 2 * SCML2027_ONESHOT_WORLD_RULES["price_band"] + 1
     types = {t.split(":")[-1].split(".")[-1] for t in results.total_scores.agent_type}
     assert types == {"EqualDistOneShotAgent", "RandDistOneShotAgent"}

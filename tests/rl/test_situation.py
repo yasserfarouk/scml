@@ -15,7 +15,7 @@ from scml.oneshot.rl.env import OneShotEnv
 from scml.oneshot.rl.fastsim import FastOneShotEnv
 from scml.oneshot.rl.multi_env import OneShotMAEnv
 from scml.oneshot.rl.price_free import PriceFreeObservationEncoder
-from scml.oneshot.rl.single_price import make_single_price_context
+from scml.oneshot.rl.single_price import context_price_band, make_single_price_context, price_band_n_prices
 from scml.oneshot.rl.situation import (
     N_CONTEXT_IDS,
     AnyOneShotWorldContext,
@@ -47,26 +47,29 @@ def _rollout(env, n_episodes=2, seed=0):
     return n
 
 
-@pytest.mark.parametrize("year", [2027, 2024])
+@pytest.mark.parametrize("year,price_band", [(2027, None), (2027, 0), (2024, None)])
 @pytest.mark.parametrize("context_id", [False, True])
-def test_spaces_do_not_depend_on_the_world(year, context_id):
+def test_spaces_do_not_depend_on_the_world(year, price_band, context_id):
     obs_spaces = set()
-    for context in (situation_training_context(year), make_single_price_context(SupplierContext) if year == 2027 else ConsumerContext()):
-        o, a = make_situation_codec(year, include_context_id=context_id)
+    for _ in range(2):
+        o, a = make_situation_codec(year, include_context_id=context_id, price_band=price_band)
         obs_spaces.add((o.make_space().shape, a.make_space().shape))
-        _ = context
     assert len(obs_spaces) == 1
-    o, _ = make_situation_codec(year, include_context_id=context_id)
-    assert isinstance(o, PriceFreeSituationObservationEncoder if year == 2027 else SituationObservationEncoder)
-    assert (year == 2027) == isinstance(o, PriceFreeObservationEncoder)
+    o, a = make_situation_codec(year, include_context_id=context_id, price_band=price_band)
+    # the year's own rules: price-aware in 2024 and with the 2027 band, price-free only for the single-price variant
+    single = price_band == 0 or (year == 2027 and context_price_band(situation_training_context(year)) == 0)
+    assert isinstance(o, PriceFreeSituationObservationEncoder if single else SituationObservationEncoder)
+    assert single == isinstance(o, PriceFreeObservationEncoder)
+    if year == 2027 and not single:
+        assert o.n_prices == a.n_prices == price_band_n_prices(context_price_band(situation_training_context(year)))
     assert len(o.feature_names()) == o.make_space().shape[0]
     assert ("context_0" in o.feature_names()) == context_id
-    assert ("output_price_min" in o.feature_names()) == (year != 2027)
+    assert ("output_price_min" in o.feature_names()) == (not single)
 
 
 @pytest.mark.parametrize("context_type", [ANACOneShotContext, SupplierContext, ConsumerContext])
 def test_fast_env_episodes(context_type):
-    o, a = make_situation_codec(2027)
+    o, a = make_situation_codec(2027, price_band=0)
     env = FastOneShotEnv(action_decoder=a, observation_encoder=o, context=make_single_price_context(context_type, n_steps=15))
     assert _rollout(env) > 0
 
@@ -79,7 +82,7 @@ def test_real_env_episodes_2024():
 
 def test_mixture_env_samples_all_envs():
     def make(c):
-        o, a = make_situation_codec(2027)
+        o, a = make_situation_codec(2027, price_band=0)
         return FastOneShotEnv(action_decoder=a, observation_encoder=o, context=make_single_price_context(c, n_steps=10))
 
     env = MixtureEnv([make(SupplierContext), make(ConsumerContext)])
@@ -93,8 +96,8 @@ def test_mixture_env_samples_all_envs():
 
 
 def test_mixture_env_rejects_different_spaces():
-    o, a = make_situation_codec(2027)
-    o2, a2 = make_situation_codec(2027, include_context_id=True)
+    o, a = make_situation_codec(2027, price_band=0)
+    o2, a2 = make_situation_codec(2027, price_band=0, include_context_id=True)
     with pytest.raises(ValueError):
         MixtureEnv([FastOneShotEnv(action_decoder=a, observation_encoder=o), FastOneShotEnv(action_decoder=a2, observation_encoder=o2)])
 
@@ -139,7 +142,7 @@ def test_any_world_context_rejects_std_and_explicitly_too_large_worlds():
 
 
 def test_managers_are_deepcopy_safe_and_reset():
-    o, a = make_situation_codec(2027)
+    o, a = make_situation_codec(2027, price_band=0)
     env = FastOneShotEnv(action_decoder=a, observation_encoder=o, context=make_single_price_context(ANACOneShotContext, n_steps=12))
     first, _ = env.reset(seed=3)
     for _ in range(30):
@@ -155,7 +158,7 @@ def test_managers_are_deepcopy_safe_and_reset():
 
 def test_features_detect_a_new_episode_without_reset():
     """A deployed agent never calls make_first_observation: day going back resets the summaries."""
-    o, a = make_situation_codec(2027)
+    o, a = make_situation_codec(2027, price_band=0)
     f = SituationFeatures(n_suppliers=o.n_suppliers, n_consumers=o.n_consumers)
     env = FastOneShotEnv(action_decoder=a, observation_encoder=o, context=make_single_price_context(ANACOneShotContext, n_steps=12))
     env.reset(seed=1)
@@ -202,7 +205,7 @@ def test_wrapper_rejects_features_with_other_slots():
 
 def test_marl_env_accepts_situation_managers():
     context = make_single_price_context(ANACOneShotContext, n_steps=5, placeholder_types=(Placeholder, Placeholder))
-    o, a = make_situation_codec(2027, deployment=False)
+    o, a = make_situation_codec(2027, price_band=0, deployment=False)
     env = OneShotMAEnv(action_decoders=a, observation_encoders=o, context=context, check_context=False)
     observations, _ = env.reset(seed=0)
     assert set(observations) == {"agent_0", "agent_1"}
@@ -220,7 +223,7 @@ def test_fast_and_real_world_observations_are_identical(context_type, seed, monk
     """Replays a real world in the fast simulator: every situation-aware observation is identical."""
 
     def codec():
-        o, a = make_situation_codec(2027)
+        o, a = make_situation_codec(2027, price_band=0)
         return (lambda: o), (lambda: a)
 
     import scml.oneshot.rl.price_free as price_free
@@ -259,7 +262,7 @@ def test_any_world_context_accepts_extra_keywords():
 
 
 def test_reset_clears_history():
-    o, a = make_situation_codec(2027)
+    o, a = make_situation_codec(2027, price_band=0)
     env = FastOneShotEnv(action_decoder=a, observation_encoder=o, context=make_single_price_context(ANACOneShotContext, n_steps=10))
     first, _ = env.reset(seed=5)
     for _ in range(10):

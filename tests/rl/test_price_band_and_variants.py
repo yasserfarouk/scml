@@ -127,8 +127,8 @@ def test_situation_codec_for_a_price_band():
     om, am = make_situation_codec(year=2027, price_band=1)
     assert not isinstance(om, PriceFreeObservationEncoder) and om.n_prices == am.n_prices == 3
     assert is_price_band_context(om.context)
-    om1, am1 = make_situation_codec(year=2027)
-    assert isinstance(om1, PriceFreeObservationEncoder) and isinstance(am1, PriceFreeActionDecoder)
+    om0, am0 = make_situation_codec(year=2027, price_band=0)
+    assert isinstance(om0, PriceFreeObservationEncoder) and isinstance(am0, PriceFreeActionDecoder)
 
 
 # ---------------------------------------------------------------------------------------------- OneShot envs

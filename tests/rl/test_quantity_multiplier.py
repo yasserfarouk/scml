@@ -38,7 +38,7 @@ N_STEPS = 4
 class _HalfQuantityWorld(SCML2027OneShotWorld):
     """A world type whose class-level rules force ``quantity_multiplier = 0.5``."""
 
-    world_rules: ClassVar[dict[str, Any]] = {"quantity_multiplier": 0.5}
+    world_rules: ClassVar[dict[str, Any]] = dict(SCML2027OneShotWorld.world_rules) | {"price_band": 0, "quantity_multiplier": 0.5}
 
     def __init__(self, *args, **kwargs):
         kwargs |= type(self).world_rules

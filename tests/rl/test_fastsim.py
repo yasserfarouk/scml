@@ -28,7 +28,7 @@ from scml.oneshot.rl.fastsim.engine import FastSim
 from scml.oneshot.rl.fastsim.market import FastMarket, day_utility
 from scml.oneshot.rl.fastsim.partners import FastGreedy, FastPartner, FastSyncRandom
 from scml.oneshot.rl.price_free import PriceFreeObservationEncoder, default_price_band_codec, default_single_price_codec
-from scml.oneshot.rl.single_price import make_single_price_context
+from scml.oneshot.rl.single_price import context_price_band, make_single_price_context
 from scml.oneshot.ufun import OneShotUFun
 
 from .band_world import band_context
@@ -525,12 +525,19 @@ def test_env_rejects_multi_price_contexts():
         FastOneShotEnv(context=ANACOneShotContext())
 
 
-def test_policy_trained_on_fast_env_deploys_with_default_managers():
+def _band_codec(band: int):
+    """The default codec of a deployed agent in worlds with the price band `band` (0: single price)."""
+    return default_price_band_codec(band) if band else default_single_price_codec()
+
+
+@pytest.mark.parametrize("single_price", [False, True])
+def test_policy_trained_on_fast_env_deploys_with_default_managers(single_price):
     """The fast env's spaces are those of a deployed OneShotRLAgent's defaults; such an agent runs its model in a real world."""
     from scml.oneshot.rl.fastsim import FastOneShotEnv
 
-    env = FastOneShotEnv()
-    om, am = (f() for f in default_single_price_codec())
+    context = make_single_price_context(ANACOneShotContext, n_steps=20) if single_price else ANACOneShotContext(year=2027, n_steps=20)
+    env = FastOneShotEnv() if not single_price else FastOneShotEnv(context=context)
+    om, am = (f() for f in _band_codec(context_price_band(context)))
     assert env.observation_space == om.make_space()
     assert env.action_space == am.make_space()
     seen = []
@@ -540,7 +547,6 @@ def test_policy_trained_on_fast_env_deploys_with_default_managers():
         assert env.observation_space.contains(obs)
         return np.ones(env.action_space.shape, dtype=np.int64)
 
-    context = make_single_price_context(ANACOneShotContext, n_steps=20)
     config = context.world_type.replace_agents(context.make_config(), context.placeholder_types, (OneShotRLAgent,), ({"models": [model]},))
     world = context.world_type(**(context.world_params | config), one_offer_per_step=False)
     (agent,) = [a._obj for a in world.agents.values() if isinstance(a._obj, OneShotRLAgent)]  # type: ignore[attr-defined]
@@ -653,9 +659,9 @@ def _record_many(n_agents: int, seed: int, monkeypatch, context=None):
         mechanisms.append(self)
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
-    _, am = default_single_price_codec()
     if context is None:
         context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * n_agents)
+    _, am = _band_codec(context_price_band(context))
     config = context.world_type.replace_agents(
         context.make_config(), (Placeholder,), (_LoggingRLAgent,), ({"models": [_random_model(seed, am().make_space().nvec, [])]},)
     )
@@ -693,7 +699,7 @@ def _check_replay_parity(world, agents, mechanisms):
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_ids=tuple(a.id for a in agents))
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    codecs = [tuple(f() for f in default_single_price_codec()) for _ in agents]
+    codecs = [tuple(f() for f in _band_codec(world.price_band)) for _ in agents]
     calls = [0] * len(agents)
     sim.reset()
     n_shared = 0
