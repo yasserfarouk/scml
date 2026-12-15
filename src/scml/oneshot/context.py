@@ -2732,6 +2732,16 @@ class BilateralContext(BaseContext):
         return self.generate_kwargs.get("n_lines", _generate_default(self.world_type, "n_lines", 10))
 
     @property
+    def level(self) -> int | None:
+        """The level of the controlled factory when `side` fixes it (0: supplier, -1: consumer), otherwise ``None``.
+
+        Remarks:
+            - Deployed codecs built on this context (`scml.oneshot.rl.marl.deployment_context`) are used only at this
+              level, as those of other level-fixed contexts (e.g. `SupplierContext`, `ConsumerContext`).
+        """
+        return {"supplier": 0, "consumer": -1}.get(self.side)
+
+    @property
     def allowed_levels(self) -> tuple[int, ...]:
         """The levels a placeholder can be on."""
         return {"supplier": (0,), "consumer": (1,)}.get(self.side, (0, 1))
@@ -2887,28 +2897,6 @@ class BilateralContext(BaseContext):
             ):
                 return False
         return True
-
-    def is_valid_awi(
-        self,
-        awi: OneShotAWI,
-        raise_on_failure: bool = False,
-        warn_on_failure: bool = False,
-        types: tuple[str | type[OneShotAgent], ...] | None = None,
-    ) -> bool:  # type: ignore
-        """Checks that the agent owning `awi` is on a side allowed by `side`, then its world (see `BaseContext.is_valid_awi`).
-
-        Remarks:
-            - The side is checked first, also for deployment copies (`scml.oneshot.rl.marl.deployment_context`) whose
-              world check is only structural: a codec made for one side is not used on the other side.
-        """
-        if _not(
-            awi.level in self.allowed_levels,
-            raise_on_failure,
-            warn_on_failure,
-            f"Agent {awi.agent.id} is on level {awi.level} but side={self.side!r} allows levels {self.allowed_levels}",
-        ):
-            return False
-        return super().is_valid_awi(awi, raise_on_failure=raise_on_failure, warn_on_failure=warn_on_failure, types=types)
 
     def contains_context(
         self,
