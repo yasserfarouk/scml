@@ -3377,8 +3377,10 @@ class SCML2026OneShotWorld(SCML2025OneShotWorld):
 
 
 SCML2027_ONESHOT_WORLD_RULES: dict[str, Any] = {
-    # one unit price per product (the trading price, rounded); only quantities are negotiated
+    # one unit price v per product (the trading price, rounded); the only price when price_band is 0
     "single_price": True,
+    # the integer unit prices max(1, v - 1) .. v + 1 around v (a positive band overrides single_price)
+    "price_band": 1,
     # scores use the world's private copy of each agent's utility function
     "private_scoring_ufun": True,
     # an exception in one agent does not abort the world (see SCMLBaseWorld)
@@ -3405,7 +3407,7 @@ SCML2027_ONESHOT_GENERATE_RULES: dict[str, Any] = {
 
 A tuple (a, b) is a range drawn per factory."""
 
-SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS: list[float] = [0.15, 0.40]
+SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS: list[float] = [0.25, 0.25]
 """Exact markup per level (level 0, level 1) used by `SCML2027OneShotWorld.generate` for two-level worlds (the
 official OneShot setting) unless the caller passes `profit_means`. Other numbers of levels keep the 2024 default."""
 
@@ -3474,8 +3476,9 @@ def make_candidate_world(
         - The new type is a subclass of `base`, so everything that recognizes the base year (contexts, agents)
           recognizes it too. General contexts given the new type as `world_type` (e.g.
           ``GeneralStdContext(world_type=T)``) generate worlds with its generation rules (fields left at their
-          defaults are replaced, see `year_generate_defaults`); year-based contexts (``ANAC*Context(year=...)``)
-          always use the year's own world type and so never use rule variants.
+          defaults are replaced, see `year_generate_defaults`). OneShot year-based contexts (``ANACOneShotContext(year=...)``
+          and the other OneShot ``year`` contexts) use the year's own world type unless the new type is passed as
+          their ``world_type``.
     """
     if not hasattr(base, "world_rules") or not hasattr(base, "generate_rules"):
         raise ValueError(f"{base.__name__} has no world_rules/generate_rules: cannot apply rule variants to it")
