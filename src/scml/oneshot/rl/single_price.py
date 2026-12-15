@@ -43,6 +43,9 @@ RULESET = "oneshot-2027 v0.3"
 """The version of the 2027 OneShot rule set implemented by the RL layer (owner: eval-oneshot-rules)."""
 
 
+QUANTITY_MULTIPLIER_PARAM = "quantity_multiplier"
+"""The world parameter scaling the maximum quantity of the quantity issue (default 1.0)."""
+
 PRICE_BAND_PARAM = "price_band"
 """The world parameter of the price band (an int ``b``; 0 or missing: single price)."""
 
@@ -76,6 +79,31 @@ def context_price_band(context: BaseContext) -> int:
     if PRICE_BAND_PARAM in rules:
         return int(rules[PRICE_BAND_PARAM] or 0)
     return int((getattr(context, "world_params", None) or {}).get(PRICE_BAND_PARAM, 0) or 0)
+
+
+def context_quantity_multiplier(context: BaseContext) -> float:
+    """
+    The ``quantity_multiplier`` of the worlds of `context` (1.0 if not given): the quantity issue of every negotiation
+    is ``(1, max(1, int(max_n_lines * quantity_multiplier + 0.5)))`` (see `max_issue_quantity`).
+
+    Remarks:
+        - As in the world, the world type's ``world_rules`` (if it has any) win over the context's ``world_params``.
+    """
+    rules = getattr(getattr(context, "world_type", None), "world_rules", None) or {}
+    if QUANTITY_MULTIPLIER_PARAM in rules:
+        return float(rules[QUANTITY_MULTIPLIER_PARAM])
+    params = getattr(context, "world_params", None) or {}
+    return float(params.get(QUANTITY_MULTIPLIER_PARAM, 1.0))
+
+
+def world_quantity_multiplier(world: SCMLBaseWorld) -> float:
+    """The ``quantity_multiplier`` of `world` (1.0 if it has none)."""
+    return float(getattr(world, QUANTITY_MULTIPLIER_PARAM, 1.0))
+
+
+def max_issue_quantity(n_lines: int, quantity_multiplier: float = 1.0) -> int:
+    """The largest quantity of a negotiation's issue in a world whose largest factory has `n_lines` lines (as the world)."""
+    return max(1, int(n_lines * quantity_multiplier + 0.5))
 
 
 def world_price_band(world: SCMLBaseWorld) -> int:

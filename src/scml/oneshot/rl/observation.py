@@ -141,7 +141,10 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
         if p.nlines:
             object.__setattr__(self, "n_suppliers", p.nsuppliers)
             object.__setattr__(self, "n_consumers", p.nconsumers)
-            object.__setattr__(self, "max_quantity", p.nlines * self.capacity_multiplier)
+            from scml.oneshot.rl.single_price import context_quantity_multiplier, max_issue_quantity
+
+            qmax = max_issue_quantity(p.nlines, context_quantity_multiplier(self.context))
+            object.__setattr__(self, "max_quantity", qmax * self.capacity_multiplier)
             if not self.exogenous_multiplier:
                 object.__setattr__(self, "exogenous_multiplier", p.nlines)
             object.__setattr__(self, "n_partners", p.nsuppliers + p.nconsumers)

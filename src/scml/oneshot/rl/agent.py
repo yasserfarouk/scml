@@ -154,12 +154,18 @@ class OneShotRLAgent(OneShotPolicy):
             default_price_band_codec,
             default_single_price_codec,
         )
-        from scml.oneshot.rl.single_price import is_price_band_world, is_single_price_world, world_price_band
+        from scml.oneshot.rl.single_price import (
+            is_price_band_world,
+            is_single_price_world,
+            world_price_band,
+            world_quantity_multiplier,
+        )
 
         world = self.awi._world  # type: ignore[attr-defined]
         n = len(self._models)
+        qm = world_quantity_multiplier(world)
         if is_price_band_world(world):
-            band_obs, band_action = default_price_band_codec(world_price_band(world))
+            band_obs, band_action = default_price_band_codec(world_price_band(world), qm)
             if self._default_obs_encoders:
                 self._obs_encoders = [band_obs() for _ in range(n)]
             if self._default_action_decoders:
@@ -171,7 +177,7 @@ class OneShotRLAgent(OneShotPolicy):
             return
         if not is_single_price_world(world):
             return
-        default_obs, default_action = default_single_price_codec()
+        default_obs, default_action = default_single_price_codec(qm) if qm != 1.0 else default_single_price_codec()
         if self._default_obs_encoders:
             self._obs_encoders = [default_obs() for _ in range(n)]
         if self._default_action_decoders:

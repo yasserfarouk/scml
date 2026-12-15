@@ -42,6 +42,7 @@ from scml.oneshot.rl.helpers import clip, discretize_and_clip
 from scml.oneshot.rl.observation import FlexibleObservationEncoder
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.single_price import (
+    QUANTITY_MULTIPLIER_PARAM,
     context_price_band,
     is_price_band_context,
     is_single_price_context,
@@ -317,9 +318,14 @@ def make_action_decoder(context: BaseContext, **kwargs: Any) -> FlexibleActionDe
     return FlexibleActionDecoder(context=context, **_price_aware_kwargs(context, kwargs))
 
 
-def default_single_price_codec() -> tuple[Callable[[], PriceFreeObservationEncoder], Callable[[], PriceFreeActionDecoder]]:
+def default_single_price_codec(
+    quantity_multiplier: float = 1.0,
+) -> tuple[Callable[[], PriceFreeObservationEncoder], Callable[[], PriceFreeActionDecoder]]:
     """
     Factories for the default codec of single-price worlds.
+
+    Args:
+        quantity_multiplier: The world's ``quantity_multiplier`` (the maximum quantity is scaled by it).
 
     Remarks:
         - This is the codec a deployed `OneShotRLAgent` uses when it is not given any (in a
@@ -338,7 +344,10 @@ def default_single_price_codec() -> tuple[Callable[[], PriceFreeObservationEncod
     # Any simulation length is accepted too: the codec's spaces do not depend on n_steps (worlds made with
     # SCML2027OneShotWorld.generate(n_steps=10), for example, are otherwise rejected).
     context = make_single_price_context(
-        ANACOneShotContext, non_competitors=tuple(base.non_competitors) + (OneShotAgent,), n_steps=(1, 100_000)
+        ANACOneShotContext,
+        non_competitors=tuple(base.non_competitors) + (OneShotAgent,),
+        n_steps=(1, 100_000),
+        **_quantity_world_params(quantity_multiplier),
     )
     return (
         lambda: PriceFreeObservationEncoder(context=context),
@@ -346,14 +355,21 @@ def default_single_price_codec() -> tuple[Callable[[], PriceFreeObservationEncod
     )
 
 
+def _quantity_world_params(quantity_multiplier: float) -> dict[str, Any]:
+    """Context arguments carrying a non-default ``quantity_multiplier`` (none for 1.0, as before it existed)."""
+    return {"world_params": {QUANTITY_MULTIPLIER_PARAM: float(quantity_multiplier)}} if quantity_multiplier != 1.0 else {}
+
+
 def default_price_band_codec(
     price_band: int = 1,
+    quantity_multiplier: float = 1.0,
 ) -> tuple[Callable[[], FlexibleObservationEncoder], Callable[[], FlexibleActionDecoder]]:
     """
     Factories for the default observation encoder and action decoder of price-band worlds.
 
     Args:
         price_band: The band ``b`` (prices ``max(1, v - b) .. v + b``).
+        quantity_multiplier: The world's ``quantity_multiplier`` (the maximum quantity is scaled by it).
 
     Remarks:
         - This is the codec a deployed `OneShotRLAgent` uses when it is not given any, in a world with
@@ -365,7 +381,11 @@ def default_price_band_codec(
     """
     base = ANACOneShotContext()
     context = make_price_band_context(
-        ANACOneShotContext, price_band=price_band, non_competitors=tuple(base.non_competitors) + (OneShotAgent,), n_steps=(1, 100_000)
+        ANACOneShotContext,
+        price_band=price_band,
+        non_competitors=tuple(base.non_competitors) + (OneShotAgent,),
+        n_steps=(1, 100_000),
+        **_quantity_world_params(quantity_multiplier),
     )
     return (
         lambda: make_observation_encoder(context),  # type: ignore[return-value]

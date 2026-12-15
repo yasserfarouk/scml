@@ -110,7 +110,10 @@ class FlexibleActionDecoder(ActionDecoder):
     def __attrs_post_init__(self):
         p = self.context.extract_context_params(self.reduce_space_size)
         if p.nlines:
-            object.__setattr__(self, "max_quantity", self.capacity_multiplier * p.nlines)
+            from scml.oneshot.rl.single_price import context_quantity_multiplier, max_issue_quantity
+
+            qmax = max_issue_quantity(p.nlines, context_quantity_multiplier(self.context))
+            object.__setattr__(self, "max_quantity", self.capacity_multiplier * qmax)
             object.__setattr__(self, "n_consumers", p.nconsumers)
             object.__setattr__(self, "n_suppliers", p.nsuppliers)
         object.__setattr__(self, "n_partners", self.n_suppliers + self.n_consumers)
@@ -160,6 +163,9 @@ class FlexibleActionDecoder(ActionDecoder):
             if v is None:
                 responses[k] = SAOResponse(ResponseType.END_NEGOTIATION, None)
                 continue
+            qissue = nmi.outcome_space.issues[QUANTITY]  # type: ignore
+            if v[QUANTITY] > qissue.max_value:  # the world's quantity issue may be smaller than the codec's
+                v = (int(qissue.max_value), *v[1:])
             partner_offer = nmi.state.current_offer  # type: ignore
             if v == partner_offer:
                 responses[k] = SAOResponse(ResponseType.ACCEPT_OFFER, partner_offer)

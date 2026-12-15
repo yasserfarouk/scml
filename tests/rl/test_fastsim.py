@@ -134,16 +134,20 @@ def _random_model(seed: int, nvec: np.ndarray, log: list):
     return model
 
 
-def _managers(price_band: int = 0):
-    """The default managers of a deployed agent: price-free (single price) or price-aware (price band)."""
-    return default_price_band_codec(price_band) if price_band else default_single_price_codec()
+def _codec(price_band: int = 0, quantity_multiplier: float = 1.0):
+    """The default codec of a deployed agent: price-free (single price) or price-aware (price band)."""
+    if price_band:
+        return default_price_band_codec(price_band, quantity_multiplier)
+    return default_single_price_codec(quantity_multiplier) if quantity_multiplier != 1.0 else default_single_price_codec()
 
 
-def _context(context_type, price_band: int = 0, **kwargs):
+def _context(context_type, price_band: int = 0, quantity_multiplier: float = 1.0, **kwargs):
+    if quantity_multiplier != 1.0:
+        kwargs["world_params"] = {"quantity_multiplier": quantity_multiplier}
     return band_context(context_type, price_band=price_band, **kwargs) if price_band else make_single_price_context(context_type, **kwargs)
 
 
-def _record(context_type, seed: int, n_steps: int, monkeypatch, price_band: int = 0):
+def _record(context_type, seed: int, n_steps: int, monkeypatch, price_band: int = 0, quantity_multiplier: float = 1.0):
     random.seed(seed)
     np.random.seed(seed)
     mechanisms: list[SAOMechanism] = []
@@ -154,10 +158,10 @@ def _record(context_type, seed: int, n_steps: int, monkeypatch, price_band: int 
         mechanisms.append(self)
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
-    _, am = _managers(price_band)
+    _, am = _codec(price_band, quantity_multiplier)
     nvec = am().make_space().nvec
     log: list = []
-    context = _context(context_type, price_band, n_steps=n_steps)
+    context = _context(context_type, price_band, quantity_multiplier, n_steps=n_steps)
     config = context.world_type.replace_agents(
         context.make_config(), context.placeholder_types, (_RecordingRLAgent,), ({"models": [_random_model(seed, nvec, log)]},)
     )
@@ -237,13 +241,13 @@ class _ScriptedPartner(FastPartner):
         return result
 
 
-def _replay(world, agent, log, mechanisms, price_band: int = 0):
+def _replay(world, agent, log, mechanisms, price_band: int = 0, quantity_multiplier: float = 1.0):
     rl_id = agent.id
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_id=rl_id)
     assert market.price_band == price_band
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    om, am = (f() for f in _managers(price_band))
+    om, am = (f() for f in _codec(price_band, quantity_multiplier))
     sim.reset()
     call = 0
     while sim.needs_action:
@@ -295,6 +299,25 @@ def test_replay_parity_price_band(context_type, seed, monkeypatch):
     for i, aid in enumerate(market.agent_ids):
         assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
     assert np.allclose(sim.trading_prices, world.trading_prices), f"{sim.trading_prices=} {world.trading_prices=}"
+    assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
+
+
+@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("context_type", [SupplierContext, ANACOneShotContext])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_replay_parity_quantity_multiplier(context_type, seed, price_band, monkeypatch):
+    """With ``quantity_multiplier = 0.5`` the fast simulator builds the world's quantity issue and replays it exactly."""
+    world, agent, log, mechanisms = _record(context_type, seed, 10, monkeypatch, price_band=price_band, quantity_multiplier=0.5)
+    assert not any(world.agent_exceptions.values()) and not any(world.negotiator_exceptions.values())
+    qmax = max(1, int(world._max_n_lines * 0.5 + 0.5))
+    # the RL agent never offers more than the issue allows (a price-aware decoder may still offer a zero quantity)
+    assert all(offer[4][0] <= qmax for offer in world.invalid_offers.get(agent.id, []))
+    assert all(i[0].max_value == qmax for i in world._current_issues if i)
+    sim, market = _replay(world, agent, log, mechanisms, price_band=price_band, quantity_multiplier=0.5)
+    assert market.quantity_range == (1, qmax)
+    for i, aid in enumerate(market.agent_ids):
+        assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
+    assert np.allclose(sim.trading_prices, world.trading_prices)
     assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
 
 
