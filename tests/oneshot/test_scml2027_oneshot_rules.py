@@ -10,6 +10,7 @@ import pytest
 from scml.oneshot import SCML2026OneShotWorld, SCML2027OneShotWorld
 from scml.oneshot.agents import EqualDistOneShotAgent, RandDistOneShotAgent
 from scml.oneshot.world import (
+    SCML2027_ONESHOT_FACTORIES_PER_LEVEL,
     SCML2027_ONESHOT_GENERATE_RULES,
     SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS,
     SCML2027_ONESHOT_WORLD_RULES,
@@ -24,13 +25,15 @@ def _cfg(cls, seed=11, **kwargs):
 
 def test_rule_values():
     assert SCML2027_ONESHOT_WORLD_RULES == {"single_price": True, "private_scoring_ufun": True, "isolate_agent_exceptions": True}
-    assert SCML2027_ONESHOT_GENERATE_RULES == {
+    n = SCML2027_ONESHOT_FACTORIES_PER_LEVEL
+    assert {
+        "n_agents_per_process": (n, n),
         "production_costs": (2, 3),
         "shortfall_penalty": (0.4, 0.8),
         "shortfall_penalty_dev": (0.0, 0.05),
         "disposal_cost": (0.05, 0.15),
         "disposal_cost_dev": (0.0, 0.01),
-    }
+    } == SCML2027_ONESHOT_GENERATE_RULES
     assert SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS == [0.15, 0.40]
 
 
