@@ -185,16 +185,19 @@ replacement; they will be removed in a future version.
 * New ``context_negotiation_initiator`` (``scml.oneshot.rl.single_price``) and ``SUPPORTED_INITIATORS``
   (``scml.oneshot.rl.fastsim``).
 
-**Built-in OneShot agents: optional price negotiation** (``price_aware``, off by default)
+**Built-in OneShot agents negotiate on price in price-band worlds** (``price_aware``)
 
 * ``SyncRandomOneShotAgent``, ``RandDistOneShotAgent`` and ``EqualDistOneShotAgent`` accept ``price_aware`` and
-  ``price_concession_exp``. With ``price_aware=True`` and more than one allowed price, the agent counter-offers at its
-  aspiration price (new method ``aspiration_price``: from its best price at the start of the negotiation to its worst
-  price at the end) instead of a random price, and accepts only offers at least as good as it. With a single price
-  nothing changes.
-* ``GreedyOneShotAgent`` (and ``GreedySyncAgent``) accept ``price_aware``: with ``True`` the prices it offers are
-  rounded in its favour (up when selling) instead of always down.
-* The default (``False``) keeps the previous behaviour exactly.
+  ``price_concession_exp`` (default 1). When they negotiate on price, they counter-offer at their aspiration price
+  (new ``aspiration_price``: from their best price at the start of the negotiation to their worst price at the end)
+  instead of a random price, and accept only offers at least as good as it.
+* ``GreedyOneShotAgent`` (and ``GreedySyncAgent``) accept ``price_aware``: when it negotiates on price, the prices it
+  offers are rounded in its favour (up when selling) instead of always down.
+* ``price_aware=None`` (default): negotiate on price only in worlds with a price band (SCML 2027 OneShot). Every
+  other world (earlier years, the 2027 single-price variant, Std) behaves exactly as before. ``True``: whenever more
+  than one price is allowed; ``False``: never. New helper ``bargains_on_price`` (``scml.oneshot.agents.rand``).
+* The fast RL simulator's ports of these agents (``scml.oneshot.rl.fastsim``) follow ``price_aware`` and
+  ``price_concession_exp``.
 
 **Bug fixes**
 

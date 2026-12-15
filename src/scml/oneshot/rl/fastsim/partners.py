@@ -26,7 +26,14 @@ from negmas import ResponseType, SAOResponse
 
 from scml.common import distribute
 from scml.oneshot.agents.greedy import GreedyOneShotAgent
-from scml.oneshot.agents.rand import EqualDistOneShotAgent, RandDistOneShotAgent, SyncRandomOneShotAgent, powerset
+from scml.oneshot.agents.rand import (
+    EqualDistOneShotAgent,
+    RandDistOneShotAgent,
+    SyncRandomOneShotAgent,
+    aspiration_price,
+    bargains_on_price,
+    powerset,
+)
 from scml.oneshot.common import QUANTITY, TIME, UNIT_PRICE
 
 if TYPE_CHECKING:
@@ -74,8 +81,10 @@ class FastGreedy(FastPartner):
         opp_price_slack=None,
         opp_acc_price_slack=None,
         range_slack=None,
+        price_aware: bool | None = None,
     ):
         super().__init__(awi, n_neg_steps)
+        self.price_aware = price_aware
         # same draws, in the same order, as GreedyOneShotAgent.__init__
         if concession_exponent is None:
             concession_exponent = 0.2 + random.random() * 0.8
@@ -107,6 +116,7 @@ class FastGreedy(FastPartner):
             opp_price_slack=agent._opp_price_slack,
             opp_acc_price_slack=agent._opp_acc_price_slack,
             range_slack=agent._range_slack,
+            price_aware=agent.price_aware,
         )
 
     def init(self):
@@ -198,6 +208,9 @@ class FastGreedy(FastPartner):
         mn, mx = self._price_range(partner)
         th = self._th(step, self.n_neg_steps)
         if self._selling(partner):
+            issue = self._issues(partner)[UNIT_PRICE]
+            if bargains_on_price(self.price_aware, self.awi, issue.min_value, issue.max_value):
+                return math.ceil(mn + th * (mx - mn))
             return int(mn + th * (mx - mn))
         return int(mx - th * (mx - mn))
 
@@ -272,8 +285,12 @@ class FastSyncRandom(FastPartner):
         overordering_exp: float = 0.4,
         mismatch_exp: float = 4.0,
         mismatch_max: float = 0.3,
+        price_aware: bool | None = None,
+        price_concession_exp: float = 1.0,
     ):
         super().__init__(awi, n_neg_steps)
+        self.price_aware = price_aware
+        self.price_concession_exp = price_concession_exp
         self.equal_distribution = equal
         self.overordering_max = overordering_max
         self.overordering_min = overordering_min
@@ -293,6 +310,8 @@ class FastSyncRandom(FastPartner):
             overordering_exp=agent.overordering_exp,
             mismatch_exp=agent.mismatch_exp,
             mismatch_max=agent.mismatch_max,
+            price_aware=agent.price_aware,
+            price_concession_exp=agent.price_concession_exp,
         )
         return port
 
@@ -336,14 +355,19 @@ class FastSyncRandom(FastPartner):
         response = {}
         future_partners = [k for k, v in offers.items() if v[TIME] != self.awi.current_step]
         offers = {k: v for k, v in offers.items() if v[TIME] == self.awi.current_step}
-        for needs, all_partners, issues in [
-            (self.awi.needed_supplies, self.awi.my_suppliers, self.awi.current_input_issues),
-            (self.awi.needed_sales, self.awi.my_consumers, self.awi.current_output_issues),
+        for needs, all_partners, issues, selling in [
+            (self.awi.needed_supplies, self.awi.my_suppliers, self.awi.current_input_issues, False),
+            (self.awi.needed_sales, self.awi.my_consumers, self.awi.current_output_issues, True),
         ]:
             price = issues[UNIT_PRICE].rand()
             partners = [_ for _ in all_partners if _ in offers]
             random.shuffle(partners)
-            plist = list(powerset(partners))[::-1]
+            candidates = partners
+            if bargains_on_price(self.price_aware, self.awi, issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value):
+                t = min(_.relative_time for _ in states.values())
+                price = aspiration_price(issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value, selling, t, self.price_concession_exp)
+                candidates = [_ for _ in partners if (offers[_][UNIT_PRICE] >= price if selling else offers[_][UNIT_PRICE] <= price)]
+            plist = list(powerset(candidates))[::-1]
             best_diff, best_indx = float("inf"), -1
             for i, partner_ids in enumerate(plist):
                 offered = sum(offers[p][QUANTITY] for p in partner_ids)

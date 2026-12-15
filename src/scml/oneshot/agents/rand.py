@@ -25,6 +25,29 @@ PROB_ACCEPTANCE = 0.1
 PROB_END = 0.005
 
 
+def bargains_on_price(price_aware: bool | None, awi, lo: int, hi: int) -> bool:
+    """
+    Whether a built-in agent with the given ``price_aware`` setting negotiates on price in a negotiation whose unit
+    price can be any integer in ``[lo, hi]``: never (``False``), whenever ``lo < hi`` (``True``), or (``None``) when
+    ``lo < hi`` and the world uses a price band (``awi.price_range`` is ``2 * price_band + 1``; it is 1 or 2 in
+    worlds without a band).
+    """
+    if lo >= hi or price_aware is False:
+        return False
+    if price_aware is None:
+        return getattr(awi, "price_range", 1) > 2
+    return True
+
+
+def aspiration_price(lo: int, hi: int, selling: bool, t: float, exp: float = 1.0) -> int:
+    """
+    A price going from the best price (``hi`` when selling, ``lo`` when buying) at relative time ``t = 0`` to the
+    worst at ``t = 1``, following ``t ** exp`` and rounded to an integer price in ``[lo, hi]``.
+    """
+    conceded = round((hi - lo) * min(1.0, max(0.0, t)) ** exp)
+    return hi - conceded if selling else lo + conceded
+
+
 def powerset(iterable):
     s = list(iterable)
     return chain.from_iterable(combinations(s, r) for r in range(len(s) + 1))
@@ -87,10 +110,12 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
         concession_exp: Controls how fast does the agent concedes on matching its needs exactly.
         mismatch_max: Maximum mismtach in quantity allowed between needs and accepted offers. If
                       a fraction, it is will be this fraction of the production capacity (n_lines).
-        price_aware: If `True`, the agent also negotiates on price whenever more than one price is
-                     allowed: it counter-offers at its current aspiration price (see
-                     `aspiration_price`) instead of a random price and accepts only offers with a price
-                     at least as good as it. If `False` (default), only quantities matter.
+        price_aware: Whether the agent also negotiates on price: it then counter-offers at its current
+                     aspiration price (see `aspiration_price`) instead of a random price and accepts only
+                     offers with a price at least as good as it. `None` (default): only in worlds with a
+                     price band (e.g. SCML 2027 OneShot); in other worlds the agent behaves as before this
+                     option existed. `True`: whenever more than one price is allowed. `False`: never (only
+                     quantities matter).
         price_concession_exp: Controls how fast the aspiration price goes from the agent's best price
                               (start of the negotiation) to its worst price (end of the negotiation):
                               1 is linear, larger values concede later, smaller values earlier.
@@ -105,7 +130,7 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
         overordering_exp: float = 0.4,
         mismatch_exp: float = 4.0,
         mismatch_max: float = 0.3,
-        price_aware: bool = False,
+        price_aware: bool | None = None,
         price_concession_exp: float = 1.0,
         **kwargs,
     ):
@@ -196,7 +221,7 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
             # the partners whose offers I may accept: all of them, or (price aware) those offering a price
             # at least as good as my current aspiration price (which is also my counter-offer price)
             candidates = partners
-            if self.price_aware:
+            if bargains_on_price(self.price_aware, self.awi, issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value):
                 price = self.aspiration_price(issues, selling, min(_.relative_time for _ in states.values()))
                 candidates = [_ for _ in partners if (offers[_][UNIT_PRICE] >= price if selling else offers[_][UNIT_PRICE] <= price)]
 
@@ -250,9 +275,7 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
               worst price at `t = 1`, following ``t ** price_concession_exp``.
             - With a single allowed price, this is that price.
         """
-        lo, hi = issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value
-        conceded = round((hi - lo) * min(1.0, max(0.0, t)) ** self.price_concession_exp)
-        return hi - conceded if selling else lo + conceded
+        return aspiration_price(issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value, selling, t, self.price_concession_exp)
 
     def _allowed_mismatch(self, r: float):
         mn, mx = 0, self.mismatch_max
