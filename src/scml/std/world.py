@@ -238,12 +238,14 @@ SCML2027_STD_GENERATE_RULES: dict[str, Any] = {
     "production_costs": (2, 3),
     # mean markup per level drawn from this range (2024: (0.1, 0.2))
     "profit_means": (0.45, 0.55),
-    # std. dev. of the markup of every level (2024: 0.05)
-    "profit_stddevs": 0.02,
+    # std. dev. 0.02 of the markup at every level (a range: `make_array` truncates a scalar to an int, so the 2024
+    # default 0.05 gives 0)
+    "profit_stddevs": (0.02, 0.02),
 }
 """Defaults that `SCML2027StdWorld.generate` uses unless the caller passes the parameter.
 
-A tuple (a, b) is a range drawn per factory (``production_costs``) or per level (``profit_means``)."""
+A tuple (a, b) is a range drawn per factory (``production_costs``) or per level (``profit_means``,
+``profit_stddevs``)."""
 
 
 class SCML2027StdWorld(SCML2026StdWorld):
