@@ -12,20 +12,20 @@ module gives the policy the information instead, so that ONE model adapts to its
     exogenous regime, number of days and of negotiation rounds;
   - *dynamic* features (change during the episode): time, today's exogenous quantities and prices, needs,
     trading prices, balance, current offers and running summaries of partners' behaviour;
-  - *per-slot* features for the partner slots of the action manager (variable numbers of partners are
-    mapped onto a fixed number of slots, as the action managers do), with a mask of the real partners;
+  - *per-slot* features for the partner slots of the action decoder (variable numbers of partners are
+    mapped onto a fixed number of slots, as the action decoders do), with a mask of the real partners;
   - optionally a coarse *context id* (one-hot position x market power) computed from the world itself.
 
   Quantities are relative to the number of production lines and counts to fixed maxima, so the same policy
   runs in worlds of different sizes. The vector size depends only on the constructor arguments, never on
   the world or the agent's level (needed for parameter sharing in MARL).
 
-- `SituationObservationManager` (price-aware worlds, SCML 2024) and `PriceFreeSituationObservationManager`
-  (single-price worlds, SCML 2027) append these features to the observation of `FlexibleObservationManager`
-  and `PriceFreeObservationManager` (normalized to ``[0, 1]``) and return a `gymnasium.spaces.Box`.
-  `SituationWrapper` does the same for any other observation manager.
+- `SituationObservationEncoder` (price-aware worlds, SCML 2024) and `PriceFreeSituationObservationEncoder`
+  (single-price worlds, SCML 2027) append these features to the observation of `FlexibleObservationEncoder`
+  and `PriceFreeObservationEncoder` (normalized to ``[0, 1]``) and return a `gymnasium.spaces.Box`.
+  `SituationWrapper` does the same for any other observation encoder.
 
-- `make_situation_managers` returns matching observation and action managers whose context accepts every
+- `make_situation_codec` returns matching codec whose context accepts every
   world of the year with agents of any type: a `OneShotRLAgent` given them runs its single model in any
   normal world (it never falls back because of an unknown context).
 
@@ -38,22 +38,22 @@ Example:
 
     >>> from scml.oneshot.rl.agent import OneShotRLAgent
     >>> from scml.oneshot.rl.fastsim import FastOneShotEnv
-    >>> from scml.oneshot.rl.situation import make_situation_managers, situation_training_context
-    >>> obs_manager, action_manager = make_situation_managers(year=2027, deployment=False)
+    >>> from scml.oneshot.rl.situation import make_situation_codec, situation_training_context
+    >>> obs_encoder, action_decoder = make_situation_codec(year=2027, deployment=False)
     >>> env = FastOneShotEnv(
-    ...     action_manager=action_manager,
-    ...     observation_manager=obs_manager,
+    ...     action_decoder=action_decoder,
+    ...     observation_encoder=obs_encoder,
     ...     context=situation_training_context(year=2027, n_steps=10),
     ... )
     >>> obs, _ = env.reset(seed=0)
     >>> env.observation_space.contains(obs)
     True
-    >>> obs_manager, action_manager = make_situation_managers(year=2027)  # deployment: accepts any world
-    >>> model = lambda obs: action_manager.make_space().sample()
+    >>> obs_encoder, action_decoder = make_situation_codec(year=2027)  # deployment: accepts any world
+    >>> model = lambda obs: action_decoder.make_space().sample()
     >>> context = situation_training_context(year=2027, n_steps=5)
     >>> world, (agent,) = context.generate(
     ...     types=(OneShotRLAgent,),
-    ...     params=(dict(models=[model], observation_managers=[obs_manager], action_managers=[action_manager], fallback_type=None),),
+    ...     params=(dict(models=[model], observation_encoders=[obs_encoder], action_decoders=[action_decoder], fallback_type=None),),
     ... )
     >>> world.run()
     >>> agent.has_no_valid_model()  # it ran its model (fallback_type=None would have raised otherwise)
@@ -75,22 +75,24 @@ from attr import define, field
 from gymnasium import spaces
 from negmas.outcomes import Outcome
 
+from scml.common import deprecated_names as _deprecated_names
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.common import QUANTITY, UNIT_PRICE, is_system_agent
 from scml.oneshot.context import ANACOneShotContext, BaseContext
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.common import group_partners
-from scml.oneshot.rl.observation import FlexibleObservationManager, ObservationManager
-from scml.oneshot.rl.price_free import PriceFreeActionManager, PriceFreeObservationManager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder
+from scml.oneshot.rl.price_free import PriceFreeActionDecoder, PriceFreeObservationEncoder
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.single_price import make_single_price_context
 
 __all__ = [
     "SituationFeatures",
-    "SituationObservationManager",
-    "PriceFreeSituationObservationManager",
+    "SituationObservationEncoder",
+    "PriceFreeSituationObservationEncoder",
     "SituationWrapper",
-    "make_situation_managers",
+    "make_situation_codec",
     "situation_training_context",
     "accept_any_agent_type",
     "AnyOneShotWorldContext",
@@ -142,9 +144,9 @@ class SituationFeatures:
     Builds the situation vector (all values in ``[0, 1]``) of one agent. Keep one instance per agent.
 
     Args:
-        n_suppliers: Number of supplier slots (as in the action manager).
-        n_consumers: Number of consumer slots (as in the action manager).
-        max_group_size: Maximum number of partners sharing a slot (as in the action manager).
+        n_suppliers: Number of supplier slots (as in the action decoder).
+        n_consumers: Number of consumer slots (as in the action decoder).
+        max_group_size: Maximum number of partners sharing a slot (as in the action decoder).
         include_prices: Include the price range of today's negotiations (drop it in single-price worlds).
         include_context_id: Append the one-hot `coarse_context_id`.
         include_slots: Include the per-slot features.
@@ -450,7 +452,7 @@ def _denormalized(v: np.ndarray, dims: Sequence[int]) -> np.ndarray:
 
 
 class _SituationMixin:
-    """Appends `SituationFeatures` to the (normalized) observation of a Flexible/PriceFree observation manager."""
+    """Appends `SituationFeatures` to the (normalized) observation of a Flexible/PriceFree observation encoder."""
 
     situation: SituationFeatures
     include_context_id: bool
@@ -468,7 +470,7 @@ class _SituationMixin:
 
     @property
     def n_base(self) -> int:
-        """Number of entries coming from the base observation manager."""
+        """Number of entries coming from the base observation encoder."""
         return len(self.get_dims())  # type: ignore[attr-defined]
 
     def feature_names(self) -> list[str]:
@@ -507,17 +509,17 @@ class _SituationMixin:
 
 
 @define
-class SituationObservationManager(_SituationMixin, FlexibleObservationManager):
+class SituationObservationEncoder(_SituationMixin, FlexibleObservationEncoder):
     """
-    `FlexibleObservationManager` (offers with prices) plus `SituationFeatures`, as a ``Box`` in ``[0, 1]``.
+    `FlexibleObservationEncoder` (offers with prices) plus `SituationFeatures`, as a ``Box`` in ``[0, 1]``.
 
     Args:
         include_context_id: Append the one-hot `coarse_context_id`.
         include_slots: Include per-partner-slot features.
-        All other arguments as `FlexibleObservationManager`.
+        All other arguments as `FlexibleObservationEncoder`.
 
     Remarks:
-        Use `make_situation_managers` to get it with an action manager and a context accepting any world.
+        Use `make_situation_codec` to get it with an action decoder and a context accepting any world.
     """
 
     include_context_id: bool = False
@@ -530,18 +532,18 @@ class SituationObservationManager(_SituationMixin, FlexibleObservationManager):
 
 
 @define
-class PriceFreeSituationObservationManager(_SituationMixin, PriceFreeObservationManager):
+class PriceFreeSituationObservationEncoder(_SituationMixin, PriceFreeObservationEncoder):
     """
-    `PriceFreeObservationManager` (offered quantities only, single-price worlds) plus `SituationFeatures`.
+    `PriceFreeObservationEncoder` (offered quantities only, single-price worlds) plus `SituationFeatures`.
 
     Args:
         include_context_id: Append the one-hot `coarse_context_id`.
         include_slots: Include per-partner-slot features.
-        All other arguments as `PriceFreeObservationManager`.
+        All other arguments as `PriceFreeObservationEncoder`.
 
     Remarks:
         - The price range is not part of the features (it has one value).
-        - As a `PriceFreeObservationManager`, a deployed `OneShotRLAgent` calls the model once per negotiation
+        - As a `PriceFreeObservationEncoder`, a deployed `OneShotRLAgent` calls the model once per negotiation
           round, as `scml.oneshot.rl.fastsim.FastOneShotEnv` does in training.
     """
 
@@ -556,20 +558,20 @@ class PriceFreeSituationObservationManager(_SituationMixin, PriceFreeObservation
 
 class SituationWrapper:
     """
-    Appends `SituationFeatures` to the observation of ANY observation manager.
+    Appends `SituationFeatures` to the observation of ANY observation encoder.
 
     Args:
-        base: The wrapped observation manager. A ``MultiDiscrete`` observation is normalized to ``[0, 1]``;
+        base: The wrapped observation encoder. A ``MultiDiscrete`` observation is normalized to ``[0, 1]``;
               a ``Box`` observation is rescaled from its bounds to ``[0, 1]``.
         features: The feature builder (default: 4+4 slots of two partners, prices included).
-        context: The context reported to environments and agents (default: the base manager's).
+        context: The context reported to environments and agents (default: the base encoder's).
 
     Remarks:
-        - Prefer `SituationObservationManager` / `PriceFreeSituationObservationManager` for the managers of this
+        - Prefer `SituationObservationEncoder` / `PriceFreeSituationObservationEncoder` for the codec of this
           package: deployed agents treat the latter as price-free (see `OneShotRLAgent`).
     """
 
-    def __init__(self, base: ObservationManager, features: SituationFeatures | None = None, context: BaseContext | None = None):
+    def __init__(self, base: ObservationEncoder, features: SituationFeatures | None = None, context: BaseContext | None = None):
         self.base = base
         self.situation = features if features is not None else SituationFeatures()
         self._context = context if context is not None else base.context
@@ -619,15 +621,15 @@ class AnyOneShotWorldContext(ANACOneShotContext):
 
     Args:
         max_agents_per_level: Worlds with more factories in a level than this are rejected (the partner slots of
-                              `make_situation_managers` hold up to 8 partners per side).
+                              `make_situation_codec` hold up to 8 partners per side).
         All other arguments as `ANACOneShotContext`.
 
     Remarks:
         - `is_valid_world` only checks that the world is a perishable (OneShot) world with at most
           ``max_agents_per_level`` factories per level: number of days, lines, costs, penalties and agent types
-          are free. Use it as the context of the managers of a deployed situation-aware agent so that it runs
+          are free. Use it as the context of the codec of a deployed situation-aware agent so that it runs
           its single model everywhere instead of falling back.
-        - The spaces of managers built on it are those of `ANACOneShotContext`.
+        - The spaces of a codec built on it are those of `ANACOneShotContext`.
     """
 
     max_agents_per_level: int = 8
@@ -659,7 +661,7 @@ class AnyOneShotWorldContext(ANACOneShotContext):
 
 def accept_any_agent_type(context: BaseContext) -> BaseContext:
     """
-    A copy of `context` that accepts worlds with agents of any type (for the managers of a deployed agent).
+    A copy of `context` that accepts worlds with agents of any type (for the codec of a deployed agent).
 
     Remarks:
         A training context rejects worlds containing agent types outside its ``non_competitors`` (other
@@ -689,7 +691,7 @@ def situation_training_context(year: int = 2027, single_price: bool | None = Non
     return ANACOneShotContext(year=year, **kwargs)
 
 
-def make_situation_managers(
+def make_situation_codec(
     year: int = 2027,
     single_price: bool | None = None,
     include_context_id: bool = False,
@@ -697,22 +699,22 @@ def make_situation_managers(
     deployment: bool = True,
     context: BaseContext | None = None,
     **kwargs: Any,
-) -> tuple[FlexibleObservationManager, FlexibleActionManager]:
+) -> tuple[FlexibleObservationEncoder, FlexibleActionDecoder]:
     """
-    A situation-aware observation manager and its action manager for every OneShot world of a year.
+    A situation-aware observation encoder and its action decoder for every OneShot world of a year.
 
     Args:
         year: The competition year (2027 worlds have a single price).
-        single_price: Use the price-free managers (default: ``year >= 2027``).
+        single_price: Use the price-free codec (default: ``year >= 2027``).
         include_context_id: Append the one-hot `coarse_context_id` to the observation.
         include_slots: Include per-partner-slot features.
-        deployment: Give the managers an `AnyOneShotWorldContext`, which accepts every OneShot world with at most
+        deployment: Give the codec an `AnyOneShotWorldContext`, which accepts every OneShot world with at most
                     8 factories per level and agents of any type, so that a `OneShotRLAgent` never falls back.
                     Otherwise their context is `situation_training_context`. The spaces are the same either way.
-        **kwargs: Passed to the observation manager.
+        **kwargs: Passed to the observation encoder.
 
     Returns:
-        ``(observation_manager, action_manager)``. Their spaces depend only on the arguments (4 supplier and
+        ``(observation_encoder, action_decoder)``. Their spaces depend only on the arguments (4 supplier and
         4 consumer slots of up to two partners each, the ANAC ranges), never on the world or the agent's level,
         so the same pair works for every agent, in training and deployment, and for parameter sharing in MARL.
     """
@@ -724,14 +726,14 @@ def make_situation_managers(
         context = situation_training_context(year, single_price)
     if single_price:
         return (
-            PriceFreeSituationObservationManager(
+            PriceFreeSituationObservationEncoder(
                 context=context, include_context_id=include_context_id, include_slots=include_slots, **kwargs
             ),
-            PriceFreeActionManager(context=context),
+            PriceFreeActionDecoder(context=context),
         )
     return (
-        SituationObservationManager(context=context, include_context_id=include_context_id, include_slots=include_slots, **kwargs),
-        FlexibleActionManager(context=context),
+        SituationObservationEncoder(context=context, include_context_id=include_context_id, include_slots=include_slots, **kwargs),
+        FlexibleActionDecoder(context=context),
     )
 
 
@@ -741,7 +743,7 @@ class MixtureEnv(gym.Env):
 
     Args:
         envs: The environments, or callables creating them. All must have the same observation and action spaces
-              (use the managers of `make_situation_managers` for all of them).
+              (use the codec of `make_situation_codec` for all of them).
         weights: Sampling weights (default: uniform).
 
     Remarks:
@@ -778,3 +780,6 @@ class MixtureEnv(gym.Env):
     def close(self):
         for e in self.envs:
             e.close()
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

@@ -53,12 +53,16 @@ import numpy as np
 from attr import define, field
 from gymnasium import spaces
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
 from scml.oneshot.context import BaseContext
-from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.env import is_std_context, use_fast_simulator
-from scml.oneshot.rl.marl import SingleAgentView, _default_managers, _missing, _sb3_algorithm, deployment_context, make_marl_context
+from scml.oneshot.rl.marl import SingleAgentView, _default_codec, _missing, _sb3_algorithm, deployment_context, make_marl_context
 from scml.oneshot.rl.multi_env import agent_key
-from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import RewardFunction
 from scml.placement import AllFactoriesContext, _default_placeholder
 from scml.selfplay import preserved_random_state, selfplay_config, selfplay_world_type
@@ -84,7 +88,7 @@ __all__ = [
     "make_selfplay_single_env",
     "SelfPlayCallback",
     "train_selfplay_single",
-    "selfplay_managers",
+    "selfplay_codec",
     "rl_competitor",
     "evaluate_selfplay",
 ]
@@ -187,8 +191,8 @@ class SelfPlayTrainingContext(AllFactoriesContext):
 
     Remarks:
         - `non_competitors` is empty: there are no built-in agents (so the fast simulator accepts the context).
-        - Use it to generate worlds, not to size observation/action managers: build those on the tournament
-          context (`selfplay_managers`) so that the trained policy deploys in any competition world.
+        - Use it to generate worlds, not to size codec: build those on the tournament
+          context (`selfplay_codec`) so that the trained policy deploys in any competition world.
     """
 
     agents_per_level: tuple[int, ...] = (4, 4)
@@ -291,7 +295,7 @@ class SelfPlayMAEnv:
                 for k in env.possible_agents:
                     if repr(env.observation_space(k)) != repr(self._obs_space) or repr(env.action_space(k)) != repr(self._action_space):
                         raise ValueError(
-                            f"Agents of the size {size} environment have other spaces: managers must not depend on the world size"
+                            f"Agents of the size {size} environment have other spaces: the codec must not depend on the world size"
                         )
             self._envs[size] = env
         return env
@@ -408,24 +412,25 @@ class SelfPlayMAEnv:
         return np.concatenate([np.asarray(self._last_obs.get(k, self._blank)).flatten() for k in self.possible_agents])
 
 
-def selfplay_managers(
+@_renamed_kwargs(_CODEC_KWARG_RENAMES)
+def selfplay_codec(
     track: str = "oneshot",
     year: int = 2027,
-    observation_manager_params: dict[str, Any] | None = None,
-    action_manager_params: dict[str, Any] | None = None,
-) -> tuple[ObservationManager, ActionManager]:
-    """The default observation and action managers of self-play training and of `rl_competitor`.
+    observation_encoder_params: dict[str, Any] | None = None,
+    action_decoder_params: dict[str, Any] | None = None,
+) -> tuple[ObservationEncoder, ActionDecoder]:
+    """The default codec of self-play training and of `rl_competitor`.
 
-    They are the managers a deployed agent uses in competition worlds (``make_marl_env``'s defaults, so
+    It is the codec a deployed agent uses in competition worlds (``make_marl_env``'s defaults, so
     ``rl_agent_params(model)`` deploys a self-play model unchanged), built on
-    ``deployment_context(make_marl_context(1, year, track=track))`` so that they accept every world of the
+    ``deployment_context(make_marl_context(1, year, track=track))`` so that it accepts every world of the
     tournament and self-play generators (for Std, 2-4 levels).
     """
-    return _default_managers(_manager_context(track, year), observation_manager_params or {}, action_manager_params or {})
+    return _default_codec(_codec_context(track, year), observation_encoder_params or {}, action_decoder_params or {})
 
 
-def _manager_context(track: str, year: int) -> BaseContext:
-    """The context of the default managers: the tournament context, as a deployment context covering 2-4 std levels."""
+def _codec_context(track: str, year: int) -> BaseContext:
+    """The context of the default codec: the tournament context, as a deployment context covering 2-4 std levels."""
     track = _check_track(track)
     context = make_marl_context(1, year, track=track)
     if track == "std":
@@ -437,10 +442,10 @@ def _manager_context(track: str, year: int) -> BaseContext:
     return deployment_context(context)
 
 
-def _make_manager(manager: Any, context: BaseContext, kind: type) -> Any:
-    if manager is None or isinstance(manager, kind):
-        return manager
-    return manager(context)
+def _make_encoder_or_decoder(coder: Any, context: BaseContext, kind: type) -> Any:
+    if coder is None or isinstance(coder, kind):
+        return coder
+    return coder(context)
 
 
 def _inner_env(
@@ -450,8 +455,8 @@ def _inner_env(
     n_steps: int | tuple[int, int] | None,
     tournament_kwargs: dict[str, Any],
     fast: bool | str,
-    observation_manager: Any,
-    action_manager: Any,
+    observation_encoder: Any,
+    action_decoder: Any,
     reward_function: Any,
     deployment_timing: bool,
 ):
@@ -462,8 +467,8 @@ def _inner_env(
         size,
         context=context,
         fast=fast,
-        observation_manager=observation_manager,
-        action_manager=action_manager,
+        observation_encoder=observation_encoder,
+        action_decoder=action_decoder,
         reward_function=reward_function,
         deployment_timing=deployment_timing,
         check_context=False,
@@ -474,8 +479,8 @@ def _context_env(
     size: tuple[int, ...],
     context: BaseContext,
     fast: bool | str,
-    observation_manager: Any,
-    action_manager: Any,
+    observation_encoder: Any,
+    action_decoder: Any,
     reward_function: Any,
     deployment_timing: bool,
     check_context: bool,
@@ -485,15 +490,15 @@ def _context_env(
         from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
 
         return FastOneShotMAEnv(
-            action_managers=action_manager, observation_managers=observation_manager, reward_functions=reward_function, context=context
+            action_decoders=action_decoder, observation_encoders=observation_encoder, reward_functions=reward_function, context=context
         )
     if is_std_context(context):
         from scml.std.rl.multi_env import StdMAEnv as env_type
     else:
         from scml.oneshot.rl.multi_env import OneShotMAEnv as env_type
     return env_type(
-        action_managers=action_manager,
-        observation_managers=observation_manager,
+        action_decoders=action_decoder,
+        observation_encoders=observation_encoder,
         reward_functions=reward_function,
         context=context,
         check_context=check_context,
@@ -501,16 +506,16 @@ def _context_env(
     )
 
 
-def _check_managers(context: BaseContext, managers: Sequence[Any], n_tests: int = 10) -> None:
-    """Raises `ValueError` unless every manager accepts `n_tests` worlds sampled from `context`.
+def _check_codec(context: BaseContext, codec: Sequence[Any], n_tests: int = 10) -> None:
+    """Raises `ValueError` unless the encoder and the decoder accept `n_tests` worlds sampled from `context`.
 
     Remarks:
-        - Only the sampled worlds are checked (with each manager context's `is_valid_world`), not the context
-          parameters: the default managers are built on a deployment context, broader than any training context.
+        - Only the sampled worlds are checked (with the `is_valid_world` of each one's context), not the context
+          parameters: the default codec is built on a deployment context, broader than any training context.
     """
     checked: set[int] = set()
-    for manager in managers:
-        mine = getattr(manager, "context", None)
+    for coder in codec:
+        mine = getattr(coder, "context", None)
         if mine is None or id(mine) in checked:
             continue
         checked.add(id(mine))
@@ -522,8 +527,8 @@ def _check_managers(context: BaseContext, managers: Sequence[Any], n_tests: int 
             reason = ""
         if not ok:
             raise ValueError(
-                f"{type(manager).__name__} does not accept every world of the context{': ' + reason if reason else ''}."
-                " Pass managers that do (or check_context=False)"
+                f"{type(coder).__name__} does not accept every world of the context{': ' + reason if reason else ''}."
+                " Pass a codec that does (or check_context=False)"
             )
 
 
@@ -544,6 +549,7 @@ def context_size(context: BaseContext) -> tuple[int, ...]:
     return (n,)
 
 
+@_renamed_kwargs(_CODEC_KWARG_RENAMES)
 def make_selfplay_env(
     track: str = "oneshot",
     year: int = 2027,
@@ -556,10 +562,10 @@ def make_selfplay_env(
     max_factories_per_level: int = MAX_FACTORIES_PER_LEVEL,
     n_processes: int | tuple[int, int] | None = None,
     size_seed: int | None = 0,
-    observation_manager: ObservationManager | Callable[[BaseContext], ObservationManager] | None = None,
-    action_manager: ActionManager | Callable[[BaseContext], ActionManager] | None = None,
-    observation_manager_params: dict[str, Any] | None = None,
-    action_manager_params: dict[str, Any] | None = None,
+    observation_encoder: ObservationEncoder | Callable[[BaseContext], ObservationEncoder] | None = None,
+    action_decoder: ActionDecoder | Callable[[BaseContext], ActionDecoder] | None = None,
+    observation_encoder_params: dict[str, Any] | None = None,
+    action_decoder_params: dict[str, Any] | None = None,
     reward_function: RewardFunction | None = None,
     deployment_timing: bool = False,
     tournament_kwargs: dict[str, Any] | None = None,
@@ -583,10 +589,10 @@ def make_selfplay_env(
         min_factories_per_level, max_factories_per_level, n_processes: The range of world sizes (as
             `scml.selfplay.selfplay_configs`; default 4-6 factories per level, 2 levels for OneShot, 2-4 for Std).
         size_seed: Seed used to draw the size when `agents_per_level` is ``None``.
-        observation_manager, action_manager: Managers (or callables creating them from the managers' context: the
-                                             tournament context as a deployment context, see `selfplay_managers`).
-                                             Default: `selfplay_managers`, i.e. those of a deployed agent.
-        observation_manager_params, action_manager_params: Extra parameters of the default managers.
+        observation_encoder, action_decoder: The codec (or callables creating its parts from the codec's context: the
+                                             tournament context as a deployment context, see `selfplay_codec`).
+                                             Default: `selfplay_codec`, i.e. those of a deployed agent.
+        observation_encoder_params, action_decoder_params: Extra parameters of the default codec.
         reward_function: The per-factory reward (default: score change); `reward` mixes these.
         deployment_timing: Standard simulator only: ask each factory exactly when a deployed agent would be asked
                            (turn-based; see `scml.oneshot.rl.OneShotMAEnv`).
@@ -595,11 +601,11 @@ def make_selfplay_env(
                  generator. The policy controls every placeholder of its worlds: with a placeholder in every factory
                  (e.g. an `scml.placement.AllFactoriesContext`) there are no built-in agents; otherwise the
                  context's built-in agents run the other factories. Its world type sets the track (`track` is
-                 ignored); `year` still chooses the default managers, which must agree with it on single prices.
+                 ignored); `year` still chooses the default codec, which must agree with it on single prices.
                  Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes` or
                  `tournament_kwargs` (set those in the context). The world size is `context_size(context)`.
-        check_context: With `context` only: check that the managers accept worlds sampled from the context (e.g. no
-                       more partners than the managers handle).
+        check_context: With `context` only: check that the codec accepts worlds sampled from the context (e.g. no
+                       more partners than the codec handles).
 
     Returns:
         A `SelfPlayMAEnv`. Its agents are ``agent_0 ..`` (one per factory, in level order; one per placeholder, in
@@ -608,7 +614,7 @@ def make_selfplay_env(
     Remarks:
         - Worlds come from the generator of the self-play evaluation (`scml.selfplay.selfplay_config`), with the
           factories per level fixed to the chosen size.
-        - The default managers are sized for competition worlds (up to 8 factories per level), so the trained model
+        - The default codec is sized for competition worlds (up to 8 factories per level), so the trained model
           deploys with ``rl_agent_params(model)`` in a normal world and with `rl_competitor` in self-play worlds.
     """
     if context is not None:
@@ -619,31 +625,31 @@ def make_selfplay_env(
             raise ValueError(f"{clash} cannot be used with an explicit context: the context generates the worlds")
         track = "std" if is_std_context(context) else "oneshot"
     track = _check_track(track)
-    manager_context = _manager_context(track, year)
+    codec_context = _codec_context(track, year)
     if context is not None:
         from scml.oneshot.rl.single_price import is_single_price_context
 
-        if is_single_price_context(context) != is_single_price_context(manager_context) and (
-            observation_manager is None or action_manager is None
+        if is_single_price_context(context) != is_single_price_context(codec_context) and (
+            observation_encoder is None or action_decoder is None
         ):
             raise ValueError(
                 f"The context {'has' if is_single_price_context(context) else 'does not have'} single-price worlds but the"
-                f" default managers of {year=} {'do not' if is_single_price_context(context) else 'do'}: pass the year of"
-                " the context's world type (or your own managers)"
+                f" default codec of {year=} {'does not' if is_single_price_context(context) else 'does'}: pass the year of"
+                " the context's world type (or your own codec)"
             )
-    capacity = manager_context.extract_context_params(False)
-    if context is None and max_factories_per_level > max(capacity.nsuppliers, capacity.nconsumers) and observation_manager is None:
+    capacity = codec_context.extract_context_params(False)
+    if context is None and max_factories_per_level > max(capacity.nsuppliers, capacity.nconsumers) and observation_encoder is None:
         raise ValueError(
-            f"The default managers handle at most {max(capacity.nsuppliers, capacity.nconsumers)} partners per level, not {max_factories_per_level}"
+            f"The default codec handles at most {max(capacity.nsuppliers, capacity.nconsumers)} partners per level, not {max_factories_per_level}"
         )
-    default_obs, default_action = selfplay_managers(track, year, observation_manager_params, action_manager_params)
-    obs = _make_manager(observation_manager, manager_context, ObservationManager) or default_obs
-    act = _make_manager(action_manager, manager_context, ActionManager) or default_action
+    default_obs, default_action = selfplay_codec(track, year, observation_encoder_params, action_decoder_params)
+    obs = _make_encoder_or_decoder(observation_encoder, codec_context, ObservationEncoder) or default_obs
+    act = _make_encoder_or_decoder(action_decoder, codec_context, ActionDecoder) or default_action
     if context is not None:
         if check_context:
-            _check_managers(context, (obs, act))
+            _check_codec(context, (obs, act))
         size = context_size(context)
-        make_context_env = partial(_context_env, context=context, fast=fast, observation_manager=obs, action_manager=act,
+        make_context_env = partial(_context_env, context=context, fast=fast, observation_encoder=obs, action_decoder=act,
                                    reward_function=reward_function, deployment_timing=deployment_timing,
                                    check_context=False)  # fmt: skip
         return SelfPlayMAEnv(make_context_env, [size], pad=False, reward=reward)
@@ -654,7 +660,7 @@ def make_selfplay_env(
     else:
         sizes = [sample_size(size_seed, track, min_factories_per_level, max_factories_per_level, n_processes)]
     make = partial(_inner_env, track=track, year=year, n_steps=n_steps, tournament_kwargs=dict(tournament_kwargs or {}), fast=fast,
-                   observation_manager=obs, action_manager=act, reward_function=reward_function, deployment_timing=deployment_timing)  # fmt: skip
+                   observation_encoder=obs, action_decoder=act, reward_function=reward_function, deployment_timing=deployment_timing)  # fmt: skip
     return SelfPlayMAEnv(make, sizes, pad=pad, reward=reward)
 
 
@@ -860,7 +866,7 @@ def make_selfplay_single_env(
         agent: The learning factory (``None``: a random one every episode).
         pool_size, latest_probability: The `OpponentPool` of snapshots.
         **selfplay_env_params: Passed to `make_selfplay_env` (``track``, ``fast``, ``agents_per_level``, ``n_steps``,
-                               ``reward``, managers, ...).
+                               ``reward``, codec, ...).
     """
     if selfplay_env_params.get("pad"):
         raise ValueError("Single-learner self-play uses one world size: pad is not supported")
@@ -934,7 +940,7 @@ def train_selfplay_single(
     Args:
         total_timesteps: Budget in decisions of the learning factory.
         algorithm: A stable-baselines3 algorithm (class or name) supporting the action space (``MultiDiscrete``
-                   for the default managers: PPO, A2C).
+                   for the default codec: PPO, A2C).
         refresh_every: Rollouts between snapshots (see `SelfPlayCallback`).
         pool_size, latest_probability: The pool of past snapshots (`OpponentPool`; 1 keeps the latest only).
         n_envs: Environments simulated side by side (a ``DummyVecEnv``).
@@ -973,13 +979,14 @@ def train_selfplay_single(
 # ---------------------------------------------------------------------------------------------
 
 
+@_renamed_kwargs(_CODEC_KWARG_RENAMES)
 def rl_competitor(
     model: Any,
     track: str = "oneshot",
     year: int = 2027,
     deterministic: bool = True,
-    observation_manager: ObservationManager | None = None,
-    action_manager: ActionManager | None = None,
+    observation_encoder: ObservationEncoder | None = None,
+    action_decoder: ActionDecoder | None = None,
     fallback_type: type | None = None,
 ) -> tuple[type, dict[str, Any]]:
     """
@@ -989,10 +996,10 @@ def rl_competitor(
         model: A stable-baselines3 model or policy (frozen as a picklable `FrozenPolicy`, so the evaluation can run in
                worker processes), or a picklable callable ``obs -> action``.
         track: ``"oneshot"`` (`OneShotRLAgent`) or ``"std"`` (`StdRLAgent`).
-        year: Competition year (the managers' context).
+        year: Competition year (the codec's context).
         deterministic: Deterministic actions.
-        observation_manager, action_manager: The managers used in training if not the defaults (`selfplay_managers`).
-        fallback_type: The agent used in worlds the managers reject (counted as ``n_rl_fallbacks``).
+        observation_encoder, action_decoder: The codec used in training if not the default (`selfplay_codec`).
+        fallback_type: The agent used in worlds the codec rejects (counted as ``n_rl_fallbacks``).
 
     Example:
         ::
@@ -1002,18 +1009,18 @@ def rl_competitor(
                                           competitor_names=["my-policy", None], n_configs=10)
 
     Remarks:
-        Every factory gets its own deep copy of the parameters (policy and managers), as any competitor's.
+        Every factory gets its own deep copy of the parameters (policy and codec), as any competitor's.
     """
     track = _check_track(track)
-    obs, act = selfplay_managers(track, year)
-    obs = observation_manager if observation_manager is not None else obs
-    act = action_manager if action_manager is not None else act
+    obs, act = selfplay_codec(track, year)
+    obs = observation_encoder if observation_encoder is not None else obs
+    act = action_decoder if action_decoder is not None else act
     policy = model if isinstance(model, FrozenPolicy) else FrozenPolicy(model, deterministic=deterministic)
     if track == "std":
         from scml.std.rl import StdRLAgent as agent_type
     else:
         from scml.oneshot.rl.agent import OneShotRLAgent as agent_type
-    params: dict[str, Any] = {"models": [policy], "observation_managers": [obs], "action_managers": [act]}
+    params: dict[str, Any] = {"models": [policy], "observation_encoders": [obs], "action_decoders": [act]}
     if fallback_type is not None:
         params["fallback_type"] = fallback_type
     return agent_type, params
@@ -1054,3 +1061,6 @@ def evaluate_selfplay(
     return selfplay_evaluation(
         types, competitor_params=params, competitor_names=names, track=track, year=year, **selfplay_evaluation_params
     )
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

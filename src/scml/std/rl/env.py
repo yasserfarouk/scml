@@ -1,9 +1,13 @@
 from typing import Any
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
 from scml.oneshot.context import GeneralContext
-from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.env import OneShotEnv
-from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
 from scml.std.agent import StdAgent
 from scml.std.agents.nothing import StdPlaceholder
@@ -13,10 +17,11 @@ __all__ = ["StdEnv"]
 
 
 class StdEnv(OneShotEnv):
+    @_renamed_kwargs(_CODEC_KWARG_RENAMES)
     def __init__(
         self,
-        action_manager: ActionManager,
-        observation_manager: ObservationManager,
+        action_decoder: ActionDecoder,
+        observation_encoder: ObservationEncoder,
         reward_function: RewardFunction = DefaultRewardFunction(),
         render_mode=None,
         context: GeneralContext = FixedPartnerNumbersStdContext(),
@@ -35,8 +40,8 @@ class StdEnv(OneShotEnv):
         """
         # OneShotEnv has a different parameter order (render_mode comes last) so pass everything by name
         super().__init__(
-            action_manager=action_manager,
-            observation_manager=observation_manager,
+            action_decoder=action_decoder,
+            observation_encoder=observation_encoder,
             reward_function=reward_function,
             context=context,
             agent_type=agent_type,  # type: ignore[arg-type]
@@ -61,3 +66,6 @@ class StdEnv(OneShotEnv):
         if extra_checks:
             assert self._context.is_valid_world(self._world, types=(self._agent_type,))  # type: ignore[call-arg]
         return result
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

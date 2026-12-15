@@ -20,6 +20,7 @@ Example::
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 from collections.abc import Iterable
@@ -80,13 +81,13 @@ class WorldDriver:
     Args:
         world: A world that has not been stepped yet.
         agent_ids: The ids of the controlled agents. Each must be a `OneShotRLAgent` (or subclass) with one
-                   observation manager and one action manager (its model is replaced by the driver).
+                   observation encoder and one action decoder (its model is replaced by the driver).
         remove_limits: If ``True`` (default), the world's wall-clock limits are removed (see
                        `remove_time_limits`). Pass ``False`` only if the controller always answers quickly.
 
     Remarks:
         - Requests come one at a time, in the order the world asks the agents to act, as
-          ``(agent_id, observation)``. The observation is encoded by that agent's own observation manager.
+          ``(agent_id, observation)``. The observation is encoded by that agent's own observation encoder.
         - `next_request` returns ``None`` only when the simulation has ended.
         - Between requests the world is paused, so the controlled agents' AWIs (scores, offers, contracts)
           can be read safely, e.g. to compute rewards.
@@ -202,10 +203,8 @@ class WorldDriver:
         self._pending = None
 
     def __del__(self):
-        try:
+        with contextlib.suppress(Exception):
             self.close()
-        except Exception:
-            pass
 
     def __getstate__(self):
         raise TypeError("A WorldDriver cannot be pickled; create it after the environment is copied (e.g. in reset())")

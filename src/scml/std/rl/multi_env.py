@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from scml.common import deprecated_names as _deprecated_names
 from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import BaseContext
 from scml.oneshot.rl.multi_env import OneShotMAEnv, agent_key
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.std.context import FixedPartnerNumbersStdContext
 
 __all__ = ["StdMAEnv", "agent_key"]
@@ -22,10 +24,10 @@ class StdMAEnv(OneShotMAEnv):
 
             from scml.oneshot.agents import Placeholder
             from scml.std.context import ANACStdContext
-            from scml.std.rl import FlexibleActionManager, FlexibleObservationManager, StdMAEnv
+            from scml.std.rl import FlexibleActionDecoder, FlexibleObservationEncoder, StdMAEnv
 
             context = ANACStdContext(placeholder_types=(Placeholder, Placeholder))
-            env = StdMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context)
+            env = StdMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context)
             observations, infos = env.reset(seed=1)
             while env.agents:
                 actions = {a: env.action_space(a).sample() for a in env.agents}
@@ -43,3 +45,6 @@ class StdMAEnv(OneShotMAEnv):
     @staticmethod
     def _default_context(n_agents: int) -> BaseContext:
         return FixedPartnerNumbersStdContext(placeholder_types=(Placeholder,) * n_agents)  # type: ignore[call-arg]
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

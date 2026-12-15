@@ -19,8 +19,8 @@ Remarks:
       ``pettingzoo``, `make_sb3_vec_env` needs ``supersuit`` and ``stable-baselines3``, and
       `train_shared_policy` / `train_best_response` need ``stable-baselines3``
       (``pip install "scml[marl]"``).
-    - By default worlds follow the 2027 rules (one price per negotiation) and the price-free managers are
-      used. These are the managers `OneShotRLAgent` uses by default in 2027 worlds, so a trained model is
+    - By default worlds follow the 2027 rules (one price per negotiation) and the price-free codec is
+      used. This is the codec `OneShotRLAgent` uses by default in 2027 worlds, so a trained model is
       deployed by passing only the model (see `rl_agent_params`).
 """
 
@@ -34,16 +34,20 @@ import attrs
 import gymnasium as gym
 import numpy as np
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import ANACOneShotContext, BaseContext, world_type_matches
-from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
 from scml.oneshot.rl.env import is_std_context, use_fast_simulator
 from scml.oneshot.rl.multi_env import OneShotMAEnv
-from scml.oneshot.rl.observation import ObservationManager
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import RewardFunction
 from scml.oneshot.rl.single_price import make_single_price_context
 
@@ -123,24 +127,25 @@ def make_marl_context(
     return context_type(year=year, **kwargs)  # type: ignore[call-arg]
 
 
-def _default_managers(context: BaseContext, obs_params: dict[str, Any], action_params: dict[str, Any]):
+def _default_codec(context: BaseContext, obs_params: dict[str, Any], action_params: dict[str, Any]):
     if is_std_context(context):
-        from scml.std.rl import FlexibleActionManager as StdActionManager
-        from scml.std.rl import FlexibleObservationManager as StdObservationManager
+        from scml.std.rl import FlexibleActionDecoder as StdActionDecoder
+        from scml.std.rl import FlexibleObservationEncoder as StdObservationEncoder
 
-        return StdObservationManager(context=context, **obs_params), StdActionManager(context=context, **action_params)
-    return make_observation_manager(context, **obs_params), make_action_manager(context, **action_params)
+        return StdObservationEncoder(context=context, **obs_params), StdActionDecoder(context=context, **action_params)
+    return make_observation_encoder(context, **obs_params), make_action_decoder(context, **action_params)
 
 
+@_renamed_kwargs(_CODEC_KWARG_RENAMES)
 def make_marl_env(
     context: BaseContext | None = None,
     n_agents: int = 4,
     year: int = 2027,
     reward_function: RewardFunction | Sequence[RewardFunction] | None = None,
-    observation_manager: ObservationManager | Callable[[BaseContext], ObservationManager] | None = None,
-    action_manager: ActionManager | Callable[[BaseContext], ActionManager] | None = None,
-    observation_manager_params: dict[str, Any] | None = None,
-    action_manager_params: dict[str, Any] | None = None,
+    observation_encoder: ObservationEncoder | Callable[[BaseContext], ObservationEncoder] | None = None,
+    action_decoder: ActionDecoder | Callable[[BaseContext], ActionDecoder] | None = None,
+    observation_encoder_params: dict[str, Any] | None = None,
+    action_decoder_params: dict[str, Any] | None = None,
     check_context: bool = True,
     track: str = "oneshot",
     fast: bool | str = False,
@@ -157,14 +162,14 @@ def make_marl_env(
         n_agents: Number of controlled factories (only used if `context` is `None`).
         year: Competition year (only used if `context` is `None`; 2027 means single-price worlds).
         reward_function: One reward function for all agents or one per agent (default: score change).
-        observation_manager: Any observation manager, or a callable creating one from the context. Default:
-                             `make_observation_manager` (price-free in single-price worlds). Every agent gets
+        observation_encoder: Any observation encoder, or a callable creating one from the context. Default:
+                             `make_observation_encoder` (price-free in single-price worlds). Every agent gets
                              its own copy.
-        action_manager: Any action manager, or a callable creating one from the context. Default: `make_action_manager`.
-        observation_manager_params: Extra parameters of the default observation manager.
-        action_manager_params: Extra parameters of the default action manager.
+        action_decoder: Any action decoder, or a callable creating one from the context. Default: `make_action_decoder`.
+        observation_encoder_params: Extra parameters of the default observation encoder.
+        action_decoder_params: Extra parameters of the default action decoder.
         track: ``oneshot`` (default) or ``std`` (only used if `context` is `None`). The track of an explicit
-               context is read from its world type; std worlds use `StdMAEnv` and the std flexible managers.
+               context is read from its world type; std worlds use `StdMAEnv` and the std flexible codec.
         fast: Use the fast simulator (`scml.oneshot.rl.fastsim.FastOneShotMAEnv`, ~25x more simulated days per
               second, and the policy is queried exactly when a deployed `OneShotRLAgent` is). It supports
               single-price (2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it
@@ -174,24 +179,24 @@ def make_marl_env(
         deployment_timing: Run the world normally and ask each policy to act exactly when a deployed agent is
                            asked (turn-based: one active agent per step; see `OneShotMAEnv`). Not used by the
                            fast simulator, which always has deployment timing.
-        check_context: Check that the managers' context covers the environment's context. Pass `False` for
-                       managers whose context is broader than any generated context (e.g. deployment managers).
+        check_context: Check that the codec's context covers the environment's context. Pass `False` for
+                       a codec whose context is broader than any generated context (e.g. a deployment codec).
         control: ``"some"`` (default): the policy controls `n_agents` factories, built-in agents run the others.
                  ``"all"``: the policy controls EVERY factory of worlds drawn as in the self-play evaluation (no
                  built-in agents): returns ``scml.oneshot.rl.selfplay.make_selfplay_env(track=track, year=year,
                  fast=fast, ...)``, to which `**context_params` (e.g. ``agents_per_level=(4, 5)``, ``pad=True``,
-                 ``reward="mean"``, ``n_steps=20``) and the managers/reward arguments are passed. With `context`,
+                 ``reward="mean"``, ``n_steps=20``) and the codec/reward arguments are passed. With `context`,
                  its worlds are used instead and the policy controls all its placeholders (contextual self-play;
-                 `check_context` then checks the managers against sampled worlds). `n_agents` is not used.
+                 `check_context` then checks the codec against sampled worlds). `n_agents` is not used.
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
 
     Returns:
-        A `OneShotMAEnv` with the managers of `make_observation_manager` / `make_action_manager`:
-        price-free managers in single-price (2027) worlds, the price-aware flexible managers otherwise.
+        A `OneShotMAEnv` with the codec of `make_observation_encoder` / `make_action_decoder`:
+        the price-free codec in single-price (2027) worlds, the price-aware flexible codec otherwise.
         It uses the fast settings (synchronous negotiator calls, no per-step detail logs).
 
     Remarks:
-        - Every call creates new managers, so environments made by separate calls share no state.
+        - Every call creates a new codec, so environments made by separate calls share no state.
         - For a world in which ALL factories are controlled, pass a context whose generated worlds
           contain only placeholders (number of placeholders == number of factories).
     """
@@ -202,10 +207,10 @@ def make_marl_env(
             track=track,
             year=year,
             fast=fast,
-            observation_manager=observation_manager,
-            action_manager=action_manager,
-            observation_manager_params=observation_manager_params,
-            action_manager_params=action_manager_params,
+            observation_encoder=observation_encoder,
+            action_decoder=action_decoder,
+            observation_encoder_params=observation_encoder_params,
+            action_decoder_params=action_decoder_params,
             reward_function=reward_function,  # type: ignore[arg-type]
             deployment_timing=deployment_timing,
             context=context,
@@ -219,21 +224,21 @@ def make_marl_env(
     elif context_params:
         raise ValueError(f"Context parameters {sorted(context_params)} cannot be used with an explicit context")
     default_obs, default_action = None, None
-    if observation_manager is None or action_manager is None:
-        default_obs, default_action = _default_managers(context, observation_manager_params or {}, action_manager_params or {})
-    if observation_manager is None:
-        observation_manager = default_obs
-    elif not isinstance(observation_manager, ObservationManager):
-        observation_manager = observation_manager(context)
-    if action_manager is None:
-        action_manager = default_action
-    elif not isinstance(action_manager, ActionManager):
-        action_manager = action_manager(context)
+    if observation_encoder is None or action_decoder is None:
+        default_obs, default_action = _default_codec(context, observation_encoder_params or {}, action_decoder_params or {})
+    if observation_encoder is None:
+        observation_encoder = default_obs
+    elif not isinstance(observation_encoder, ObservationEncoder):
+        observation_encoder = observation_encoder(context)
+    if action_decoder is None:
+        action_decoder = default_action
+    elif not isinstance(action_decoder, ActionDecoder):
+        action_decoder = action_decoder(context)
     if use_fast_simulator(context, fast):
         from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
 
         return FastOneShotMAEnv(
-            action_managers=action_manager, observation_managers=observation_manager, reward_functions=reward_function, context=context
+            action_decoders=action_decoder, observation_encoders=observation_encoder, reward_functions=reward_function, context=context
         )
     env_type = OneShotMAEnv
     if is_std_context(context):
@@ -241,8 +246,8 @@ def make_marl_env(
 
         env_type = StdMAEnv
     return env_type(
-        action_managers=action_manager,  # type: ignore[arg-type]
-        observation_managers=observation_manager,  # type: ignore[arg-type]
+        action_decoders=action_decoder,  # type: ignore[arg-type]
+        observation_encoders=observation_encoder,  # type: ignore[arg-type]
         reward_functions=reward_function,
         context=context,
         check_context=check_context,
@@ -319,7 +324,7 @@ def make_sb3_vec_env(make_env: Callable[[], OneShotMAEnv] | None = None, n_envs:
 
     Returns:
         A VecEnv with ``n_envs * n_agents`` sub-environments for any stable-baselines3 algorithm. All agents
-        must have the same observation and action spaces (true for the managers of `make_marl_env`).
+        must have the same observation and action spaces (true for the codec of `make_marl_env`).
 
     Remarks:
         - Uses SuperSuit's ``pettingzoo_env_to_vec_env_v1`` and ``concat_vec_envs_v1``.
@@ -538,7 +543,7 @@ def _max(x: Any) -> int:
 
 
 def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
-    """Whether the managers of `context` can encode the world: same rules (year group, track, single price), a number
+    """Whether the codec of `context` can encode the world: same rules (year group, track, single price), a number
     of levels the context generates (its value, or any value of its range), at most as many lines and factories per
     level as the context allows."""
     ok, reason = _same_rules(context, world)
@@ -548,17 +553,17 @@ def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
     if n_processes is not None:
         low, high = (min(n_processes), max(n_processes)) if isinstance(n_processes, (tuple, list)) else (n_processes, n_processes)
         if not low <= world.n_processes <= high:
-            return False, f"{world.n_processes=} but the managers handle {n_processes} levels"
+            return False, f"{world.n_processes=} but the codec handles {n_processes} levels"
     # the world's own structure: its info keeps the generator's arguments (e.g. a range of factories per level)
     profiles = [world.agent_profiles[aid] for aid in world.non_system_agent_ids]
     n_lines = getattr(context, "n_lines", None)
     world_lines = max((int(p.n_lines) for p in profiles), default=0)
     if n_lines is not None and world_lines > _max(n_lines):
-        return False, f"world has {world_lines} lines but the managers handle {n_lines}"
+        return False, f"world has {world_lines} lines but the codec handles {n_lines}"
     per_level = getattr(context, "n_agents_per_process", None)
     counts = np.bincount([int(p.level) for p in profiles]).tolist() if profiles else []
     if per_level is not None and counts and max(counts) > _max(per_level):
-        return False, f"world has {counts} factories per level but the managers handle at most {_max(per_level)}"
+        return False, f"world has {counts} factories per level but the codec handles at most {_max(per_level)}"
     return True, ""
 
 
@@ -619,18 +624,18 @@ def _deployment_type(cls: type) -> type:
 
 def deployment_context(context: BaseContext) -> BaseContext:
     """
-    A copy of `context` for the managers of a deployed agent: it accepts any world the managers can encode.
+    A copy of `context` for the codec of a deployed agent: it accepts any world the codec can encode.
 
     This is a **deployment-only** check. It deliberately ignores the training context's ranges (number of
     days, economics, agent types), which still define the worlds used for training and the default
-    managers' validity (e.g. `ANACOneShotContext` for 2027 accepts 20-200 days, as in ``anac2027_oneshot``).
+    codec's validity (e.g. `ANACOneShotContext` for 2027 accepts 20-200 days, as in ``anac2027_oneshot``).
 
     Remarks:
-        A `OneShotRLAgent` uses its model only if its managers' context accepts the world, otherwise it silently
+        A `OneShotRLAgent` uses its model only if its codec's context accepts the world, otherwise it silently
         falls back. A training context rejects worlds with agent types outside its ``non_competitors`` (other
         teams' agents, other RL agents), with a number of days outside its ``n_steps`` range, or with economic
         parameters outside its ranges (e.g. SCML 2027 tournament worlds use other profit means than
-        ``ANACOneShotContext``). The returned context has the same fields (so the managers built on it have the
+        ``ANACOneShotContext``). The returned context has the same fields (so a codec built on it has the
         same spaces) but only checks the world's structure: the number of levels, of production lines and of
         factories per level. Never use it to generate worlds.
     """
@@ -656,24 +661,24 @@ def rl_agent_params(
     Args:
         model: A stable-baselines3 model (anything with ``predict``) or a `Policy` callable.
         context: The training context (default: 2027 OneShot competition worlds; pass the std training context
-                 for std policies and run them in a `StdRLAgent`). The managers are the defaults of
+                 for std policies and run them in a `StdRLAgent`). The codec is the default of
                  `make_marl_env` built on
                  ``deployment_context(context)`` so that the model is used in any world (any agent types and
-                 number of days) instead of falling back. Pass `observation_managers` / `action_managers`
-                 yourself to `OneShotRLAgent` if you trained with other managers.
+                 number of days) instead of falling back. Pass `observation_encoders` / `action_decoders`
+                 yourself to `OneShotRLAgent` if you trained with another codec.
         deterministic: Use the deterministic action of stable-baselines3 models.
-        fallback_type: The agent used in worlds the managers do not support (``None``: the default of
+        fallback_type: The agent used in worlds the codec does not support (``None``: the default of
                        `OneShotRLAgent`).
 
     Returns:
-        ``dict(models=..., observation_managers=..., action_managers=...)`` for ``OneShotRLAgent(**params)``.
+        ``dict(models=..., observation_encoders=..., action_decoders=...)`` for ``OneShotRLAgent(**params)``.
     """
     policy = model_wrapper(model, deterministic=deterministic) if hasattr(model, "predict") else model
     if context is None:
         context = make_single_price_context(ANACOneShotContext)
     deploy = deployment_context(context)
-    obs_manager, action_manager = _default_managers(deploy, {}, {})
-    params: dict[str, Any] = {"models": [policy], "observation_managers": [obs_manager], "action_managers": [action_manager]}
+    obs_encoder, action_decoder = _default_codec(deploy, {}, {})
+    params: dict[str, Any] = {"models": [policy], "observation_encoders": [obs_encoder], "action_decoders": [action_decoder]}
     if fallback_type is not None:
         params["fallback_type"] = fallback_type
     return params
@@ -822,3 +827,6 @@ def exploitability(
     own = average_return(policy, make_env, others=policy, n_episodes=n_episodes, seed=seed + 1000)
     best = average_return(br_policy, make_env, others=policy, n_episodes=n_episodes, seed=seed + 1000)
     return {"policy": own, "best_response": best, "gap": best - own}
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

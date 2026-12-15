@@ -310,7 +310,7 @@ class AllFactoriesContext(BaseContext):
         return sum(self.agents_per_level)
 
     def extract_context_params(self, min_values: bool, level: int | None = None) -> ContextParams:
-        """Basic parameters of the generated worlds (used by RL observation/action managers to size their spaces).
+        """Basic parameters of the generated worlds (used by RL codec to size their spaces).
 
         Args:
             min_values: Return the minimum (`True`) or maximum (`False`) values when they vary between worlds.

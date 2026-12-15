@@ -1,5 +1,5 @@
 """
-`FastAWI`: the part of `OneShotAWI` that observation managers, action managers, reward functions and the
+`FastAWI`: the part of `OneShotAWI` that observation encoders, action decoders, reward functions and the
 fast partner agents read, served from a `FastSim`'s state.
 
 Only reading is supported. The members mirror `OneShotAWI`'s semantics for perishable, same-day, two-level
@@ -21,7 +21,7 @@ __all__ = ["FastAWI", "FastState", "FastNMI"]
 
 
 class FastState:
-    """The subset of `SAOState` read by the managers (one negotiation, as seen at the time of a call)."""
+    """The subset of `SAOState` read by the codec (one negotiation, as seen at the time of a call)."""
 
     __slots__ = ("step", "relative_time", "current_offer", "started", "running", "ended", "agreement")
 
@@ -36,7 +36,7 @@ class FastState:
 
 
 class FastNMI:
-    """The subset of `SAONMI` read by the managers."""
+    """The subset of `SAONMI` read by the codec."""
 
     __slots__ = ("outcome_space", "state", "annotation", "n_steps")
 

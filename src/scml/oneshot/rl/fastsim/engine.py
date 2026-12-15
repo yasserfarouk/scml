@@ -134,7 +134,7 @@ class FastSim:
 
         Args:
             i: The agent (index) moving. It must be in `pending`.
-            responses: Partner id -> `SAOResponse` (as returned by an action manager's ``decode``).
+            responses: Partner id -> `SAOResponse` (as returned by an action decoder's ``decode``).
 
         Remarks:
             The simulation runs on (to the next half-round with pending agents, or to the end) once every pending
@@ -305,7 +305,7 @@ class FastSim:
     def _apply(self, i: int, negs: list[int], responses: dict[str, Any], first: bool) -> None:
         """Applies agent i's move on `negs` (first: proposals given as outcomes, else `SAOResponse`s)."""
         for k in negs:
-            r = responses.get(self._partner_id(i, k), None)
+            r = responses.get(self._partner_id(i, k))
             self._started[k] = True
             if first:
                 outcome = r

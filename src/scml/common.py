@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import random
-from collections.abc import Iterable
-from typing import Any
+import warnings
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, TypeVar
 
 import numpy as np
 from negmas.helpers import distribute_integer_randomly, get_class
@@ -28,6 +30,9 @@ __all__ = [
     "IterableOrObject",
     "distribute",
     "EPSILON",
+    "deprecated_names",
+    "renamed_kwargs",
+    "renamed_method",
 ]
 
 
@@ -500,3 +505,89 @@ def create_negotiator_keeping_defaults(controller, *args, **kwargs):
         if saved is not None:
             defaults.clear()
             defaults.update(saved)
+
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def deprecated_names(module: str, namespace: dict[str, Any], renames: Mapping[str, str]) -> Callable[[str], Any]:
+    """
+    Creates a module-level ``__getattr__`` (PEP 562) that keeps renamed names working.
+
+    Args:
+        module: The module's name (``__name__``), used in error messages.
+        namespace: The module's namespace (``globals()``) holding the new names.
+        renames: Maps old (deprecated) names to new ones. Old names whose new name is not in `namespace` are ignored.
+
+    Returns:
+        A function to assign to ``__getattr__`` in the module. Accessing an old name emits a `DeprecationWarning`
+        naming the replacement and returns the object of the new name (the same object, so ``isinstance`` checks
+        and pickles referring to the old name keep working).
+
+    Remarks:
+        - Old names must not be in the module's ``__all__`` (a star import would then warn).
+    """
+
+    def __getattr__(name: str) -> Any:
+        new = renames.get(name)
+        if new is None or new not in namespace:
+            raise AttributeError(f"module {module!r} has no attribute {name!r}")
+        warnings.warn(f"{name} is deprecated and will be removed in a future version: use {new} instead", DeprecationWarning, stacklevel=2)
+        return namespace[new]
+
+    return __getattr__
+
+
+def renamed_kwargs(renames: Mapping[str, str]) -> Callable[[_F], _F]:
+    """
+    A decorator keeping renamed keyword arguments of a function (or method) working.
+
+    Args:
+        renames: Maps old (deprecated) keyword argument names to new ones.
+
+    Remarks:
+        - Passing an old keyword emits a `DeprecationWarning` naming the replacement and passes the value as the new
+          keyword. Passing both the old and the new keyword raises a `TypeError`.
+    """
+
+    def decorator(func: _F) -> _F:
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            for old, new in renames.items():
+                if old not in kwargs:
+                    continue
+                if new in kwargs:
+                    raise TypeError(f"{func.__qualname__}() got both {old!r} (deprecated) and {new!r}: pass {new!r} only")
+                warnings.warn(
+                    f"The {old!r} argument of {func.__qualname__}() is deprecated and will be removed in a future version: use {new!r} instead",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+                kwargs[new] = kwargs.pop(old)
+            return func(*args, **kwargs)
+
+        return wrapper  # type: ignore[return-value]
+
+    return decorator
+
+
+def renamed_method(old: str, new: str) -> Callable:
+    """
+    A method named `old` that emits a `DeprecationWarning` and calls the method `new` (for renamed methods).
+
+    Example:
+        Inside a class body: ``observation_manager = renamed_method("observation_manager", "observation_encoder")``.
+    """
+
+    def method(self, *args, **kwargs):
+        warnings.warn(
+            f"{type(self).__name__}.{old}() is deprecated and will be removed in a future version: use {new}() instead",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return getattr(self, new)(*args, **kwargs)
+
+    method.__name__ = old
+    method.__qualname__ = old
+    method.__doc__ = f"Deprecated alias of `{new}`."
+    return method

@@ -15,6 +15,7 @@ from gymnasium import spaces
 from negmas.helpers.strings import itertools
 from negmas.outcomes import Outcome
 
+from scml.common import deprecated_names as _deprecated_names
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.context import BaseContext
 from scml.oneshot.rl.helpers import (
@@ -23,11 +24,12 @@ from scml.oneshot.rl.helpers import (
     read_offers,
     recover_offers,
 )
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 
 __all__ = [
-    "ObservationManager",
-    "FlexibleObservationManager",
-    "DefaultObservationManager",
+    "ObservationEncoder",
+    "FlexibleObservationEncoder",
+    "DefaultObservationEncoder",
 ]
 
 
@@ -38,7 +40,7 @@ def astuple(x: Iterable | int | float | str) -> tuple:
 
 
 @runtime_checkable
-class ObservationManager(Protocol):
+class ObservationEncoder(Protocol):
     """Manages the observations of an agent in an RL environment"""
 
     @property
@@ -62,8 +64,8 @@ class ObservationManager(Protocol):
 
 
 @define
-class BaseObservationManager(ABC):
-    """Base class for all observation managers that use a context"""
+class BaseObservationEncoder(ABC):
+    """Base class for all observation encoders that use a context"""
 
     context: BaseContext
     continuous: bool = False
@@ -96,9 +98,9 @@ class BaseObservationManager(ABC):
 
 
 @define
-class FlexibleObservationManager(BaseObservationManager):
+class FlexibleObservationEncoder(BaseObservationEncoder):
     """
-    An observation manager that can be used with any SCML world.
+    An observation encoder that can be used with any SCML world.
 
     Args:
         capacity_multiplier: A factor to multiply by the number of lines to give the maximum quantity allowed in offers
@@ -296,5 +298,7 @@ class FlexibleObservationManager(BaseObservationManager):
         )
 
 
-DefaultObservationManager = FlexibleObservationManager
-"""The default observation manager"""
+DefaultObservationEncoder = FlexibleObservationEncoder
+"""The default observation encoder"""
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

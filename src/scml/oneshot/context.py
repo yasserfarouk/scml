@@ -2202,7 +2202,7 @@ class ANACOneShotContext(ANACContext):
 
 @define
 class SupplierContext(LimitedPartnerNumbersOneShotContext):
-    """A world context that can generate any world compatible with the observation manager"""
+    """A world context that can generate any world compatible with the observation encoder"""
 
     def __init__(self, *args, **kwargs):
         n_agents_per_process = (
@@ -2248,7 +2248,7 @@ class WeakSupplierContext(SupplierContext):
 
 @define
 class ConsumerContext(LimitedPartnerNumbersOneShotContext):
-    """A world context that can generate any world compatible with the observation manager"""
+    """A world context that can generate any world compatible with the observation encoder"""
 
     def __init__(self, *args, **kwargs):
         n_agents_per_process = (

@@ -1,4 +1,4 @@
-"""Helpers for the observation and action managers."""
+"""Helpers for the codec."""
 
 from collections import defaultdict
 from collections.abc import Mapping

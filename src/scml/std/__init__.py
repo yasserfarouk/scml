@@ -1,3 +1,5 @@
+from scml.common import deprecated_names as _deprecated_names
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from .agent import *
 from .agents import *
 from .awi import *
@@ -42,3 +44,5 @@ __all__ = (
     + rl.__all__
     + ["builtin_agent_types"]
 )
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

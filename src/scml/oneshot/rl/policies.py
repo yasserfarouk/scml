@@ -7,12 +7,16 @@ import numpy as np
 from negmas import ResponseType
 from negmas.sao import SAOResponse
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.common import QUANTITY, UNIT_PRICE
 from scml.oneshot.context import ANACOneShotContext
-from scml.oneshot.rl.action import ActionManager, FlexibleActionManager
+from scml.oneshot.rl.action import ActionDecoder, FlexibleActionDecoder
 from scml.oneshot.rl.env import OneShotEnv
-from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 
 __all__ = ["random_action", "random_policy", "greedy_policy"]
 
@@ -59,11 +63,12 @@ def all_but_concentrated(q, n) -> list[int]:
     return lst
 
 
+@_renamed_kwargs(_CODEC_KWARG_RENAMES)
 def greedy_policy(
     obs: np.ndarray,
     awi: OneShotAWI,
-    obs_manager: ObservationManager,
-    action_manager: ActionManager = FlexibleActionManager(ANACOneShotContext()),
+    obs_encoder: ObservationEncoder,
+    action_decoder: ActionDecoder = FlexibleActionDecoder(ANACOneShotContext()),
     debug=False,
     distributor: Callable[[int, int], list[int]] = all_but_concentrated,
 ) -> np.ndarray:
@@ -73,8 +78,8 @@ def greedy_policy(
     Args:
         obs: The current observation
         awi: The AWI of the agent running the policy
-        obs_manager: The observation manager used to encode the observation
-        action_manager: The action manager to be used to encode the action
+        obs_encoder: The observation encoder used to encode the observation
+        action_decoder: The action decoder to be used to encode the action
         debug: If True, extra assertions are tested
         distributor: A callable that receives a total quantity to be distributed
                      over n partners and returns a list of n values that sum to this total quantity
@@ -86,7 +91,7 @@ def greedy_policy(
 
     """
     assert awi is not None and (awi.is_first_level or awi.is_last_level), f"{awi=}"
-    offers = obs_manager.get_offers(awi, obs)
+    offers = obs_encoder.get_offers(awi, obs)
 
     if debug:
         received_offers = {k: o for k, o in offers.items() if o is not None}
@@ -168,4 +173,7 @@ def greedy_policy(
             j += 1
             if j >= len(quantities):
                 break
-    return action_manager.encode(awi, response)
+    return action_decoder.encode(awi, response)
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

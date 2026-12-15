@@ -690,7 +690,7 @@ def selfplay_metrics(world: SCMLBaseWorld) -> dict[str, Any]:
           already part of every profit and score; it is derived from the daily productivity of every factory.
         - `expected_welfare`: the reference used for `normalized_welfare`.
         - `n_rl_fallbacks`: factories run by an RL agent that did not use its model but its fallback agent (its
-          managers rejected the world). 0 for other agents. Scores of such worlds are not the model's.
+          codec rejected the world). 0 for other agents. Scores of such worlds are not the model's.
     """
     m = all_factories_metrics(world)
     ids = [aid for aid in world.non_system_agent_ids if not is_system_agent(aid)]

@@ -15,21 +15,23 @@ from negmas.helpers import distribute_integer_randomly
 from negmas.outcomes.issue_ops import itertools
 from negmas.sao.common import SAOResponse
 
+from scml.common import deprecated_names as _deprecated_names
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.context import BaseContext
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.scml2019.common import QUANTITY
 
 from .helpers import encode_given_offers, recover_offers
 
 __all__ = [
-    "ActionManager",
-    "FlexibleActionManager",
-    "DefaultActionManager",
+    "ActionDecoder",
+    "FlexibleActionDecoder",
+    "DefaultActionDecoder",
 ]
 
 
 @define(frozen=True)
-class ActionManager(ABC):
+class ActionDecoder(ABC):
     """
     Manges actions of an agent in an RL environment.
     """
@@ -63,9 +65,9 @@ def safemin(x: Iterable | int | float | str):
 
 
 @define(frozen=True)
-class FlexibleActionManager(ActionManager):
+class FlexibleActionDecoder(ActionDecoder):
     """
-    An action manager that matches any context.
+    An action decoder that matches any context.
 
     Args:
         n_prices: Number of distinct prices allowed in the action.
@@ -73,7 +75,7 @@ class FlexibleActionManager(ActionManager):
         n_partners: Maximum of partners allowed in the action.
 
     Remarks:
-        - This action manager will always generate offers that are within the
+        - This action decoder will always generate offers that are within the
           price and quantity limits given in its parameters. Wen decoding them,
           it will scale them up so that the maximum corresponds to the actual value
           in the world it finds itself. For example, if `n_prices` is 10 and the world
@@ -82,8 +84,8 @@ class FlexibleActionManager(ActionManager):
           hand the current price issue has 20 values, then it will scale by multiplying the
           number given in the encoded action (ranging from 0 to 9) by 19/9 which makes it range
           from 0 to 19 which is what is expected by the world.
-        - This action manager will adjust offers for different number of partners as follows:
-          - If the true number of partners is larger than `n_partners` used by this action manager,
+        - This action decoder will adjust offers for different number of partners as follows:
+          - If the true number of partners is larger than `n_partners` used by this action decoder,
             it will simply use `n_partners` of them and always end negotiations with the rest of them.
           - If the true number of partners is smaller than `n_partners`, it will use the first `n_partners`
             values in the encoded action and increase the quantities of any counter offers (i.e. ones in
@@ -188,5 +190,7 @@ class FlexibleActionManager(ActionManager):
         return np.asarray(encoded, dtype=np.float32 if self.continuous else np.int32)
 
 
-DefaultActionManager = FlexibleActionManager
-"""The default action manager"""
+DefaultActionDecoder = FlexibleActionDecoder
+"""The default action decoder"""
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

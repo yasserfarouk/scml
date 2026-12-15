@@ -18,12 +18,17 @@ from typing import Any
 import numpy as np
 from gymnasium import spaces
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
+from scml.common import renamed_method as _renamed_method
 from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import ANACOneShotContext, BaseContext
-from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.multi_env import agent_key
-from scml.oneshot.rl.observation import ObservationManager
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
 from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
 
@@ -46,9 +51,9 @@ class FastOneShotMAEnv:
     A fast multi-agent environment for single-price OneShot worlds (see the module docstring).
 
     Args:
-        action_managers: One action manager for all agents or one per agent (default: `make_action_manager(context)`).
-        observation_managers: One observation manager for all agents or one per agent (default:
-                              `make_observation_manager(context)`). Every agent gets its own copy, renewed at `reset`.
+        action_decoders: One action decoder for all agents or one per agent (default: `make_action_decoder(context)`).
+        observation_encoders: One observation encoder for all agents or one per agent (default:
+                              `make_observation_encoder(context)`). Every agent gets its own copy, renewed at `reset`.
         reward_functions: One reward function for all agents or one per agent (default: the score change).
         context: A single-price context with one placeholder per controlled agent (default:
                  ``ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * n_agents)``).
@@ -69,10 +74,11 @@ class FastOneShotMAEnv:
 
     metadata = {"name": "scml_oneshot_fast_marl_v0", "render_modes": []}
 
+    @_renamed_kwargs(_CODEC_KWARG_RENAMES)
     def __init__(
         self,
-        action_managers: ActionManager | Sequence[ActionManager] | None = None,
-        observation_managers: ObservationManager | Sequence[ObservationManager] | None = None,
+        action_decoders: ActionDecoder | Sequence[ActionDecoder] | None = None,
+        observation_encoders: ObservationEncoder | Sequence[ObservationEncoder] | None = None,
         reward_functions: RewardFunction | Sequence[RewardFunction] | None = None,
         context: BaseContext | None = None,
         n_agents: int = 2,
@@ -87,35 +93,35 @@ class FastOneShotMAEnv:
         if n < 1:
             raise ValueError("The context has no placeholder types: nothing to control")
         self._context = context
-        if action_managers is None:
-            action_managers = make_action_manager(context)
-        if observation_managers is None:
-            observation_managers = make_observation_manager(context)
+        if action_decoders is None:
+            action_decoders = make_action_decoder(context)
+        if observation_encoders is None:
+            observation_encoders = make_observation_encoder(context)
         if reward_functions is None:
             reward_functions = DefaultRewardFunction()
-        self._action_managers: list[ActionManager] = _per_agent(action_managers, n, "action_managers")
-        self._obs_templates: list[ObservationManager] = [
-            self._fresh(o) for o in _per_agent(observation_managers, n, "observation_managers")
+        self._action_decoders: list[ActionDecoder] = _per_agent(action_decoders, n, "action_decoders")
+        self._obs_templates: list[ObservationEncoder] = [
+            self._fresh(o) for o in _per_agent(observation_encoders, n, "observation_encoders")
         ]
-        self._obs_managers: list[ObservationManager] = [self._fresh(o) for o in self._obs_templates]
+        self._obs_encoders: list[ObservationEncoder] = [self._fresh(o) for o in self._obs_templates]
         self._reward_functions: list[RewardFunction] = _per_agent(reward_functions, n, "reward_functions")
         self._max_regenerations = max_regenerations
         self.render_mode = render_mode
         self.possible_agents: list[str] = [agent_key(i) for i in range(n)]
         self.agents: list[str] = []
         self.action_spaces: dict[str, spaces.Space] = {
-            k: m.make_space() for k, m in zip(self.possible_agents, self._action_managers, strict=True)
+            k: m.make_space() for k, m in zip(self.possible_agents, self._action_decoders, strict=True)
         }
         self.observation_spaces: dict[str, spaces.Space] = {
-            k: m.make_space() for k, m in zip(self.possible_agents, self._obs_managers, strict=True)
+            k: m.make_space() for k, m in zip(self.possible_agents, self._obs_encoders, strict=True)
         }
         self._sim: FastSim | None = None
         self._index: dict[str, int] = {}
         self._last_obs: dict[str, np.ndarray] = {}
 
     @staticmethod
-    def _fresh(manager: ObservationManager) -> ObservationManager:
-        return copy.deepcopy(manager, memo={id(manager.context): manager.context})
+    def _fresh(encoder: ObservationEncoder) -> ObservationEncoder:
+        return copy.deepcopy(encoder, memo={id(encoder.context): encoder.context})
 
     # ------------------------------------------------------------------ PettingZoo ParallelEnv API
     @property
@@ -154,11 +160,14 @@ class FastOneShotMAEnv:
         pending = self._sim.pending
         return [k for k in self.possible_agents if self._index[k] in pending]
 
-    def observation_manager(self, agent: str) -> ObservationManager:
-        return self._obs_managers[self.possible_agents.index(agent)]
+    def observation_encoder(self, agent: str) -> ObservationEncoder:
+        return self._obs_encoders[self.possible_agents.index(agent)]
 
-    def action_manager(self, agent: str) -> ActionManager:
-        return self._action_managers[self.possible_agents.index(agent)]
+    def action_decoder(self, agent: str) -> ActionDecoder:
+        return self._action_decoders[self.possible_agents.index(agent)]
+
+    observation_manager = _renamed_method("observation_manager", "observation_encoder")
+    action_manager = _renamed_method("action_manager", "action_decoder")
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
         _ = options
@@ -181,16 +190,16 @@ class FastOneShotMAEnv:
             raise RuntimeError(f"No generated world needed an action in {self._max_regenerations} tries")
         self._sim = sim
         self._index = dict(zip(self.possible_agents, market.rl_indices, strict=True))
-        self._obs_managers = [self._fresh(o) for o in self._obs_templates]
+        self._obs_encoders = [self._fresh(o) for o in self._obs_templates]
         self.agents = list(self.possible_agents)
         observations = {}
         for i, k in enumerate(self.possible_agents):
             awi = sim.awis[self._index[k]]
             if self._index[k] in sim.pending:
-                observations[k] = self._obs_managers[i].make_first_observation(awi)  # type: ignore[arg-type]
+                observations[k] = self._obs_encoders[i].make_first_observation(awi)  # type: ignore[arg-type]
             else:
                 # informative only: encoded by a throw-away copy so that the agent's history starts at its first decision
-                observations[k] = self._fresh(self._obs_managers[i]).make_first_observation(awi)  # type: ignore[arg-type]
+                observations[k] = self._fresh(self._obs_encoders[i]).make_first_observation(awi)  # type: ignore[arg-type]
         self._last_obs = dict(observations)
         return observations, self._infos()
 
@@ -209,7 +218,7 @@ class FastOneShotMAEnv:
         decoded: dict[str, dict] = {}
         for k in active:
             i = self.possible_agents.index(k)
-            decoded[k] = self._action_managers[i].decode(sim.awis[self._index[k]], np.asarray(actions[k]))  # type: ignore[arg-type]
+            decoded[k] = self._action_decoders[i].decode(sim.awis[self._index[k]], np.asarray(actions[k]))  # type: ignore[arg-type]
         sim.act_all({self._index[k]: responses for k, responses in decoded.items()})
         rewards = {
             k: float(self._reward_functions[i](sim.awis[self._index[k]], decoded.get(k, {}), before[k]))  # type: ignore[arg-type]
@@ -220,7 +229,7 @@ class FastOneShotMAEnv:
             pending = sim.pending
             for i, k in enumerate(self.possible_agents):
                 if self._index[k] in pending:
-                    self._last_obs[k] = self._obs_managers[i].encode(sim.awis[self._index[k]])  # type: ignore[arg-type]
+                    self._last_obs[k] = self._obs_encoders[i].encode(sim.awis[self._index[k]])  # type: ignore[arg-type]
         observations = dict(self._last_obs)
         infos = self._infos()
         terminations = dict.fromkeys(self.possible_agents, terminated)
@@ -254,3 +263,6 @@ class FastOneShotMAEnv:
             }
             for k, i in self._index.items()
         }
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

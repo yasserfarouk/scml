@@ -1,3 +1,5 @@
+from scml.common import deprecated_names as _deprecated_names
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from .action import *
 from .agent import *
 from .common import *
@@ -18,3 +20,5 @@ __all__ = (
     + policies.__all__
     + reward.__all__
 )
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

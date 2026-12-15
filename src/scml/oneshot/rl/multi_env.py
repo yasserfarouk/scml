@@ -10,13 +10,13 @@ Example:
 
         from scml.oneshot.agents import Placeholder
         from scml.oneshot.context import ANACOneShotContext
-        from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotMAEnv
+        from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder, OneShotMAEnv
 
         # one placeholder per controlled agent
         context = ANACOneShotContext(placeholder_types=(Placeholder, Placeholder))
         env = OneShotMAEnv(
-            action_managers=FlexibleActionManager(context),
-            observation_managers=FlexibleObservationManager(context),
+            action_decoders=FlexibleActionDecoder(context),
+            observation_encoders=FlexibleObservationEncoder(context),
             context=context,
         )
         observations, infos = env.reset(seed=42)
@@ -36,11 +36,16 @@ import numpy as np
 from gymnasium import spaces
 from negmas.sao.common import SAOResponse
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
+from scml.common import renamed_method as _renamed_method
 from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import BaseContext, FixedPartnerNumbersOneShotContext
-from scml.oneshot.rl.action import ActionManager
+from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.env import _disable_per_step_details, _use_sync_calls
-from scml.oneshot.rl.observation import ObservationManager
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
 
 if TYPE_CHECKING:
@@ -74,10 +79,10 @@ class OneShotMAEnv:
     rewards, terminations, truncations and infos (all dicts keyed by agent).
 
     Args:
-        action_managers: One action manager for all agents or one per agent.
-        observation_managers: One observation manager for all agents or one per agent.
+        action_decoders: One action decoder for all agents or one per agent.
+        observation_encoders: One observation encoder for all agents or one per agent.
                               They are copied: every agent gets its own copy, renewed on every `reset`,
-                              because observation managers may keep history (e.g. past offers).
+                              because observation encoders may keep history (e.g. past offers).
         reward_functions: One reward function for all agents or one per agent.
         context: The context used to generate worlds. It must have one entry in `placeholder_types`
                  for each controlled agent (e.g. ``ANACOneShotContext(placeholder_types=(Placeholder,) * 3)``).
@@ -88,7 +93,7 @@ class OneShotMAEnv:
         extra_checks: If `True`, check that every generated world is valid for the context.
         skip_after_negotiations: If `True`, simulation steps in which no controlled agent is negotiating
                                  are run without returning to the caller (rewards are accumulated).
-        check_context: If `True`, check that the managers' contexts cover the environment's context.
+        check_context: If `True`, check that the codec's contexts cover the environment's context.
         render_mode: Not used. Kept for API compatibility.
         sync_calls: If `True` (default), negotiators in the generated worlds are called synchronously, without
                     the thread-pool hop negmas uses to enforce per-call time limits. This is faster and changes
@@ -117,10 +122,11 @@ class OneShotMAEnv:
 
     metadata = {"name": "scml_oneshot_marl_v0", "render_modes": []}
 
+    @_renamed_kwargs(_CODEC_KWARG_RENAMES)
     def __init__(
         self,
-        action_managers: ActionManager | Sequence[ActionManager],
-        observation_managers: ObservationManager | Sequence[ObservationManager],
+        action_decoders: ActionDecoder | Sequence[ActionDecoder],
+        observation_encoders: ObservationEncoder | Sequence[ObservationEncoder],
         reward_functions: RewardFunction | Sequence[RewardFunction] | None = None,
         context: BaseContext | None = None,
         n_agents: int = 2,
@@ -162,16 +168,16 @@ class OneShotMAEnv:
         self._context = context
         self._agent_types = agent_types
         self._agent_params = agent_params
-        self._action_managers: list[ActionManager] = _per_agent(action_managers, n, "action_managers")
+        self._action_decoders: list[ActionDecoder] = _per_agent(action_decoders, n, "action_decoders")
         # private copies so that no state is shared with the caller or between agents
-        self._obs_templates: list[ObservationManager] = [
-            self._fresh(o) for o in _per_agent(observation_managers, n, "observation_managers")
+        self._obs_templates: list[ObservationEncoder] = [
+            self._fresh(o) for o in _per_agent(observation_encoders, n, "observation_encoders")
         ]
-        self._obs_managers: list[ObservationManager] = [self._fresh(o) for o in self._obs_templates]
+        self._obs_encoders: list[ObservationEncoder] = [self._fresh(o) for o in self._obs_templates]
         self._reward_functions: list[RewardFunction] = _per_agent(reward_functions, n, "reward_functions")
         if check_context:
             checked: set[int] = set()
-            for m in self._action_managers + self._obs_templates:
+            for m in self._action_decoders + self._obs_templates:
                 if id(m.context) in checked:
                     continue
                 checked.add(id(m.context))
@@ -187,10 +193,10 @@ class OneShotMAEnv:
         self.possible_agents: list[str] = [agent_key(i) for i in range(n)]
         self.agents: list[str] = []
         self.action_spaces: dict[str, spaces.Space] = {
-            k: m.make_space() for k, m in zip(self.possible_agents, self._action_managers, strict=True)
+            k: m.make_space() for k, m in zip(self.possible_agents, self._action_decoders, strict=True)
         }
         self.observation_spaces: dict[str, spaces.Space] = {
-            k: m.make_space() for k, m in zip(self.possible_agents, self._obs_managers, strict=True)
+            k: m.make_space() for k, m in zip(self.possible_agents, self._obs_encoders, strict=True)
         }
         self._world: SCMLBaseWorld = None  # type: ignore
         self._agents: dict[str, OneShotAgent] = {}
@@ -273,9 +279,9 @@ class OneShotMAEnv:
         return ordered
 
     @staticmethod
-    def _fresh(manager: ObservationManager) -> ObservationManager:
-        """A copy of the manager (sharing its context) with its own internal state."""
-        return copy.deepcopy(manager, memo={id(manager.context): manager.context})
+    def _fresh(encoder: ObservationEncoder) -> ObservationEncoder:
+        """A copy of the encoder (sharing its context) with its own internal state."""
+        return copy.deepcopy(encoder, memo={id(encoder.context): encoder.context})
 
     # ---------------------------------------------------------------------------------
     # PettingZoo ParallelEnv API
@@ -309,13 +315,16 @@ class OneShotMAEnv:
         """Maps each agent key (``agent_0``, ...) to the world agent it controls in the current episode."""
         return self._agents
 
-    def observation_manager(self, agent: str) -> ObservationManager:
-        """The observation manager used for the given agent in the current episode."""
-        return self._obs_managers[self.possible_agents.index(agent)]
+    def observation_encoder(self, agent: str) -> ObservationEncoder:
+        """The observation encoder used for the given agent in the current episode."""
+        return self._obs_encoders[self.possible_agents.index(agent)]
 
-    def action_manager(self, agent: str) -> ActionManager:
-        """The action manager used for the given agent."""
-        return self._action_managers[self.possible_agents.index(agent)]
+    def action_decoder(self, agent: str) -> ActionDecoder:
+        """The action decoder used for the given agent."""
+        return self._action_decoders[self.possible_agents.index(agent)]
+
+    observation_manager = _renamed_method("observation_manager", "observation_encoder")
+    action_manager = _renamed_method("action_manager", "action_decoder")
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
         _ = options
@@ -330,13 +339,13 @@ class OneShotMAEnv:
         self._generate()
         self._world.step_with({}, init=True)
         observations = {}
-        for k, m in zip(self.possible_agents, self._obs_managers, strict=True):
+        for k, m in zip(self.possible_agents, self._obs_encoders, strict=True):
             observations[k] = m.make_first_observation(self._agents[k].awi)
         self._last_obs = dict(observations)
         return observations, self._infos()
 
     def _generate(self) -> None:
-        """Generates the episode's world, matches its controlled agents to keys and renews the observation managers."""
+        """Generates the episode's world, matches its controlled agents to keys and renews the observation encoders."""
         self._world, agents = self._context.generate(types=self._agent_types, params=self._agent_params)
         if len(agents) != len(self.possible_agents):
             raise RuntimeError(f"The context generated {len(agents)} controlled agents instead of {len(self.possible_agents)}")
@@ -356,11 +365,11 @@ class OneShotMAEnv:
                 )
             ordered = self._match_agents(agents)
         self._agents = dict(zip(self.possible_agents, ordered, strict=True))
-        self._obs_managers = [self._fresh(o) for o in self._obs_templates]
-        for m in self._obs_managers:  # managers with a reset() (e.g. clearing offer history) start the episode clean
-            reset_manager = getattr(m, "reset", None)
-            if callable(reset_manager):
-                reset_manager()
+        self._obs_encoders = [self._fresh(o) for o in self._obs_templates]
+        for m in self._obs_encoders:  # encoders with a reset() (e.g. clearing offer history) start the episode clean
+            reset_encoder = getattr(m, "reset", None)
+            if callable(reset_encoder):
+                reset_encoder()
         self.agents = list(self.possible_agents)
 
     def _blank_observation(self, agent: str) -> np.ndarray:
@@ -380,16 +389,16 @@ class OneShotMAEnv:
             self._generate()
             for i, k in enumerate(self.possible_agents):
                 agent = self._agents[k]
-                agent._obs_managers = [self._obs_managers[i]]  # type: ignore[attr-defined]
-                agent._action_managers = [self._action_managers[i]]  # type: ignore[attr-defined]
-                agent._default_obs_managers = False  # type: ignore[attr-defined]
-                agent._default_action_managers = False  # type: ignore[attr-defined]
+                agent._obs_encoders = [self._obs_encoders[i]]  # type: ignore[attr-defined]
+                agent._action_decoders = [self._action_decoders[i]]  # type: ignore[attr-defined]
+                agent._default_obs_encoders = False  # type: ignore[attr-defined]
+                agent._default_action_decoders = False  # type: ignore[attr-defined]
             self._driver = driver_module.WorldDriver(self._world, [a.id for a in self._agents.values()])
             request = self._driver.next_request()
             fallen = [k for k, a in self._agents.items() if a.has_no_valid_model()]  # type: ignore[attr-defined]
             if fallen:
                 self.close()
-                raise RuntimeError(f"The managers of {fallen} do not accept a world the context generated ({self._world.name})")
+                raise RuntimeError(f"The codec of {fallen} does not accept a world the context generated ({self._world.name})")
             if request is not None:
                 break
             self.close()  # nothing to decide in this world: use another one
@@ -455,7 +464,7 @@ class OneShotMAEnv:
                 continue
             if k not in actions:
                 raise ValueError(f"No action given for {k} which is negotiating")
-            decoded[k] = self._action_managers[i].decode(awi, np.asarray(actions[k]))
+            decoded[k] = self._action_decoders[i].decode(awi, np.asarray(actions[k]))
         rewards = dict.fromkeys(self.possible_agents, 0.0)
         terminated = self._step_world(decoded, rewards)
         while self._skip_after_negotiations and not terminated and not any(a.awi.current_states for a in self._agents.values()):
@@ -464,7 +473,7 @@ class OneShotMAEnv:
         for i, k in enumerate(self.possible_agents):
             awi = self._agents[k].awi
             if awi.current_states:
-                self._last_obs[k] = self._obs_managers[i].encode(awi)
+                self._last_obs[k] = self._obs_encoders[i].encode(awi)
             observations[k] = self._last_obs[k]
         infos = self._infos()
         terminations = dict.fromkeys(self.possible_agents, terminated)
@@ -528,3 +537,6 @@ class OneShotMAEnv:
         for i, k in enumerate(self.possible_agents):
             rewards[k] += float(self._reward_functions[i](self._agents[k].awi, decoded.get(k, {}), before[k]))
         return bool(terminated)
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

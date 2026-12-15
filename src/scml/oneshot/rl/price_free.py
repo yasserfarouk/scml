@@ -1,18 +1,18 @@
 """
-Observation and action managers that ignore the unit price (for single-price worlds, SCML 2027).
+codec that ignore the unit price (for single-price worlds, SCML 2027).
 
 In a single-price world (see `scml.oneshot.rl.single_price`) every offer on a product has the
-same unit price, so the price carries no information and needs no decision. These managers
+same unit price, so the price carries no information and needs no decision. This codec
 encode offers and actions as quantities only:
 
 - Observation: the quantity offered by every partner (group) now and in the last
   ``n_past_received_offers`` rounds, followed by the same extra features as
-  `FlexibleObservationManager` (needs, level, times, costs, trading-price margin, exogenous summary).
+  `FlexibleObservationEncoder` (needs, level, times, costs, trading-price margin, exogenous summary).
 - Action: one quantity per partner (group). Zero ends the negotiation, any other value is an
   offer of that quantity at the single price (accepting the partner's offer if it is the same).
 
-Use `make_observation_manager` / `make_action_manager` to get these managers for single-price
-contexts and the original price-aware managers for every other context (earlier years).
+Use `make_observation_encoder` / `make_action_decoder` to get this codec for single-price
+contexts and the original price-aware codec for every other context (earlier years).
 """
 
 from __future__ import annotations
@@ -29,23 +29,25 @@ from negmas.helpers import distribute_integer_randomly
 from negmas.outcomes import Outcome
 from negmas.sao.common import SAOResponse
 
+from scml.common import deprecated_names as _deprecated_names
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.awi import OneShotAWI
 from scml.oneshot.common import QUANTITY, UNIT_PRICE
 from scml.oneshot.context import ANACOneShotContext, BaseContext
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.common import group_partners
 from scml.oneshot.rl.helpers import clip, discretize_and_clip
-from scml.oneshot.rl.observation import FlexibleObservationManager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
 
 __all__ = [
-    "PriceFreeObservationManager",
-    "PriceFreeActionManager",
-    "make_observation_manager",
-    "make_action_manager",
+    "PriceFreeObservationEncoder",
+    "PriceFreeActionDecoder",
+    "make_observation_encoder",
+    "make_action_decoder",
     "single_prices",
-    "default_single_price_managers",
+    "default_single_price_codec",
 ]
 
 
@@ -64,8 +66,8 @@ def single_prices(awi: OneShotAWI) -> tuple[int, int]:
         price = issues[UNIT_PRICE]
         if price.min_value != price.max_value:
             raise ValueError(
-                f"Price-free managers need a single-price world but the price issue is {price} "
-                "(use FlexibleObservationManager/FlexibleActionManager for multi-price worlds)"
+                f"The price-free codec needs a single-price world but the price issue is {price} "
+                "(use FlexibleObservationEncoder/FlexibleActionDecoder for multi-price worlds)"
             )
         result.append(int(price.min_value))
     return result[0], result[1]
@@ -83,12 +85,12 @@ def _max_issue_quantities(awi: OneShotAWI) -> tuple[int, int]:
 
 
 @define
-class PriceFreeObservationManager(FlexibleObservationManager):
+class PriceFreeObservationEncoder(FlexibleObservationEncoder):
     """
-    An observation manager for single-price worlds: offers are encoded as quantities only.
+    An observation encoder for single-price worlds: offers are encoded as quantities only.
 
     Args:
-        Same as `FlexibleObservationManager` (``n_prices`` is ignored).
+        Same as `FlexibleObservationEncoder` (``n_prices`` is ignored).
 
     Remarks:
         - The offer history (``n_past_received_offers``) is cleared by `make_first_observation`
@@ -190,18 +192,18 @@ class PriceFreeObservationManager(FlexibleObservationManager):
 
 
 @define(frozen=True)
-class PriceFreeActionManager(FlexibleActionManager):
+class PriceFreeActionDecoder(FlexibleActionDecoder):
     """
-    An action manager for single-price worlds: the action is one quantity per partner (group).
+    An action decoder for single-price worlds: the action is one quantity per partner (group).
 
     Args:
-        Same as `FlexibleActionManager` (``n_prices`` is ignored).
+        Same as `FlexibleActionDecoder` (``n_prices`` is ignored).
 
     Remarks:
         - Zero ends the negotiation with the partner (group). A positive quantity is offered at the
           single price; if it equals the partner's current offer, the offer is accepted.
         - When a quantity is given to a group of partners (``max_group_size`` > 1) it is distributed
-          randomly over them as in `FlexibleActionManager`. Partners that get zero end the negotiation.
+          randomly over them as in `FlexibleActionDecoder`. Partners that get zero end the negotiation.
         - Quantities are clipped to the negotiation's quantity range.
         - Decoding raises `ValueError` in a world with more than one price per negotiation.
     """
@@ -274,29 +276,29 @@ class PriceFreeActionManager(FlexibleActionManager):
         return np.asarray(encoded, dtype=np.float32 if self.continuous else np.int64)
 
 
-def make_observation_manager(context: BaseContext, **kwargs: Any) -> FlexibleObservationManager:
-    """The observation manager for the context: price-free in single-price worlds, `FlexibleObservationManager` otherwise."""
+def make_observation_encoder(context: BaseContext, **kwargs: Any) -> FlexibleObservationEncoder:
+    """The observation encoder for the context: price-free in single-price worlds, `FlexibleObservationEncoder` otherwise."""
     if is_single_price_context(context):
-        return PriceFreeObservationManager(context=context, **kwargs)
-    return FlexibleObservationManager(context=context, **kwargs)
+        return PriceFreeObservationEncoder(context=context, **kwargs)
+    return FlexibleObservationEncoder(context=context, **kwargs)
 
 
-def make_action_manager(context: BaseContext, **kwargs: Any) -> FlexibleActionManager:
-    """The action manager for the context: price-free in single-price worlds, `FlexibleActionManager` otherwise."""
+def make_action_decoder(context: BaseContext, **kwargs: Any) -> FlexibleActionDecoder:
+    """The action decoder for the context: price-free in single-price worlds, `FlexibleActionDecoder` otherwise."""
     if is_single_price_context(context):
-        return PriceFreeActionManager(context=context, **kwargs)
-    return FlexibleActionManager(context=context, **kwargs)
+        return PriceFreeActionDecoder(context=context, **kwargs)
+    return FlexibleActionDecoder(context=context, **kwargs)
 
 
-def default_single_price_managers() -> tuple[Callable[[], PriceFreeObservationManager], Callable[[], PriceFreeActionManager]]:
+def default_single_price_codec() -> tuple[Callable[[], PriceFreeObservationEncoder], Callable[[], PriceFreeActionDecoder]]:
     """
-    Factories for the default observation and action managers of single-price worlds.
+    Factories for the default codec of single-price worlds.
 
     Remarks:
-        - These are the managers a deployed `OneShotRLAgent` uses when it is not given any (in a
-          single-price world). Train with the same managers (``make_observation_manager(ctx)`` and
-          ``make_action_manager(ctx)`` for ``ctx = make_single_price_context(ANACOneShotContext)``)
-          to deploy without passing managers.
+        - This is the codec a deployed `OneShotRLAgent` uses when it is not given any (in a
+          single-price world). Train with the same codec (``make_observation_encoder(ctx)`` and
+          ``make_action_decoder(ctx)`` for ``ctx = make_single_price_context(ANACOneShotContext)``)
+          to deploy without passing a codec.
         - Their context accepts worlds with agents of any `OneShotAgent` type (competitors) and of any length,
           so that a deployed agent runs its model in SCML 2027 tournaments (``anac2027_oneshot``) and in worlds of
           ``SCML2027OneShotWorld.generate`` instead of falling back. Its world profile ranges are those of the
@@ -306,12 +308,15 @@ def default_single_price_managers() -> tuple[Callable[[], PriceFreeObservationMa
     # Accept worlds containing any OneShotAgent type (as in a tournament). With the context's default
     # non_competitors, an agent of any other type makes the world invalid and the RL agent falls back.
     # Only the validity check changes: the spaces are those of make_single_price_context(ANACOneShotContext).
-    # Any simulation length is accepted too: the managers' spaces do not depend on n_steps (worlds made with
+    # Any simulation length is accepted too: the codec's spaces do not depend on n_steps (worlds made with
     # SCML2027OneShotWorld.generate(n_steps=10), for example, are otherwise rejected).
     context = make_single_price_context(
         ANACOneShotContext, non_competitors=tuple(base.non_competitors) + (OneShotAgent,), n_steps=(1, 100_000)
     )
     return (
-        lambda: PriceFreeObservationManager(context=context),
-        lambda: PriceFreeActionManager(context=context),
+        lambda: PriceFreeObservationEncoder(context=context),
+        lambda: PriceFreeActionDecoder(context=context),
     )
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

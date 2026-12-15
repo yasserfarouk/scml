@@ -3,8 +3,8 @@
 
 One environment step is one decision of the RL agent, made at the same points a deployed `OneShotRLAgent` makes
 it in a competition world (one per negotiation round while it has running negotiations), with the same
-observation and action managers. A policy trained here is deployed unchanged with `OneShotRLAgent` and the same
-managers (the defaults of `default_single_price_managers` when none are given).
+codec. A policy trained here is deployed unchanged with `OneShotRLAgent` and the same
+codec (the defaults of `default_single_price_codec` when none are given).
 """
 
 from __future__ import annotations
@@ -15,10 +15,14 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
+from scml.common import deprecated_names as _deprecated_names
+from scml.common import renamed_kwargs as _renamed_kwargs
 from scml.oneshot.context import ANACOneShotContext
-from scml.oneshot.rl.action import ActionManager
-from scml.oneshot.rl.observation import ObservationManager
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.action import ActionDecoder
+from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
+from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
+from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
 from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
 
@@ -33,8 +37,8 @@ class FastOneShotEnv(gym.Env):
     A fast gymnasium environment for single-price OneShot worlds (see the module docstring).
 
     Args:
-        action_manager: Decodes actions (default: `make_action_manager(context)`, the price-free manager).
-        observation_manager: Encodes observations (default: `make_observation_manager(context)`).
+        action_decoder: Decodes actions (default: `make_action_decoder(context)`, the price-free decoder).
+        observation_encoder: Encodes observations (default: `make_observation_encoder(context)`).
         reward_function: The reward (default: the change of the agent's score, as `OneShotEnv`).
         context: A single-price context generating the worlds (default: ``make_single_price_context(ANACOneShotContext)``).
         max_regenerations: How many worlds to generate at `reset` to find one in which the RL agent has to
@@ -54,10 +58,11 @@ class FastOneShotEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
+    @_renamed_kwargs(_CODEC_KWARG_RENAMES)
     def __init__(
         self,
-        action_manager: ActionManager | None = None,
-        observation_manager: ObservationManager | None = None,
+        action_decoder: ActionDecoder | None = None,
+        observation_encoder: ObservationEncoder | None = None,
         reward_function: RewardFunction | None = None,
         context=None,
         max_regenerations: int = 100,
@@ -68,13 +73,13 @@ class FastOneShotEnv(gym.Env):
         if not is_single_price_context(context):
             raise ValueError("FastOneShotEnv simulates single-price worlds only: use make_single_price_context()")
         self._context = context
-        self._action_manager = action_manager if action_manager is not None else make_action_manager(context)
-        self._obs_manager = observation_manager if observation_manager is not None else make_observation_manager(context)
+        self._action_decoder = action_decoder if action_decoder is not None else make_action_decoder(context)
+        self._obs_encoder = observation_encoder if observation_encoder is not None else make_observation_encoder(context)
         self._reward_function = reward_function if reward_function is not None else DefaultRewardFunction()
         self._max_regenerations = max_regenerations
         self.render_mode = render_mode
-        self.action_space = self._action_manager.make_space()
-        self.observation_space = self._obs_manager.make_space()
+        self.action_space = self._action_decoder.make_space()
+        self.observation_space = self._obs_encoder.make_space()
         self._sim: FastSim | None = None
         self._obs: np.ndarray | None = None
 
@@ -108,7 +113,7 @@ class FastOneShotEnv(gym.Env):
         self._sim = sim
         awi = sim.rl_awi
         # clears the offer history (a deployed agent starts each world without one)
-        obs = self._obs_manager.make_first_observation(awi)  # type: ignore[arg-type]
+        obs = self._obs_encoder.make_first_observation(awi)  # type: ignore[arg-type]
         self._obs = obs
         return obs, self._info()
 
@@ -118,12 +123,12 @@ class FastOneShotEnv(gym.Env):
             raise RuntimeError("Call reset() first")
         awi = sim.rl_awi
         before = self._reward_function.before_action(awi)  # type: ignore[arg-type]
-        responses = self._action_manager.decode(awi, action)  # type: ignore[arg-type]
+        responses = self._action_decoder.decode(awi, action)  # type: ignore[arg-type]
         sim.act(responses)
         reward = self._reward_function(awi, responses, before)  # type: ignore[arg-type]
         terminated = sim.done
         if not terminated:
-            self._obs = self._obs_manager.encode(awi)  # type: ignore[arg-type]
+            self._obs = self._obs_encoder.encode(awi)  # type: ignore[arg-type]
         return self._obs, reward, terminated, False, self._info()
 
     def _info(self) -> dict[str, Any]:
@@ -137,3 +142,6 @@ class FastOneShotEnv(gym.Env):
 
     def close(self):
         self._sim = None
+
+
+__getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)
