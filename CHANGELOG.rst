@@ -60,6 +60,29 @@ Unreleased
   generates worlds of this size (it used to draw 2-3 levels of 4-8 factories).
 * Earlier years are unchanged.
 
+**New: a one-sided RL codec, policies stored as plain arrays, and an agent that runs them (OneShot)**
+
+* ``scml.oneshot.rl.onesided``: an observation encoder and action decoder for first-level sellers and last-level buyers
+  (``make_onesided_codec``; train a seller on ``SupplierContext`` and a buyer on ``ConsumerContext`` worlds). The
+  observation is a ``Box`` in ``[0, 1]``: a general block (needs, negotiation and simulation time, costs and penalties,
+  break-even price, market share, summaries of past days) and one block per partner (today's offers, the agent's own
+  last offer, running averages over past days with that partner). The action gives, per partner, the response, the
+  quantity (every quantity of the issue) and the price (every price of the band) of a counter-offer; ``MultiDiscrete``
+  or ``Box`` (e.g. for SAC).
+* ``scml.oneshot.rl.pretrained``: ``MLPPolicy`` runs the actor of a trained stable-baselines3 PPO/A2C/SAC model with
+  numpy only; ``export_policy``, ``load_policy`` and ``train_default_policy`` (a training recipe whose files record
+  the codec they were trained with).
+* ``scml.oneshot.rl.networks``: a partner-set policy network (a network shared by partners combined with a network
+  over the general state and a summary of all partners) for stable-baselines3 (``PartnerSetPolicy``) and its numpy
+  runner ``SetPolicy`` (``export_set_policy``).
+* ``scml.oneshot.agents.PretrainedRLOneShotAgent``: runs such a policy file, falling back to another agent in worlds its
+  codec does not support. No policy is shipped yet, so it is not among the built-in agents.
+* Observation encoders can keep any history they need: ``on_negotiation_end(awi, partner, agreement)`` (a no-op by
+  default) is called by ``OneShotRLAgent`` from its ``on_negotiation_success`` / ``on_negotiation_failure`` callbacks
+  and, the same way, by the real and fast training environments (``FastSim.end_listener``).
+* ``rl_agent_params`` accepts ``observation_encoder_params`` and ``action_decoder_params``; contexts with a fixed
+  ``level`` (``SupplierContext``, ``ConsumerContext``) deploy only on agents at that level.
+
 **Renamed: RL observation managers and action managers are now observation encoders and action decoders**
 
 The pair of an observation encoder and an action decoder is called the *codec*. The old names keep working (the same

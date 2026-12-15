@@ -1,0 +1,217 @@
+"""The one-sided codec (`scml.oneshot.rl.onesided`): spaces, values, memory, and identical observations and responses in
+real worlds and in the fast simulator (record and replay)."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+from negmas import ResponseType, SAOMechanism
+
+from scml.oneshot.agents import GreedyOneShotAgent
+from scml.oneshot.context import ANACOneShotContext, ConsumerContext, SupplierContext
+from scml.oneshot.rl.env import make_rl_env
+from scml.oneshot.rl.fastsim.engine import FastSim
+from scml.oneshot.rl.fastsim.market import FastMarket
+from scml.oneshot.rl.observation import notify_negotiation_end
+from scml.oneshot.rl.onesided import GENERAL_FEATURES, OneSidedActionDecoder, make_onesided_codec
+from scml.oneshot.rl.single_price import make_price_band_context, make_single_price_context
+
+from .test_fastsim import _awi_members, _decode_seed, _RecordingRLAgent, _same, _ScriptedPartner, _scripts
+
+ROLES = [SupplierContext, ConsumerContext]
+INF = float("inf")
+
+
+def _ctx(context_type, band: int = 1, n_steps: int = 12, **kwargs):
+    if band:
+        return make_price_band_context(context_type, price_band=band, year=2027, n_steps=n_steps, **kwargs)
+    return make_single_price_context(context_type, year=2027, n_steps=n_steps, **kwargs)
+
+
+@pytest.mark.parametrize("band", [0, 1])
+@pytest.mark.parametrize("context_type", ROLES)
+@pytest.mark.parametrize("fast", [True, False])
+def test_observations_are_in_the_space_and_actions_decode(context_type, band, fast):
+    ctx = _ctx(context_type, band)
+    enc, dec = make_onesided_codec(ctx, extra_checks=True)
+    env = make_rl_env(context=ctx, fast=fast, observation_encoder=enc, action_decoder=dec)
+    obs, _ = env.reset(seed=0)
+    assert env.observation_space.shape == (len(GENERAL_FEATURES) + enc.n_partners * len(enc.partner_features),)
+    assert env.action_space.nvec.tolist() == [3, dec.max_quantity, dec.n_prices] * dec.n_partners
+    assert dec.n_prices == (3 if band else 1)
+    done, n = False, 0
+    while not done:
+        assert env.observation_space.contains(obs)
+        obs, _, terminated, truncated, _ = env.step(env.action_space.sample())
+        done, n = terminated or truncated, n + 1
+    assert n > 0
+
+
+def test_slots_cover_only_the_active_side():
+    for context_type in ROLES:
+        ctx = _ctx(context_type)
+        p = ctx.extract_context_params(False)
+        enc, dec = make_onesided_codec(ctx)
+        assert enc.n_partners == dec.n_partners == max(p.nsuppliers, p.nconsumers)
+
+
+def test_middle_level_agents_are_rejected():
+    world, _ = make_single_price_context(ANACOneShotContext, year=2027, n_steps=3, n_processes=3).generate(types=(GreedyOneShotAgent,))
+    middle = [world.agents[aid] for aid in world.agent_profiles if 0 < world.agent_profiles[aid].level < world.n_processes - 1]
+    if not middle:
+        pytest.skip("no middle-level agent generated")
+    enc, _ = make_onesided_codec(_ctx(SupplierContext))
+    with pytest.raises(ValueError, match="one-sided"):
+        enc.encode(middle[0].awi)
+
+
+def test_continuous_actions_round_trip():
+    ctx = _ctx(SupplierContext)
+    enc, dec = make_onesided_codec(ctx, continuous_actions=True)
+    assert isinstance(dec, OneSidedActionDecoder) and dec.make_space().shape == (3 * dec.n_partners,)
+    env = make_rl_env(context=ctx, fast=True, observation_encoder=enc, action_decoder=dec)
+    env.reset(seed=0)
+    awi = env.unwrapped.sim.rl_awi
+    responses = dec.decode(awi, env.action_space.sample())
+    again = dec.decode(awi, dec.encode(awi, responses))
+    assert {k: v.response for k, v in again.items()} == {k: v.response for k, v in responses.items()}
+
+
+def test_memory_learns_partner_statistics_across_days():
+    ctx = _ctx(SupplierContext, n_steps=20)
+    enc, dec = make_onesided_codec(ctx)
+    env = make_rl_env(context=ctx, fast=True, observation_encoder=enc, action_decoder=dec)
+    obs, _ = env.reset(seed=3)
+    accept_all = np.asarray([1, 0, 0] * dec.n_partners)  # accept every offer
+    done = False
+    while not done:
+        obs, _, terminated, truncated, _ = env.step(accept_all)
+        done = terminated or truncated
+    assert enc.memory.stats, "no partner statistics after 20 days"
+    for partner, w in enc.memory.weights.items():
+        rate = enc.memory.stats[partner][1] / w[1]
+        assert rate > 0.5, f"accepting every offer gave an agreement rate of {rate} with {partner}"
+
+
+def _record(context_type, seed: int, n_steps: int, monkeypatch):
+    random.seed(seed)
+    np.random.seed(seed)
+    mechanisms: list[SAOMechanism] = []
+    original = SAOMechanism.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        mechanisms.append(self)
+
+    monkeypatch.setattr(SAOMechanism, "__init__", init)
+    context = _ctx(context_type, n_steps=n_steps)
+    enc, dec = make_onesided_codec(context)
+    nvec = dec.make_space().nvec
+    rng = np.random.default_rng(seed)
+    log: list = []
+
+    def model(obs):
+        action = np.minimum(rng.integers(0, nvec), rng.integers(0, nvec))
+        action[0::3] = rng.choice(3, size=len(action) // 3, p=[0.1, 0.3, 0.6])
+        log.append((np.array(obs, copy=True), action))
+        return action
+
+    params = {"models": [model], "observation_encoders": [enc], "action_decoders": [dec]}
+    config = context.world_type.replace_agents(context.make_config(), context.placeholder_types, (_RecordingRLAgent,), (params,))
+    world_params = context.world_params | config
+    world_params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
+    world = context.world_type(**world_params, one_offer_per_step=False)
+    (agent,) = [a._obj for a in world.agents.values() if isinstance(a._obj, _RecordingRLAgent)]  # type: ignore[attr-defined]
+    world.run()
+    monkeypatch.setattr(SAOMechanism, "__init__", original)
+    assert not agent.has_no_valid_model()
+    return world, agent, log, mechanisms, context
+
+
+@pytest.mark.parametrize("context_type", ROLES)
+@pytest.mark.parametrize("seed", [0, 1])
+def test_fast_and_real_world_observations_and_responses_are_identical(context_type, seed, monkeypatch):
+    """Replays a real world in the fast simulator: every one-sided observation (including the memory over past days)
+    and every decoded response is identical."""
+    world, agent, log, mechanisms, context = _record(context_type, seed, 15, monkeypatch)
+    scripts = _scripts(world, mechanisms)
+    market = FastMarket.from_world(world, rl_id=agent.id)
+    sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
+    om, am = make_onesided_codec(context)
+    sim.end_listener = lambda i, partner, agreement: notify_negotiation_end(om, sim.awis[i], partner, agreement)
+    sim.reset()
+    call, agreements = 0, 0
+    while sim.needs_action:
+        awi = sim.rl_awi
+        obs = om.encode(awi)
+        expected_obs, action = log[call]
+        record = agent.calls[call]
+        assert np.array_equal(obs, expected_obs), f"call {call} (day {awi.current_step}):\n{np.flatnonzero(obs != expected_obs)=}"
+        members = _awi_members(awi)
+        diff = {k: (members[k], v) for k, v in record["awi"].items() if not _same(members[k], v)}
+        assert not diff, f"call {call}: AWI members differ (fast, world): {diff}"
+        _decode_seed(call)
+        responses = am.decode(awi, action)
+        assert {k: (v.response, v.outcome) for k, v in responses.items()} == record["responses"], f"call {call}"
+        agreements += sum(v.response == ResponseType.ACCEPT_OFFER for v in responses.values())
+        sim.act(responses)
+        call += 1
+    assert call == len(log) and call > 0
+    assert om.memory.stats, "the memory never closed a day"
+
+
+@pytest.mark.parametrize("context_type", ROLES)
+def test_the_encoder_hears_every_agreement_in_real_and_fast_envs(context_type):
+    """The training environments tell the encoder how each negotiation ended (as a deployed agent's callbacks do)."""
+    for fast in (False, True):
+        ctx = _ctx(context_type, n_steps=8)
+        enc, dec = make_onesided_codec(ctx)
+        heard: list = []
+        original = type(enc).on_negotiation_end
+
+        def hook(self, awi, partner, agreement, heard=heard, original=original):
+            heard.append((awi.current_step, partner, agreement))
+            return original(self, awi, partner, agreement)
+
+        type(enc).on_negotiation_end = hook
+        try:
+            env = make_rl_env(context=ctx, fast=fast, observation_encoder=enc, action_decoder=dec)
+            env.reset(seed=4)
+            accept_all, done = np.asarray([1, 0, 0] * dec.n_partners), False
+            while not done:
+                _, _, terminated, truncated, _ = env.step(accept_all)
+                done = terminated or truncated
+        finally:
+            type(enc).on_negotiation_end = original
+        agreements = [h for h in heard if h[2] is not None]
+        assert agreements, f"{fast=}: no agreement heard"
+        assert all(len(a[2]) == 3 and a[2][0] > 0 for a in agreements)
+        assert len({(d, p) for d, p, _ in heard}) == len(heard), f"{fast=}: a negotiation was reported twice"
+        assert enc.memory.stats, f"{fast=}: the memory never closed a day"
+
+
+def test_partner_set_policy_trains_exports_and_matches_ppo(tmp_path):
+    pytest.importorskip("stable_baselines3")
+    from stable_baselines3 import PPO
+
+    from scml.oneshot.rl.networks import PartnerSetPolicy, SetPolicy, export_set_policy, set_policy_kwargs
+    from scml.oneshot.rl.pretrained import load_policy
+
+    ctx = _ctx(SupplierContext, n_steps=5)
+    enc, dec = make_onesided_codec(ctx)
+    env = make_rl_env(context=ctx, fast=True, observation_encoder=enc, action_decoder=dec)
+    kwargs = set_policy_kwargs(len(GENERAL_FEATURES), enc.n_partners, 16)
+    model = PPO(PartnerSetPolicy, env, seed=0, n_steps=64, batch_size=32, policy_kwargs=kwargs)
+    model.learn(128)
+    export_set_policy(model, tmp_path / "set.npz", meta={"role": "seller"})
+    policy = load_policy(tmp_path / "set.npz")
+    assert isinstance(policy, SetPolicy) and policy.meta == {"role": "seller"}
+    obs, _ = env.reset(seed=1)
+    for _ in range(50):
+        action = model.predict(obs, deterministic=True)[0]
+        assert np.array_equal(policy(obs), action)
+        obs, _, terminated, truncated, _ = env.step(action)
+        if terminated or truncated:
+            obs, _ = env.reset()
