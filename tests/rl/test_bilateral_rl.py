@@ -1,0 +1,151 @@
+"""RL in bilateral worlds (one supplier, one consumer): environments, codec sizes, fast simulator and deployment."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+from scml.oneshot import bilateral_world
+from scml.oneshot.agents import GreedyOneShotAgent, Placeholder
+from scml.oneshot.agents.rand import NiceAgent
+from scml.oneshot.context import BilateralContext
+from scml.oneshot.rl import make_rl_env
+from scml.oneshot.rl.agent import OneShotRLAgent
+from scml.oneshot.rl.env import OneShotEnv, fast_simulator_unsupported
+from scml.oneshot.rl.fastsim.env import FastOneShotEnv
+from scml.oneshot.rl.fastsim.market import FastMarket
+from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
+from scml.oneshot.rl.marl import evaluate_single_factory, make_marl_env, rl_agent_params
+from scml.oneshot.rl.multi_env import OneShotMAEnv
+from scml.oneshot.rl.selfplay import make_selfplay_env
+
+from .test_fastsim import _check_replay_parity, _record_many
+
+N_PRICES = 2 * BilateralContext().world_type.world_rules["price_band"] + 1  # type: ignore[attr-defined]
+"""Prices per negotiation in the year's worlds (every price of the band)."""
+
+
+def _slots(space) -> int:
+    """Partner slots of a (quantity, price) action space."""
+    return len(space.nvec) // 2
+
+
+def _run_episode(env, seed: int = 0) -> int:
+    env.reset(seed=seed)
+    n, done = 0, False
+    while not done:
+        _, _, terminated, truncated, _ = env.step(env.action_space.sample())
+        done = terminated or truncated
+        n += 1
+    return n
+
+
+@pytest.mark.parametrize("side,slots", [("supplier", 1), ("consumer", 1), ("either", 2)])
+@pytest.mark.parametrize("fast", [False, "auto"])
+def test_single_agent_env(side, slots, fast):
+    context = BilateralContext(side=side, n_steps=5)
+    env = make_rl_env(context, fast=fast)
+    assert isinstance(env, FastOneShotEnv if fast else OneShotEnv)
+    assert _slots(env.action_space) == slots
+    assert list(env.action_space.nvec[1::2]) == [N_PRICES] * slots
+    assert _run_episode(env) > 0
+
+
+def test_fast_auto_needs_fast_partners():
+    assert fast_simulator_unsupported(BilateralContext(side="supplier")) is None
+    assert fast_simulator_unsupported(BilateralContext(side="both")) is None
+    context = BilateralContext(side="supplier", non_competitors=(NiceAgent,), n_steps=3)
+    assert fast_simulator_unsupported(context) is not None
+    assert isinstance(make_rl_env(context, fast="auto"), OneShotEnv)
+
+
+@pytest.mark.parametrize("fast", [False, "auto"])
+def test_marl_env_both_sides(fast):
+    env = make_marl_env(BilateralContext(side="both", n_steps=4), fast=fast)
+    assert isinstance(env, FastOneShotMAEnv if fast else OneShotMAEnv)
+    assert env.possible_agents == ["agent_0", "agent_1"]
+    assert all(_slots(env.action_space(a)) == 2 for a in env.possible_agents)
+    obs, _ = env.reset(seed=0)
+    assert set(obs) == {"agent_0", "agent_1"}
+    for _ in range(200):
+        actions = {a: env.action_space(a).sample() for a in env.agents}
+        obs, _, terminated, truncated, _ = env.step(actions)
+        if not env.agents or all(terminated.values()) or all(truncated.values()):
+            break
+
+
+@pytest.mark.parametrize("fast", [False, "auto"])
+def test_selfplay_codec_is_sized_from_the_context(fast):
+    context = BilateralContext(side="both", n_steps=4)
+    env = make_selfplay_env(context=context, fast=fast)
+    assert env.possible_agents == ["agent_0", "agent_1"]
+    assert all(_slots(env.action_space(a)) == 2 for a in env.possible_agents)
+    obs, _ = env.reset(seed=0)
+    assert all(o.shape == env.observation_space(a).shape for a, o in obs.items())
+    single = make_rl_env(context, opponents="self", fast=fast)
+    assert _slots(single.action_space) == 2
+    assert _run_episode(single) > 0
+
+
+def test_std_env():
+    from scml.std.context import BilateralStdContext
+    from scml.std.rl.env import StdEnv
+
+    env = make_rl_env(BilateralStdContext(side="supplier", n_steps=4), fast="auto")
+    assert isinstance(env, StdEnv)
+    assert _slots(env.action_space) == 1
+    assert _run_episode(env) > 0
+
+
+class _RandomModel:
+    def __init__(self, space):
+        self.space = space
+
+    def predict(self, obs, deterministic=True):
+        return self.space.sample(), None
+
+
+def test_deployment_uses_the_model_on_its_side_only():
+    supplier = BilateralContext(side="supplier", non_competitors=(GreedyOneShotAgent,), n_steps=4)
+    params = rl_agent_params(_RandomModel(make_rl_env(supplier).action_space), context=supplier)
+    assert evaluate_single_factory({"rl": params}, n_worlds=2, context=supplier)["rl"]["fallbacks"] == 0
+    consumer = BilateralContext(side="consumer", non_competitors=(GreedyOneShotAgent,), n_steps=4)
+    assert evaluate_single_factory({"rl": params}, n_worlds=2, context=consumer)["rl"]["fallbacks"] == 2
+    # in a world made by the helper, with the RL agent as the supplier
+    world = bilateral_world((OneShotRLAgent, params), GreedyOneShotAgent, n_steps=4)
+    world.run()
+    agent = world.agents[world.non_system_agent_ids[0]]._obj  # type: ignore[attr-defined]
+    assert not agent.has_no_valid_model()
+
+
+# ---------------------------------------------------------------------------------------------- fast simulator
+
+
+@pytest.mark.parametrize("side", ["supplier", "consumer", "either", "both"])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_fast_simulator_replays_bilateral_worlds(side, seed, monkeypatch):
+    context = BilateralContext(side=side, n_steps=10)
+    world, agents, mechanisms = _record_many(len(context.placeholder_types), seed, monkeypatch, context=context)
+    _check_replay_parity(world, agents, mechanisms)
+
+
+@pytest.mark.parametrize("side", ["supplier", "consumer", "both"])
+def test_market_from_context_matches_the_world(side):
+    context = BilateralContext(side=side, n_steps=6)
+    random.seed(4)
+    np.random.seed(4)
+    market = FastMarket.from_context(context)
+    random.seed(4)
+    np.random.seed(4)
+    world = context.world_type(**(context.world_params | context.make_config()), one_offer_per_step=False)
+    expected = FastMarket.from_world(
+        world,
+        rl_ids=tuple(a for a in world.non_system_agent_ids if isinstance(world.agents[a]._obj, Placeholder)),  # type: ignore[attr-defined]
+    )
+    assert market.rl_indices == expected.rl_indices
+    assert market.profiles == expected.profiles
+    assert market.controller_types == expected.controller_types
+    assert np.array_equal(market.catalog_prices, expected.catalog_prices)
+    assert np.allclose(market.ex_qin, expected.ex_qin) and np.allclose(market.ex_qout, expected.ex_qout)
