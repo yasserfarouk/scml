@@ -40,7 +40,7 @@ choose for the training context, with one price index per price of the band).
 
    ```bash
    python -m venv .venv && source .venv/bin/activate
-   pip install "scml[marl]>=0.9.0"       # scml + stable-baselines3 + pettingzoo + supersuit
+   pip install "scml[marl]>=0.10.0"       # scml + stable-baselines3 + pettingzoo + supersuit
    ```
 
 2. Rename `MyAgent` (class) and `myagent` (folder) to your agent's name.

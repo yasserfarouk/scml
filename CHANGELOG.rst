@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.10.0 (2026.12.16)
+-------------------
 
 **Bilateral worlds: one supplier, one consumer**
 
