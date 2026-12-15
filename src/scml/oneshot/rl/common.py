@@ -48,7 +48,7 @@ def group_partners(my_partners: list[str], n_partners: int, max_group_size: int,
                         randomly, values beyond the space saturate) with a `GroupingWarning`, since the policy
                         then sees and controls partners less precisely than in training.
         extend: If `True` and there are fewer partners than slots, the extra slots repeat partners (the old
-                behaviour). The default leaves them empty: an empty slot is ignored by the action managers and
+                behaviour). The default leaves them empty: an empty slot is ignored by the action decoders and
                 masked in situation features, so each partner is controlled by exactly one slot.
     """
     if n_partners == 0:

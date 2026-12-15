@@ -288,9 +288,12 @@ def test_contextual_selfplay_rejects_invalid_arguments():
         make_selfplay_env(context=old)
     env = make_selfplay_env(context=old, year=2024)
     assert _episode(env, seed=0)[0] > 0
-    # more partners than the default codec handle
+    # more partners than the default codec has slots: accepted, partners share slots, with a warning
+    from scml.oneshot.rl.common import _WARNED, GroupingWarning
+
+    _WARNED.clear()
     big = _all_factories_context("oneshot", (4, 10))
-    with pytest.raises(ValueError, match="does not accept"):
+    with pytest.warns(GroupingWarning, match=r"10 factories per level .* slots"):
         make_selfplay_env(context=big)
 
 

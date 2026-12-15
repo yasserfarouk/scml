@@ -111,7 +111,8 @@ The context's world type sets the track. ``year`` still selects the default code
 context on single prices, so pass ``year=2024`` for a 2024 context. Set the world size and the number of days in the
 context: ``agents_per_level``, ``pad``, ``n_steps``, ``n_processes`` and ``tournament_kwargs`` are rejected with a
 context. The default ``check_context=True`` samples worlds from the context and checks that the codec accepts them
-(for example, no more partners than the codec handles). The model deploys as usual with ``rl_agent_params(model)``.
+(same rules, number of levels and lines). Worlds with more partners per side than the codec has slots are accepted
+with a ``GroupingWarning``: partners then share slots, which usually lowers performance. The model deploys as usual with ``rl_agent_params(model)``.
 
 Rewards
 -------

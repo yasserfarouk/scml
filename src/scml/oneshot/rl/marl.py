@@ -27,6 +27,7 @@ Remarks:
 from __future__ import annotations
 
 import random
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -544,8 +545,9 @@ def _max(x: Any) -> int:
 
 def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
     """Whether the codec of `context` can encode the world: same rules (year group, track, single price), a number
-    of levels the context generates (its value, or any value of its range), at most as many lines and factories per
-    level as the context allows."""
+    of levels the context generates (its value, or any value of its range) and at most as many lines as the context
+    allows. More factories per level than the context allows are accepted with a `GroupingWarning` (the codec has one
+    slot per partner for the context's largest number, so partners then share slots)."""
     ok, reason = _same_rules(context, world)
     if not ok:
         return ok, reason
@@ -563,8 +565,24 @@ def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
     per_level = getattr(context, "n_agents_per_process", None)
     counts = np.bincount([int(p.level) for p in profiles]).tolist() if profiles else []
     if per_level is not None and counts and max(counts) > _max(per_level):
-        return False, f"world has {counts} factories per level but the codec handles at most {_max(per_level)}"
+        _warn_grouping(max(counts), _max(per_level))
     return True, ""
+
+
+def _warn_grouping(n_partners: int, n_slots: int) -> None:
+    from scml.oneshot.rl.common import _WARNED, GroupingWarning
+
+    key = (n_partners, n_slots, -1)
+    if key in _WARNED:
+        return
+    _WARNED.add(key)
+    warnings.warn(
+        f"the world has up to {n_partners} factories per level (partners per side) but the codec has {n_slots} slots "
+        f"per side: partners will share slots (summed offers, randomly split quantities). Expect lower performance; "
+        f"build the codec from a context covering this world.",
+        GroupingWarning,
+        stacklevel=3,
+    )
 
 
 def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:

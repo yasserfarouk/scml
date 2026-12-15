@@ -633,8 +633,9 @@ def make_selfplay_env(
                  ignored); `year` still chooses the default codec, which must agree with it on single prices.
                  Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes`,
                  `tournament_kwargs`, `world_params` or `world_type` (set those in the context). The world size is `context_size(context)`.
-        check_context: With `context` only: check that the codec accepts worlds sampled from the context (e.g. no
-                       more partners than the codec handles).
+        check_context: With `context` only: check that the codec accepts worlds sampled from the context (same
+                       rules, levels and lines). Worlds with more partners per side than the codec's slots are
+                       accepted with a `GroupingWarning` (partners then share slots).
         world_params: World parameters overriding the generated ones (e.g. a price band
                       ``{"price_band": 1}``, or ``{"horizon": 4}`` for Std). They also select the default codec
                       (price-aware with ``n_prices = 2b + 1`` in a price-band world); deploy with

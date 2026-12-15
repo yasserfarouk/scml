@@ -42,6 +42,9 @@ replacement; they will be removed in a future version.
   with other slot counts. ``AnyOneShotWorldContext`` accepts OneShot worlds of any size by default;
   ``max_agents_per_level`` (default ``None``) rejects larger worlds only when given, and checks both sides.
   ``partner_limit()`` gives the number of slots per side of codecs built on it.
+* ``deployment_context`` (``scml.oneshot.rl.marl``) and ``make_selfplay_env(context=..., check_context=True)`` accept
+  worlds with more factories per level than the codec's slots, with a ``GroupingWarning`` naming both counts;
+  worlds with other rules, number of levels or more production lines are still rejected.
 
 **Self-play evaluation** (``scml.selfplay``, see ``docs/selfplay.rst``)
 

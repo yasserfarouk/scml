@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import warnings
 from functools import partial
 from pathlib import Path
 
@@ -502,11 +503,20 @@ def test_deployment_context_rejects_worlds_with_other_rules(trained, deployed):
 
 def test_deployment_context_checks_the_worlds_own_structure():
     """The structural check counts the world's factories per level (its info only keeps the generator's arguments)."""
+    from scml.oneshot.rl.common import _WARNED, GroupingWarning
     from scml.oneshot.world import SCML2027OneShotWorld
     from scml.placement import AllFactoriesContext
 
     deploy = deployment_context(make_marl_context(1, year=2027))
-    for size, ok in (((4, 8), True), ((4, 10), False)):
+    _WARNED.clear()
+    for size in ((4, 8), (4, 10)):
         context = AllFactoriesContext(agents_per_level=size, world_type=SCML2027OneShotWorld, generate_kwargs={"n_steps": 3})
         world, _ = context.generate()
-        assert deploy.is_valid_world(world) is ok, size
+        if max(size) <= 8:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", GroupingWarning)
+                assert deploy.is_valid_world(world), size
+            continue
+        # more factories per level than the codec's slots: accepted, with a warning naming both counts
+        with pytest.warns(GroupingWarning, match=r"up to 10 factories per level .* 8 slots"):
+            assert deploy.is_valid_world(world), size

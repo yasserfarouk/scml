@@ -83,8 +83,9 @@ Training and deployment
     # e.g. world_type.replace_agents(config, placeholder_types, (OneShotRLAgent,), (agent_params,))
 
 With ``deployment=True`` (the default), the codec's context is an
-``AnyOneShotWorldContext``. It accepts every OneShot world with at most 8
-factories per level, whatever its agent types and number of days. A
+``AnyOneShotWorldContext``. It accepts every OneShot world, whatever its
+agent types, number of days and number of factories per level (beyond the
+codec's slots, partners share slots and a ``GroupingWarning`` is issued). A
 ``OneShotRLAgent`` with this codec therefore always runs its model.
 
 For 2024 worlds, use ``make_situation_codec(year=2024)`` and train with
