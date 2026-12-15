@@ -127,6 +127,30 @@ class GeneralStdContext(GeneralContext):
     exogenous_sales_predictability: tuple[float, float] | float = STD_DEFAULT_PARAMS["exogenous_sales_predictability"]
     cap_exogenous_quantities: bool = STD_DEFAULT_PARAMS["cap_exogenous_quantities"]  # type: ignore
 
+    _WORLD_FIELDS: ClassVar[tuple[str, ...]] = ("horizon", "price_range_fraction", "wide_price_range", "one_time_per_negotiation")
+    """Fields that are world constructor parameters which the world type's ``generate`` does not put in the config."""
+
+    def make_config(self) -> dict[str, Any]:
+        """
+        Generates a config for a world.
+
+        Remarks:
+            - The world fields of the context (`horizon`, `price_range_fraction`, `wide_price_range`,
+              `one_time_per_negotiation`) are passed to the world (they were ignored before: the world
+              always used its default values). A value in ``world_params`` wins over the field. A world type that forces a
+              parameter (e.g. `SCML2027StdWorld`'s price range) still overrides it.
+        """
+        config = super().make_config()
+        world_params = self.world_params or {}
+        for name in self._WORLD_FIELDS:
+            if name in world_params or name in config:
+                continue
+            value = getattr(self, name)
+            if name == "price_range_fraction" and isinstance(value, (tuple, list)):
+                value = float(np.random.uniform(*value))
+            config[name] = value
+        return config
+
 
 @define
 class FixedPartnerNumbersStdContext(FixedPartnerNumbersContext):

@@ -188,6 +188,12 @@ class SelfPlayTrainingContext(AllFactoriesContext):
         year: Competition year (its world class and tournament generator are used).
         n_steps: Days per world (int or range). ``None``: the year's tournament range (long episodes).
         tournament_kwargs: Passed to the tournament generator (as `scml.selfplay.selfplay_configs`'s extra kwargs).
+        world_params: World constructor parameters that override the generated config (e.g. a price band
+                      ``{"price_band": 1}`` or, for Std, ``{"horizon": 4}``), as `scml.selfplay.selfplay_world`'s.
+        world_class: A world type replacing the year's (a world type with class-level
+                     ``world_rules``): its class-level rules apply when worlds are built (a year world
+                     type may force parameters that `world_params` cannot change, e.g. the 2027 Std price range).
+                     The config still comes from the year's generator, so a world type's generation rules do not apply.
 
     Remarks:
         - `non_competitors` is empty: there are no built-in agents (so the fast simulator accepts the context).
@@ -200,10 +206,11 @@ class SelfPlayTrainingContext(AllFactoriesContext):
     year: int = 2027
     n_steps: int | tuple[int, int] | None = None
     tournament_kwargs: dict[str, Any] = field(factory=dict)
+    world_class: type | None = None
 
     def __attrs_post_init__(self):
         self.track = _check_track(self.track)
-        self.world_type = selfplay_world_type(self.track, self.year)
+        self.world_type = self.world_class if self.world_class is not None else selfplay_world_type(self.track, self.year)
         self.non_competitors = ()
         default = _default_placeholder(self.world_type)
         if any(t is not default for t in self.placeholder_types):
@@ -219,6 +226,8 @@ class SelfPlayTrainingContext(AllFactoriesContext):
                 seed, self.track, self.year, n_steps=self.n_steps, agents_per_level=self.agents_per_level, **self.tournament_kwargs
             )
         config["info"]["placeholder_indices"] = list(range(self.n_factories))
+        # explicit world parameters win over the generated ones (as in selfplay_world)
+        config |= dict(self.world_params or {})
         if self.name:
             from negmas.helpers.strings import unique_name
 
@@ -418,6 +427,8 @@ def selfplay_codec(
     year: int = 2027,
     observation_encoder_params: dict[str, Any] | None = None,
     action_decoder_params: dict[str, Any] | None = None,
+    world_params: dict[str, Any] | None = None,
+    world_type: type | None = None,
 ) -> tuple[ObservationEncoder, ActionDecoder]:
     """The default codec of self-play training and of `rl_competitor`.
 
@@ -425,20 +436,28 @@ def selfplay_codec(
     ``rl_agent_params(model)`` deploys a self-play model unchanged), built on
     ``deployment_context(make_marl_context(1, year, track=track))`` so that it accepts every world of the
     tournament and self-play generators (for Std, 2-4 levels).
+
+    `world_params` (e.g. ``{"price_band": 1}``) are the training worlds' extra parameters: they select the codec
+    (a price-band context gets the price-aware codec with one index per price of the band).
     """
-    return _default_codec(_codec_context(track, year), observation_encoder_params or {}, action_decoder_params or {})
+    return _default_codec(
+        _codec_context(track, year, world_params, world_type), observation_encoder_params or {}, action_decoder_params or {}
+    )
 
 
-def _codec_context(track: str, year: int) -> BaseContext:
+def _codec_context(track: str, year: int, world_params: dict[str, Any] | None = None, world_type: type | None = None) -> BaseContext:
     """The context of the default codec: the tournament context, as a deployment context covering 2-4 std levels."""
     track = _check_track(track)
-    context = make_marl_context(1, year, track=track)
+    kwargs: dict[str, Any] = {"world_params": dict(world_params)} if world_params else {}
+    context = make_marl_context(1, year, track=track, **kwargs)
     if track == "std":
         lo, hi = _levels_range(track, None)
         n = getattr(context, "n_processes", None)
         if n is not None:
             nlo, nhi = (min(n), max(n)) if isinstance(n, (tuple, list)) else (n, n)
             context = attrs.evolve(context, n_processes=(min(lo, nlo), max(hi, nhi)))
+    if world_type is not None:
+        object.__setattr__(context, "world_type", world_type)
     return deployment_context(context)
 
 
@@ -459,9 +478,17 @@ def _inner_env(
     action_decoder: Any,
     reward_function: Any,
     deployment_timing: bool,
+    world_params: dict[str, Any] | None = None,
+    world_type: type | None = None,
 ):
     context = SelfPlayTrainingContext(
-        agents_per_level=size, track=track, year=year, n_steps=n_steps, tournament_kwargs=dict(tournament_kwargs)
+        agents_per_level=size,
+        track=track,
+        year=year,
+        n_steps=n_steps,
+        tournament_kwargs=dict(tournament_kwargs),
+        world_params=dict(world_params or {}),
+        world_class=world_type,
     )
     return _context_env(
         size,
@@ -571,6 +598,8 @@ def make_selfplay_env(
     tournament_kwargs: dict[str, Any] | None = None,
     context: BaseContext | None = None,
     check_context: bool = True,
+    world_params: dict[str, Any] | None = None,
+    world_type: type | None = None,
 ) -> SelfPlayMAEnv:
     """
     A multi-agent environment in which one policy controls EVERY factory (no built-in agents), or every placeholder
@@ -579,7 +608,7 @@ def make_selfplay_env(
     Args:
         track: ``"oneshot"`` or ``"std"``.
         year: Competition year (worlds and generator of that year; 2027 OneShot worlds have a single price).
-        fast: The simulator, as in `scml.oneshot.rl.marl.make_marl_env` (the fast one supports 2027 OneShot only).
+        fast: The simulator, as in `scml.oneshot.rl.marl.make_marl_env` (the fast one supports 2027 OneShot only, with or without a price band).
         agents_per_level: The world size, e.g. ``(4, 5)``. ``None``: one size drawn (with `size_seed`) from the
                           generator's range (`selfplay_sizes`). Ignored with `pad` (all sizes of the range are used).
         pad: Train on every size of the range, padded to the largest (see `SelfPlayMAEnv`).
@@ -602,10 +631,16 @@ def make_selfplay_env(
                  (e.g. an `scml.placement.AllFactoriesContext`) there are no built-in agents; otherwise the
                  context's built-in agents run the other factories. Its world type sets the track (`track` is
                  ignored); `year` still chooses the default codec, which must agree with it on single prices.
-                 Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes` or
-                 `tournament_kwargs` (set those in the context). The world size is `context_size(context)`.
+                 Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes`,
+                 `tournament_kwargs`, `world_params` or `world_type` (set those in the context). The world size is `context_size(context)`.
         check_context: With `context` only: check that the codec accepts worlds sampled from the context (e.g. no
                        more partners than the codec handles).
+        world_params: World parameters overriding the generated ones (e.g. a price band
+                      ``{"price_band": 1}``, or ``{"horizon": 4}`` for Std). They also select the default codec
+                      (price-aware with ``n_prices = 2b + 1`` in a price-band world); deploy with
+                      ``rl_competitor(model, world_params=...)`` / `rl_agent_params` on the same context.
+        world_type: A world type replacing the year's in the training worlds (e.g. one with class-level ``world_rules``; see
+                    `SelfPlayTrainingContext`'s ``world_class``). Also used for the default codec's context.
 
     Returns:
         A `SelfPlayMAEnv`. Its agents are ``agent_0 ..`` (one per factory, in level order; one per placeholder, in
@@ -620,12 +655,14 @@ def make_selfplay_env(
     if context is not None:
         given = {"agents_per_level": agents_per_level, "pad": pad or None, "n_steps": n_steps, "n_processes": n_processes}
         given["tournament_kwargs"] = tournament_kwargs or None
+        given["world_params"] = world_params or None
+        given["world_type"] = world_type
         clash = sorted(k for k, v in given.items() if v is not None)
         if clash:
             raise ValueError(f"{clash} cannot be used with an explicit context: the context generates the worlds")
         track = "std" if is_std_context(context) else "oneshot"
     track = _check_track(track)
-    codec_context = _codec_context(track, year)
+    codec_context = _codec_context(track, year, world_params, world_type)
     if context is not None:
         from scml.oneshot.rl.single_price import is_single_price_context
 
@@ -642,7 +679,7 @@ def make_selfplay_env(
         raise ValueError(
             f"The default codec handles at most {max(capacity.nsuppliers, capacity.nconsumers)} partners per level, not {max_factories_per_level}"
         )
-    default_obs, default_action = selfplay_codec(track, year, observation_encoder_params, action_decoder_params)
+    default_obs, default_action = selfplay_codec(track, year, observation_encoder_params, action_decoder_params, world_params, world_type)
     obs = _make_encoder_or_decoder(observation_encoder, codec_context, ObservationEncoder) or default_obs
     act = _make_encoder_or_decoder(action_decoder, codec_context, ActionDecoder) or default_action
     if context is not None:
@@ -660,7 +697,8 @@ def make_selfplay_env(
     else:
         sizes = [sample_size(size_seed, track, min_factories_per_level, max_factories_per_level, n_processes)]
     make = partial(_inner_env, track=track, year=year, n_steps=n_steps, tournament_kwargs=dict(tournament_kwargs or {}), fast=fast,
-                   observation_encoder=obs, action_decoder=act, reward_function=reward_function, deployment_timing=deployment_timing)  # fmt: skip
+                   observation_encoder=obs, action_decoder=act, reward_function=reward_function, deployment_timing=deployment_timing,
+                   world_params=dict(world_params or {}), world_type=world_type)  # fmt: skip
     return SelfPlayMAEnv(make, sizes, pad=pad, reward=reward)
 
 
@@ -988,6 +1026,8 @@ def rl_competitor(
     observation_encoder: ObservationEncoder | None = None,
     action_decoder: ActionDecoder | None = None,
     fallback_type: type | None = None,
+    world_params: dict[str, Any] | None = None,
+    world_type: type | None = None,
 ) -> tuple[type, dict[str, Any]]:
     """
     A trained model as a competitor of `scml.selfplay.selfplay_evaluation`: ``(agent type, params)``.
@@ -1000,6 +1040,7 @@ def rl_competitor(
         deterministic: Deterministic actions.
         observation_encoder, action_decoder: The codec used in training if not the default (`selfplay_codec`).
         fallback_type: The agent used in worlds the codec rejects (counted as ``n_rl_fallbacks``).
+        world_params, world_type: As in `make_selfplay_env` (they select the default codec).
 
     Example:
         ::
@@ -1012,7 +1053,7 @@ def rl_competitor(
         Every factory gets its own deep copy of the parameters (policy and codec), as any competitor's.
     """
     track = _check_track(track)
-    obs, act = selfplay_codec(track, year)
+    obs, act = selfplay_codec(track, year, world_params=world_params, world_type=world_type)
     obs = observation_encoder if observation_encoder is not None else obs
     act = action_decoder if action_decoder is not None else act
     policy = model if isinstance(model, FrozenPolicy) else FrozenPolicy(model, deterministic=deterministic)
@@ -1054,7 +1095,7 @@ def evaluate_selfplay(
         elif isinstance(c, (type, str)):
             t, p = c, None
         else:
-            t, p = rl_competitor(c, track=track, year=year)
+            t, p = rl_competitor(c, track=track, year=year, world_params=selfplay_evaluation_params.get("world_params"))
         types.append(t)
         params.append(p)
         names.append(name)
