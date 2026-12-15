@@ -144,7 +144,7 @@ class SituationFeatures:
     Builds the situation vector (all values in ``[0, 1]``) of one agent. Keep one instance per agent.
 
     Args:
-        n_suppliers: Number of supplier slots (as in the action decoder).
+        n_suppliers: Number of supplier slots. Must equal the codec's (the encoders of this module pass theirs).
         n_consumers: Number of consumer slots (as in the action decoder).
         max_group_size: Maximum number of partners sharing a slot (as in the action decoder).
         include_prices: Include the price range of today's negotiations (drop it in single-price worlds).
@@ -169,7 +169,7 @@ class SituationFeatures:
 
     n_suppliers: int = 4
     n_consumers: int = 4
-    max_group_size: int = 2
+    max_group_size: int = 1
     include_prices: bool = True
     include_context_id: bool = False
     include_slots: bool = True
@@ -563,7 +563,8 @@ class SituationWrapper:
     Args:
         base: The wrapped observation encoder. A ``MultiDiscrete`` observation is normalized to ``[0, 1]``;
               a ``Box`` observation is rescaled from its bounds to ``[0, 1]``.
-        features: The feature builder (default: 4+4 slots of two partners, prices included).
+        features: The feature builder (default: the base encoder's slots, prices included). Its slots must match
+                  the base encoder's (`ValueError` otherwise).
         context: The context reported to environments and agents (default: the base encoder's).
 
     Remarks:
@@ -573,7 +574,13 @@ class SituationWrapper:
 
     def __init__(self, base: ObservationEncoder, features: SituationFeatures | None = None, context: BaseContext | None = None):
         self.base = base
-        self.situation = features if features is not None else SituationFeatures()
+        slots = {k: getattr(base, k) for k in ("n_suppliers", "n_consumers", "max_group_size") if hasattr(base, k)}
+        if features is None:
+            features = SituationFeatures(**slots)
+        mismatch = {k: (getattr(features, k), v) for k, v in slots.items() if getattr(features, k) != v}
+        if mismatch:
+            raise ValueError(f"The situation features' slots differ from the wrapped encoder's ((features, encoder): {mismatch})")
+        self.situation = features
         self._context = context if context is not None else base.context
         self._base_space = base.make_space()
 
@@ -620,8 +627,9 @@ class AnyOneShotWorldContext(ANACOneShotContext):
     Generates ANAC OneShot worlds (as `ANACOneShotContext`) but accepts ANY OneShot world it can be deployed in.
 
     Args:
-        max_agents_per_level: Worlds with more factories in a level than this are rejected (the partner slots of
-                              `make_situation_codec` hold up to 8 partners per side).
+        max_agents_per_level: Worlds where an agent has more partners on a side than this are rejected. Default: the
+                              largest number of factories per level of the context's ranges, which is also the
+                              number of partner slots per side of a codec built on this context.
         All other arguments as `ANACOneShotContext`.
 
     Remarks:
@@ -632,7 +640,14 @@ class AnyOneShotWorldContext(ANACOneShotContext):
         - The spaces of a codec built on it are those of `ANACOneShotContext`.
     """
 
-    max_agents_per_level: int = 8
+    max_agents_per_level: int | None = None
+
+    def partner_limit(self) -> int:
+        """The largest number of partners per side accepted (and the number of slots per side of its codec)."""
+        if self.max_agents_per_level is not None:
+            return self.max_agents_per_level
+        p = self.extract_context_params(False)
+        return max(p.nsuppliers, p.nconsumers)
 
     def is_valid_world(  # type: ignore[override]
         self,
@@ -647,9 +662,10 @@ class AnyOneShotWorldContext(ANACOneShotContext):
         if not getattr(world, "perishable", False):
             reason = "not a OneShot (perishable) world"
         else:
-            n = max((len(_real(c)) for c in world.consumers), default=0)
-            if n > self.max_agents_per_level:
-                reason = f"{n} factories in a level > {self.max_agents_per_level=}"
+            n = max((len(_real(c)) for c in list(world.consumers) + list(world.suppliers)), default=0)
+            limit = self.partner_limit()
+            if n > limit:
+                reason = f"{n} partners on a side > {limit} (the largest number of factories per level of the context)"
         if reason:
             if raise_on_failure:
                 raise ValueError(reason)
@@ -723,8 +739,8 @@ def make_situation_codec(
         **kwargs: Passed to the observation encoder.
 
     Returns:
-        ``(observation_encoder, action_decoder)``. Their spaces depend only on the arguments (4 supplier and
-        4 consumer slots of up to two partners each, the ANAC ranges), never on the world or the agent's level,
+        ``(observation_encoder, action_decoder)``. Their spaces depend only on the arguments (one slot per
+        partner for the largest number of partners per side of the context's ranges), never on the world or the agent's level,
         so the same pair works for every agent, in training and deployment, and for parameter sharing in MARL.
     """
     if single_price is None:

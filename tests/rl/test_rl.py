@@ -461,9 +461,11 @@ def test_env_greedy_policy_no_end():
 
 
 def test_env_random_policy_no_end():
+    random.seed(0)
+    np.random.seed(0)
     env = make_env(log=False)
 
-    obs, _ = env.reset()
+    obs, _ = env.reset(seed=0)
     world = env._world
     accepted_sometime = False
     ended_everything = True

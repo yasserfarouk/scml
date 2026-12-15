@@ -153,8 +153,8 @@ def test_managers_are_deepcopy_safe_and_reset():
 
 def test_features_detect_a_new_episode_without_reset():
     """A deployed agent never calls make_first_observation: day going back resets the summaries."""
-    f = SituationFeatures()
     o, a = make_situation_codec(2027)
+    f = SituationFeatures(n_suppliers=o.n_suppliers, n_consumers=o.n_consumers)
     env = FastOneShotEnv(action_decoder=a, observation_encoder=o, context=make_single_price_context(ANACOneShotContext, n_steps=12))
     env.reset(seed=1)
     v1 = f(env.sim.rl_awi)
@@ -182,11 +182,20 @@ def test_wrapper_wraps_any_manager():
 
     context = make_single_price_context(ANACOneShotContext, n_steps=10)
     base = make_observation_encoder(context)
-    w = SituationWrapper(base, SituationFeatures(include_prices=False))
+    w = SituationWrapper(base, SituationFeatures(n_suppliers=base.n_suppliers, n_consumers=base.n_consumers, include_prices=False))
     env = FastOneShotEnv(observation_encoder=w, context=context)
     assert _rollout(env, n_episodes=1) > 0
     obs, _ = env.reset(seed=0)
     assert w.get_offers(env.sim.rl_awi, obs).keys() == base.get_offers(env.sim.rl_awi, base.encode(env.sim.rl_awi)).keys()
+
+
+def test_wrapper_rejects_features_with_other_slots():
+    from scml.oneshot.rl.price_free import make_observation_encoder
+
+    base = make_observation_encoder(make_single_price_context(ANACOneShotContext, n_steps=10))
+    assert SituationWrapper(base).situation.n_suppliers == base.n_suppliers
+    with pytest.raises(ValueError, match="slots differ"):
+        SituationWrapper(base, SituationFeatures(n_suppliers=base.n_suppliers - 1, n_consumers=base.n_consumers))
 
 
 def test_marl_env_accepts_situation_managers():

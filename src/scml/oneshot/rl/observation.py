@@ -110,10 +110,14 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
         continuous: If given the observation space will be a Box otherwise it will be a MultiDiscrete
         n_prices: The number of prices to use for encoding the unit price (if not `continuous`)
         max_production_cost: The limit for production cost. Anything above that will be mapped to this max
-        max_group_size: Maximum size used for grouping observations from multiple partners. This will be
-                        used in the number of partners in the simulation is larger than the number used
-                        for training.
+        max_group_size: Maximum number of partners sharing one slot. The default (1) gives one partner per slot
+                        and raises `ValueError` in a world with more partners on a side than slots. Larger
+                        values group partners (their offers are summed, quantities split randomly: lossy).
         n_past_received_offers: Number of past received offers to add to the observation.
+        reduce_space_size: If `False` (default) the space has one slot per partner for the LARGEST number of
+                           suppliers/consumers the context allows (spare slots stay empty), so partners are
+                           never grouped in the context's worlds. If `True` it uses the smallest number, which
+                           groups partners (up to `max_group_size` per slot) in larger worlds.
         n_bins: N. bins to use for discretization (if not `continuous`)
         n_sigmas: The number of sigmas used for limiting the range of randomly distributed variables
         extra_checks: If given, extra checks are applied to make sure encoding and decoding make sense
@@ -123,8 +127,8 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
 
     capacity_multiplier: int = 1
     n_prices: int = 2
-    max_group_size: int = 2
-    reduce_space_size: bool = True
+    max_group_size: int = 1
+    reduce_space_size: bool = False
     n_past_received_offers: int = 1
     extra_checks: bool = False
     n_bins: int = 40

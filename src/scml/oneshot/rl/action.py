@@ -73,6 +73,10 @@ class FlexibleActionDecoder(ActionDecoder):
         n_prices: Number of distinct prices allowed in the action.
         max_quantity: Maximum allowed quantity to offer in any negotiation. The number of quantities is one plus that because zero is allowed to model ending negotiation.
         n_partners: Maximum of partners allowed in the action.
+        reduce_space_size: If `False` (default) the space has one slot per partner for the LARGEST number of
+                           suppliers/consumers the context allows (spare slots stay empty), so partners are
+                           never grouped in the context's worlds. If `True` it uses the smallest number, which
+                           groups partners (up to `max_group_size` per slot) in larger worlds.
 
     Remarks:
         - This action decoder will always generate offers that are within the
@@ -102,8 +106,8 @@ class FlexibleActionDecoder(ActionDecoder):
 
     capacity_multiplier: int = 1
     n_prices: int = 2
-    max_group_size: int = 2
-    reduce_space_size: bool = True
+    max_group_size: int = 1
+    reduce_space_size: bool = False
     extra_checks: bool = False
     max_quantity: int = field(init=False, default=10)
 
