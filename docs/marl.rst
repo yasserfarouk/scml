@@ -88,7 +88,9 @@ negotiator calls, no per-step logs) and, by default, the codec of a deployed ``O
 the world rules of the context: in 2027 (currently a price band of ``b = 1`` around one price per negotiation) the
 price-aware codec with one price index per price of the band (``n_prices = 2b + 1``), in single-price worlds
 (e.g. ``make_single_price_context()``) the price-free codec (quantities only), for earlier years
-(``year=2024``) the flexible price-aware codec. Options:
+(``year=2024``) the flexible price-aware codec. A context's ``world_params`` replace the year's world rules (e.g.
+``ANACOneShotContext(year=2027, world_params={"price_band": 2})``; the worlds then issue a
+``WorldRuleOverrideWarning``), and the codec and both simulators follow them. Options:
 
 - ``context=``: any context; its ``placeholder_types`` are the controlled factories (use
   ``placeholder_levels`` to fix their levels). A context generating only placeholders controls ALL

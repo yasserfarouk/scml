@@ -19,16 +19,31 @@ Unreleased
   ``n_prices = 2b + 1`` (as ``default_price_band_codec``) and the fast simulator simulates the band. A deployed
   ``OneShotRLAgent`` without a codec already picked its codec from the world.
 * ``make_single_price_context`` and ``make_price_band_context`` use a rule variant of the year's world type
-  (new ``scml.oneshot.rl.single_price.price_band_world_type``, picklable) when that type forces another band, so
+  (new ``scml.oneshot.rl.single_price.price_band_world_type``, picklable) when its rules set another band, so
   ``make_single_price_context()`` still gives single-price 2027 worlds. OneShot year contexts keep a rule variant of
   their year passed as ``world_type`` (also through ``attrs.evolve``).
 * ``situation_training_context`` / ``make_situation_codec`` default to ``price_band=None`` (the band of the year's
   worlds) and choose the codec from the context's world rules. ``is_single_price_context`` reads ``single_price``
-  from the world type's ``world_rules`` when it sets it.
+  from the context's ``world_params``, else from the world type's ``world_rules``.
 * The deployment codec of ``rl_agent_params`` / ``make_marl_env`` rejects worlds with another price band (or several
-  prices for a single-price codec), and ``make_selfplay_env`` / ``selfplay_codec`` / ``rl_competitor`` raise
-  ``ValueError`` for ``world_params`` that the world type's ``world_rules`` would override. ``RULESET`` is
-  ``oneshot-2027 v0.4``.
+  prices for a single-price codec). ``RULESET`` is ``oneshot-2027 v0.4``.
+
+**Year world rules apply to the parameters that are not passed**
+
+* ``SCML2027OneShotWorld`` and ``SCML2027StdWorld`` (and their rule variants) use a parameter passed to the world or
+  to ``generate`` instead of the value in their ``world_rules``, and issue a ``WorldRuleOverrideWarning`` naming the
+  parameter, the rule value and the passed value (e.g. ``SCML2027OneShotWorld.generate(..., price_band=2)`` gives
+  2027 worlds with the band 2). Before, the rules replaced any passed value. A passed value equal to the rule's gives
+  no warning. Rule variants (``make_candidate_world``, ``price_band_world_type``) change rules without a warning.
+* New in ``scml.oneshot.world``: ``apply_world_rules``, ``world_rule_overrides`` and ``WorldRuleOverrideWarning``.
+  New ``scml.oneshot.rl.single_price.context_world_params``: the rule and extra parameters of a context's worlds.
+* Contexts, codecs and the fast simulator follow the same order: ``context_price_band``, ``is_single_price_context``,
+  ``context_quantity_multiplier``, ``context_negotiation_initiator`` and ``FastMarket.from_context`` read the
+  context's ``world_params`` first, then the world type's ``world_rules``. ``make_selfplay_env`` / ``selfplay_codec``
+  / ``rl_competitor`` warn for ``world_params`` that replace a world rule (they raised ``ValueError`` before) and
+  build the codec for the passed values.
+* ``GeneralStdContext`` fields that are world parameters (e.g. ``price_range_fraction``) are not passed to the world
+  while they keep their default value and the world type's ``world_rules`` set them.
 
 **SCML 2027 Std rules: prices, factory profiles and world size**
 
