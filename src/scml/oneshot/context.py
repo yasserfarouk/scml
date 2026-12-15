@@ -329,6 +329,24 @@ def _apply_year_non_competitors(context: "BaseContext") -> None:
         object.__setattr__(context, "non_competitors", tuple(DefaultAgentsStd2027))
 
 
+def _year_world_type(context: "BaseContext", year_type: type[SCMLBaseWorld]) -> type[SCMLBaseWorld]:
+    """The world type of a year context: `year_type`, or a rule variant of it passed explicitly as ``world_type``.
+
+    A passed world type is kept if it is a subclass of `year_type` with the same year rules (`rule_group`), e.g. a
+    type made by `scml.oneshot.world.make_candidate_world` from the year's world type. ``attrs.evolve`` passes every
+    field, so copies keep it too."""
+    passed = context.world_type
+    if (
+        "world_type" in _explicit_fields(context)
+        and isinstance(passed, type)
+        and passed is not year_type
+        and issubclass(passed, year_type)
+        and rule_group(passed) == rule_group(year_type)
+    ):
+        return passed
+    return year_type
+
+
 def _apply_year_generate_defaults(context: "BaseContext") -> None:
     """Replaces the fields a year-specific context left at their (2024) defaults by the year's generation rules.
 
@@ -2288,11 +2306,7 @@ class ANACContext(GeneralContext):
     year: int = 2024
 
     def __attrs_post_init__(self):
-        object.__setattr__(
-            self,
-            "world_type",
-            ONESHOT_YEAR_WORLDS[self.year],
-        )
+        object.__setattr__(self, "world_type", _year_world_type(self, ONESHOT_YEAR_WORLDS[self.year]))
         _apply_year_generate_defaults(self)
 
 
@@ -2306,7 +2320,7 @@ class LimitedPartnerNumbersOneShotContext(LimitedPartnerNumbersContext):
     """The world type of every year (std subclasses map years to std worlds)."""
 
     def __attrs_post_init__(self):
-        object.__setattr__(self, "world_type", type(self)._year_worlds[self.year])
+        object.__setattr__(self, "world_type", _year_world_type(self, type(self)._year_worlds[self.year]))
         # the year's sizes and partner ranges first, so that the checks of the base class see them
         _apply_year_generate_defaults(self)
         for strength, partners in ((self.buying_strength, self.n_suppliers), (self.selling_strength, self.n_consumers)):
@@ -2323,11 +2337,7 @@ class ANACOneShotContext(ANACContext):
     """Generates a oneshot world with no constraints except compatibility with a specific ANAC competition year."""
 
     def __attrs_post_init__(self):
-        object.__setattr__(
-            self,
-            "world_type",
-            ONESHOT_YEAR_WORLDS[self.year],
-        )
+        object.__setattr__(self, "world_type", _year_world_type(self, ONESHOT_YEAR_WORLDS[self.year]))
         _apply_year_generate_defaults(self)
 
 
