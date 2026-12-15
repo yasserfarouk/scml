@@ -548,14 +548,16 @@ def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
         low, high = (min(n_processes), max(n_processes)) if isinstance(n_processes, (tuple, list)) else (n_processes, n_processes)
         if not low <= world.n_processes <= high:
             return False, f"{world.n_processes=} but the managers handle {n_processes} levels"
+    # the world's own structure: its info keeps the generator's arguments (e.g. a range of factories per level)
+    profiles = [world.agent_profiles[aid] for aid in world.non_system_agent_ids]
     n_lines = getattr(context, "n_lines", None)
-    info = world.info or {}
-    if n_lines is not None and "n_lines" in info and _max(info["n_lines"]) > _max(n_lines):
-        return False, f"world has {info['n_lines']} lines but the managers handle {n_lines}"
+    world_lines = max((int(p.n_lines) for p in profiles), default=0)
+    if n_lines is not None and world_lines > _max(n_lines):
+        return False, f"world has {world_lines} lines but the managers handle {n_lines}"
     per_level = getattr(context, "n_agents_per_process", None)
-    counts = info.get("n_agents_per_process", None)
-    if per_level is not None and counts is not None and max(counts) > _max(per_level):
-        return False, f"world has {list(counts)} factories per level but the managers handle at most {_max(per_level)}"
+    counts = np.bincount([int(p.level) for p in profiles]).tolist() if profiles else []
+    if per_level is not None and counts and max(counts) > _max(per_level):
+        return False, f"world has {counts} factories per level but the managers handle at most {_max(per_level)}"
     return True, ""
 
 

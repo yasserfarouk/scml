@@ -49,8 +49,11 @@ Unreleased
   (Std 2027 managers rejected 2-level worlds) and can be pickled (RL agents can run in worker processes).
   Generating self-play configs and running self-play worlds serially no longer leave the global generators (and
   negmas' global seed) changed (``scml.selfplay.preserved_random_state``).
-
 **Bug fixes**
+
+* RL deployment contexts check the world's own factories per level and production lines. They used to read
+  ``world.info``, which keeps the generator's arguments (e.g. the ``(4, 8)`` range of factories per level), so a
+  world with more partners than the managers handle was accepted.
 
 * A negotiation request rejected by the partner no longer crashes OneShot and Std worlds (2024+):
   ``SCMLBaseWorld._request_negotiation`` returns ``None`` (and the AWI's ``request_negotiation`` ``False``) when negmas
