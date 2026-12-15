@@ -185,6 +185,17 @@ replacement; they will be removed in a future version.
 * New ``context_negotiation_initiator`` (``scml.oneshot.rl.single_price``) and ``SUPPORTED_INITIATORS``
   (``scml.oneshot.rl.fastsim``).
 
+**Built-in OneShot agents: optional price negotiation** (``price_aware``, off by default)
+
+* ``SyncRandomOneShotAgent``, ``RandDistOneShotAgent`` and ``EqualDistOneShotAgent`` accept ``price_aware`` and
+  ``price_concession_exp``. With ``price_aware=True`` and more than one allowed price, the agent counter-offers at its
+  aspiration price (new method ``aspiration_price``: from its best price at the start of the negotiation to its worst
+  price at the end) instead of a random price, and accepts only offers at least as good as it. With a single price
+  nothing changes.
+* ``GreedyOneShotAgent`` (and ``GreedySyncAgent``) accept ``price_aware``: with ``True`` the prices it offers are
+  rounded in its favour (up when selling) instead of always down.
+* The default (``False``) keeps the previous behaviour exactly.
+
 **Bug fixes**
 
 * Year contexts (e.g. ``ANACOneShotContext(year=2027)``, ``make_marl_context(..., year=2027)``) keep the fields passed

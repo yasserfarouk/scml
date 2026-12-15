@@ -87,6 +87,13 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
         concession_exp: Controls how fast does the agent concedes on matching its needs exactly.
         mismatch_max: Maximum mismtach in quantity allowed between needs and accepted offers. If
                       a fraction, it is will be this fraction of the production capacity (n_lines).
+        price_aware: If `True`, the agent also negotiates on price whenever more than one price is
+                     allowed: it counter-offers at its current aspiration price (see
+                     `aspiration_price`) instead of a random price and accepts only offers with a price
+                     at least as good as it. If `False` (default), only quantities matter.
+        price_concession_exp: Controls how fast the aspiration price goes from the agent's best price
+                              (start of the negotiation) to its worst price (end of the negotiation):
+                              1 is linear, larger values concede later, smaller values earlier.
     """
 
     def __init__(
@@ -98,8 +105,12 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
         overordering_exp: float = 0.4,
         mismatch_exp: float = 4.0,
         mismatch_max: float = 0.3,
+        price_aware: bool = False,
+        price_concession_exp: float = 1.0,
         **kwargs,
     ):
+        self.price_aware = price_aware
+        self.price_concession_exp = price_concession_exp
         self.equal_distribution = equal
         self.overordering_max = overordering_max
         self.overordering_min = overordering_min
@@ -159,16 +170,18 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
         future_partners = [k for k, v in offers.items() if v[TIME] != self.awi.current_step]
         offers = {k: v for k, v in offers.items() if v[TIME] == self.awi.current_step}
         # process for sales and supplies independently
-        for needs, all_partners, issues in [
+        for needs, all_partners, issues, selling in [
             (
                 self.awi.needed_supplies,
                 self.awi.my_suppliers,
                 self.awi.current_input_issues,
+                False,
             ),
             (
                 self.awi.needed_sales,
                 self.awi.my_consumers,
                 self.awi.current_output_issues,
+                True,
             ),
         ]:
             # get a random price
@@ -180,9 +193,16 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
             # string hash, which changes between processes (PYTHONHASHSEED) and
             # makes runs irreproducible.
 
+            # the partners whose offers I may accept: all of them, or (price aware) those offering a price
+            # at least as good as my current aspiration price (which is also my counter-offer price)
+            candidates = partners
+            if self.price_aware:
+                price = self.aspiration_price(issues, selling, min(_.relative_time for _ in states.values()))
+                candidates = [_ for _ in partners if (offers[_][UNIT_PRICE] >= price if selling else offers[_][UNIT_PRICE] <= price)]
+
             # find the set of partners that gave me the best offer set
             # (i.e. total quantity nearest to my needs)
-            plist = list(powerset(partners))[::-1]
+            plist = list(powerset(candidates))[::-1]
             best_diff, best_indx = float("inf"), -1
             for i, partner_ids in enumerate(plist):
                 offered = sum(offers[p][QUANTITY] for p in partner_ids)
@@ -220,6 +240,19 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
                 }
             )
         return response
+
+    def aspiration_price(self, issues, selling: bool, t: float) -> int:
+        """
+        The price the agent asks for at relative time `t` (0: start, 1: end of the negotiation).
+
+        Remarks:
+            - Goes from the agent's best price (highest when selling, lowest when buying) at `t = 0` to its
+              worst price at `t = 1`, following ``t ** price_concession_exp``.
+            - With a single allowed price, this is that price.
+        """
+        lo, hi = issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value
+        conceded = round((hi - lo) * min(1.0, max(0.0, t)) ** self.price_concession_exp)
+        return hi - conceded if selling else lo + conceded
 
     def _allowed_mismatch(self, r: float):
         mn, mx = 0, self.mismatch_max

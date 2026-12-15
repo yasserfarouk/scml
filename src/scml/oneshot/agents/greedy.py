@@ -33,6 +33,9 @@ class GreedyOneShotAgent(OneShotAgent):
                          prices I got so far from a given opponent so far
         range_slack: Always consider prices above (1-`range_slack`) of the best
                      possible prices *good enough*.
+        price_aware: If `True`, the prices the agent offers are rounded in its favour (up when
+                     selling, down when buying). If `False` (default), they are always rounded down,
+                     which makes a seller give up its best price from the second round.
     Remarks:
         - A `concession_exponent` greater than one makes the agent concede
           super linearly and vice versa
@@ -48,9 +51,11 @@ class GreedyOneShotAgent(OneShotAgent):
         opp_price_slack=None,
         opp_acc_price_slack=None,
         range_slack=None,
+        price_aware: bool = False,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
+        self.price_aware = price_aware
         if concession_exponent is None:
             concession_exponent = 0.2 + random.random() * 0.8
         if step_price_slack is None:
@@ -193,7 +198,7 @@ class GreedyOneShotAgent(OneShotAgent):
         th = self._th(state.step, nmi.n_steps)
         # offer a price that is around th of your best possible price
         if self._is_selling(nmi):
-            return int(mn + th * (mx - mn))
+            return math.ceil(mn + th * (mx - mn)) if self.price_aware else int(mn + th * (mx - mn))
         else:
             return int(mx - th * (mx - mn))
 
