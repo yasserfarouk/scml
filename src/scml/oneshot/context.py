@@ -1,4 +1,5 @@
 import contextvars
+import copy
 import random
 import warnings
 from abc import ABC, abstractmethod
@@ -2625,6 +2626,12 @@ class BilateralContext(BaseContext):
         non_competitor_params: Constructor parameters of each type in `non_competitors` (optional).
         n_steps: Days per world (an int or a range). ``None``: the default of the year's ``generate``.
         generate_kwargs: Other parameters passed to the world type's ``generate`` (e.g. ``n_lines``).
+        repeat_world: Generate ONE config (at the first call of `make_config`) and give every world a copy of it: the
+                      same agents, profiles, exogenous contracts and side of the placeholder in every world. Only what
+                      the world itself draws when created (the per-day penalties, unless their deviations are zero) and
+                      what agents draw while running can differ.
+        world_seed: Seed of the generated configs (the global random state is restored afterwards). With
+                    `repeat_world`, pass it to get the same world in every process (e.g. vector environments).
         world_params: Parameters passed to the world's constructor.
         world_type: A rule variant of the year's world type (see `scml.oneshot.world.make_candidate_world`).
         placeholder_types: The types of the controlled factories (default: `Placeholder`, one per placeholder).
@@ -2641,6 +2648,9 @@ class BilateralContext(BaseContext):
     non_competitor_params: tuple[dict[str, Any], ...] | None = None
     n_steps: int | tuple[int, int] | None = None
     generate_kwargs: dict[str, Any] = field(factory=dict)
+    repeat_world: bool = False
+    world_seed: int | None = None
+    _repeated_config: dict[str, Any] | None = field(init=False, default=None, eq=False, repr=False)
     _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = ONESHOT_YEAR_WORLDS
     _oneshot: ClassVar[bool] = True
     codec_from_context: ClassVar[bool] = True
@@ -2733,6 +2743,24 @@ class BilateralContext(BaseContext):
 
     def make_config(self) -> dict[str, Any]:
         """A config with one supplier and one consumer, the placeholders on their sides and partners from `non_competitors`."""
+        if self.repeat_world and self._repeated_config is not None:
+            config = copy.deepcopy(self._repeated_config)
+        elif self.world_seed is None:
+            config = self._make_config()
+        else:
+            from scml.selfplay import preserved_random_state
+
+            with preserved_random_state():
+                random.seed(self.world_seed)
+                np.random.seed(self.world_seed % (2**32))
+                config = self._make_config()
+        if self.repeat_world and self._repeated_config is None:
+            object.__setattr__(self, "_repeated_config", copy.deepcopy(config))
+        if self.name:
+            config["name"] = unique_name(self.name, add_time=False, rand_digits=4, sep=".")
+        return config
+
+    def _make_config(self) -> dict[str, Any]:
         levels = self.placeholder_levels if self.placeholder_levels is not None else (random.randint(0, 1),)
         types: list[Any] = [None, None]
         params: list[dict[str, Any]] = [{}, {}]
@@ -2752,8 +2780,6 @@ class BilateralContext(BaseContext):
             kwargs["n_steps"] = self.n_steps
         config = self.world_type.generate(types, agent_params=params, agent_processes=[0, 1], **kwargs)
         config.setdefault("info", {})["placeholder_indices"] = [int(_) for _ in levels]
-        if self.name:
-            config["name"] = unique_name(self.name, add_time=False, rand_digits=4, sep=".")
         return config
 
     def is_valid_world(  # type: ignore

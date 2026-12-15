@@ -231,3 +231,30 @@ def test_context_errors():
     with pytest.raises(ValueError):
         BilateralContext(non_competitors=(GreedyOneShotAgent,), non_competitor_params=({}, {}))
     assert BilateralContext(side="both", placeholder_types=(Placeholder,)).placeholder_types == (Placeholder, Placeholder)
+
+
+def test_repeat_world_reuses_one_config():
+    zero_noise = {"shortfall_penalty_dev": 0, "disposal_cost_dev": 0, "storage_cost_dev": 0}
+    context = BilateralContext(
+        side="either", non_competitors=(GreedyOneShotAgent,), n_steps=6, repeat_world=True, generate_kwargs=zero_noise
+    )
+    configs = [context.make_config() for _ in range(3)]
+    assert configs[0] is not configs[1]
+    for c in configs[1:]:
+        assert c["agent_types"] == configs[0]["agent_types"]
+        assert c["profiles"] == configs[0]["profiles"]
+        assert c["exogenous_contracts"] == configs[0]["exogenous_contracts"]
+        assert c["info"]["placeholder_indices"] == configs[0]["info"]["placeholder_indices"]
+    scores = []
+    for _ in range(2):
+        world, _ = context.generate()
+        world.run()
+        scores.append(world.scores())
+    assert scores[0] == scores[1]
+    # the same world in every copy (e.g. other processes) needs a seed
+    a = BilateralContext(repeat_world=True, world_seed=3).make_config()
+    b = pickle.loads(pickle.dumps(BilateralContext(repeat_world=True, world_seed=3))).make_config()
+    assert a["agent_types"] == b["agent_types"] and a["profiles"] == b["profiles"]
+    # without repeat_world, every world is new
+    fresh = BilateralContext(side="supplier", n_steps=6)
+    assert len({tuple(p.cost for p in fresh.make_config()["profiles"]) for _ in range(10)}) > 1
