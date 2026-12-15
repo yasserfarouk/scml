@@ -592,6 +592,19 @@ def _warn_grouping(n_partners: int, n_slots: int) -> None:
     )
 
 
+def _position_valid(context: BaseContext, world: Any, agent_ids: Sequence[str] | None) -> tuple[bool, str]:
+    """Whether the given agents are at the level a context with a fixed ``level`` (e.g. `SupplierContext`,
+    `ConsumerContext`) trains for (``-1``: the last level). Contexts without one accept any position."""
+    level = getattr(context, "level", None)
+    if level is None or not agent_ids:
+        return True, ""
+    expected = world.n_processes - 1 if level < 0 else level
+    for aid in agent_ids:
+        if int(world.agent_profiles[aid].level) != expected:
+            return False, f"{aid} is on level {world.agent_profiles[aid].level} but the codec's context trains level {expected}"
+    return True, ""
+
+
 def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
     """Whether the world follows the rules of the context's worlds (a 2024 context rejects 2027 worlds)."""
     expected = getattr(context, "world_type", None)
@@ -608,8 +621,10 @@ def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
 
 
 def _is_valid_world_for_deployment(self, world, raise_on_failure=False, warn_on_failure=False, types=None, **kwargs) -> bool:
-    _ = types, kwargs  # any agent types; the structure checked is the same for every agent (e.g. ``agent_ids``)
+    _ = types  # any agent types
     ok, reason = _structurally_valid(self, world)
+    if ok:
+        ok, reason = _position_valid(self, world, kwargs.get("agent_ids"))
     if not ok and raise_on_failure:
         raise AssertionError(reason)
     if not ok and warn_on_failure:
@@ -686,6 +701,8 @@ def rl_agent_params(
     context: BaseContext | None = None,
     deterministic: bool = True,
     fallback_type: type[OneShotAgent] | None = None,
+    observation_encoder_params: dict[str, Any] | None = None,
+    action_decoder_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Parameters of a `OneShotRLAgent` running a trained model in ONE factory of any (competition) world.
@@ -701,6 +718,9 @@ def rl_agent_params(
         deterministic: Use the deterministic action of stable-baselines3 models.
         fallback_type: The agent used in worlds the codec does not support (``None``: the default of
                        `OneShotRLAgent`).
+        observation_encoder_params: Parameters of the default observation encoder, as given to the training
+                                    environment (e.g. ``{"continuous": True}``).
+        action_decoder_params: Parameters of the default action decoder, as given to the training environment.
 
     Returns:
         ``dict(models=..., observation_encoders=..., action_decoders=...)`` for ``OneShotRLAgent(**params)``.
@@ -709,7 +729,7 @@ def rl_agent_params(
     if context is None:
         context = ANACOneShotContext(year=2027)
     deploy = deployment_context(context)
-    obs_encoder, action_decoder = _default_codec(deploy, {}, {})
+    obs_encoder, action_decoder = _default_codec(deploy, dict(observation_encoder_params or {}), dict(action_decoder_params or {}))
     params: dict[str, Any] = {"models": [policy], "observation_encoders": [obs_encoder], "action_decoders": [action_decoder]}
     if fallback_type is not None:
         params["fallback_type"] = fallback_type
