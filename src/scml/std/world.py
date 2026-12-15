@@ -210,8 +210,8 @@ class SCML2026StdWorld(SCML2025StdWorld):
 SCML2027_STD_WORLD_RULES: dict[str, Any] = {
     # the unit-price range is fixed around the catalog price (2024: around the trading price, which ratcheted down)
     "price_range_anchor": "catalog",
-    # +-25% around the catalog price: about 12 negotiable prices instead of about 5
-    "price_range_fraction": 0.25,
+    # unit prices within +-15% of the catalog price
+    "price_range_fraction": 0.15,
     # a middle-level factory pays 0.2 x its output's catalog price per idle line per day (never trading must not pay)
     "idle_line_cost_fraction": 0.2,
     # scores use the world's private copy of each agent's utility function
@@ -224,12 +224,20 @@ SCML2027_STD_WORLD_RULES: dict[str, Any] = {
 SCML2027_STD_GENERATE_RULES: dict[str, Any] = {
     # no factory gets more exogenous supply or demand in a day than it has production lines
     "cap_exogenous_quantities": True,
+    # production cost per factory drawn from this range (scaled by the level as in 2024; 2024: (1, 4))
+    "production_costs": (2, 3),
+    # mean markup per level drawn from this range (2024: (0.1, 0.2))
+    "profit_means": (0.45, 0.55),
+    # std. dev. of the markup of every level (2024: 0.05)
+    "profit_stddevs": 0.02,
 }
-"""Defaults that `SCML2027StdWorld.generate` uses unless the caller passes the parameter."""
+"""Defaults that `SCML2027StdWorld.generate` uses unless the caller passes the parameter.
+
+A tuple (a, b) is a range drawn per factory (``production_costs``) or per level (``profit_means``)."""
 
 SCML2027_STD_TOURNAMENT_SIZE: dict[str, Any] = {
     "n_processes": (2, 4),
-    "n_agents_per_process": (4, 6),
+    "n_agents_per_process": (3, 5),
 }
 """Ranges (inclusive) of the number of levels and of factories per level of SCML 2027 Std tournament worlds: used by
 `scml.utils.anac2027_std`, the year-2027 Std contexts and Std self-play (see `scml.oneshot.context.year_world_size`).
