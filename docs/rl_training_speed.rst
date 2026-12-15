@@ -210,7 +210,7 @@ with the same codec and rewards either way:
 
 ``fast=True`` (or ``"fast"``) always uses the fast simulator and raises
 ``ValueError`` for contexts it does not support (std, years before 2027,
-partners without a fast port); ``fast=False`` (or ``"standard"``) runs real
+partners without a fast port, ``negotiation_initiator="random"``); ``fast=False`` (or ``"standard"``) runs real
 worlds; ``fast="auto"`` uses the fast simulator whenever it supports the
 context. Train with the fast simulator for speed and use the standard one for
 other years, the Std track, other partners, or to double-check a policy in
@@ -221,7 +221,12 @@ The simulator is validated against real worlds (``tests/rl/test_fastsim.py``):
 - **replay parity:** a deployed agent's calls, observations, decoded actions,
   every agent's daily profits and the trading prices are identical when the
   same market is replayed with the same moves. This also holds with 2-3
-  deployed agents in one world, including agents negotiating with each other;
+  deployed agents in one world, including agents negotiating with each other,
+  with sellers making the first offers (``negotiation_initiator="seller"``)
+  and in worlds where most agents go bankrupt;
+- **training markets:** a market generated from a context for training is the
+  world the context builds from the same seed (static data, daily penalties,
+  partner types and parameters);
 - **partner parity:** the fast ports of ``GreedyOneShotAgent``,
   ``RandDistOneShotAgent`` and ``EqualDistOneShotAgent`` take the same
   decisions as the real agents, from the same state and random state;
@@ -231,11 +236,15 @@ The simulator is validated against real worlds (``tests/rl/test_fastsim.py``):
 What it does not do:
 
 - It supports only the default partner types of the OneShot contexts, two
-  production levels, perishable goods and same-day negotiations. Other
-  settings raise ``ValueError``.
+  production levels, perishable goods, same-day negotiations and buyers or
+  sellers making the first offers (not ``negotiation_initiator="random"``).
+  Other settings raise ``ValueError``.
 - Episodes generated from a seed differ from the real world's episodes for the
   same seed, because random numbers are drawn in a different order. The
   distributions are the same.
+- When an agent cannot pay for all of a day's inputs and several of them have
+  the same price, its profit depends on the order of those contracts, which
+  can differ from the real world's (this only happens close to bankruptcy).
 - The relative times in observations are step-based. In real worlds with
   finite time limits, negmas also mixes in wall-clock time.
 

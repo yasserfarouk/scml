@@ -27,7 +27,11 @@ if TYPE_CHECKING:
     from scml.oneshot.context import BaseContext
     from scml.oneshot.world import SCML2024OneShotWorld
 
-__all__ = ["FastMarket", "day_utility", "world_parameters"]
+__all__ = ["FastMarket", "day_utility", "world_parameters", "SUPPORTED_INITIATORS"]
+
+NEGOTIATION_INITIATOR_PARAM = "negotiation_initiator"
+SUPPORTED_INITIATORS = ("buyer", "seller")
+"""Values of the world parameter ``negotiation_initiator`` that the fast simulator supports."""
 
 
 def world_parameters(world_type: type, *dicts: dict[str, Any]) -> dict[str, Any]:
@@ -142,6 +146,8 @@ class FastMarket:
           only), in the order of the context's placeholders; `rl_index` is the first one (None if there is none).
         - `price_band` is the price band ``b`` (world parameter ``price_band``): the price issue of a
           day is ``(max(1, v - b), v + b)`` around the single price ``v`` (`price_ranges`). ``b = 0``: single price.
+        - `negotiation_initiator` is the side that moves first in every negotiation (world parameter
+          ``negotiation_initiator``): ``"buyer"`` or ``"seller"`` (``"random"`` is not supported).
     """
 
     ruleset: str
@@ -176,6 +182,7 @@ class FastMarket:
     rl_indices: tuple[int, ...] = ()
     params: dict[str, Any] = field(factory=dict)
     price_band: int = 0
+    negotiation_initiator: str = "buyer"
 
     @property
     def rl_index(self) -> int | None:
@@ -211,6 +218,14 @@ class FastMarket:
     # ------------------------------------------------------------------ construction
 
     @classmethod
+    def _check_initiator(cls, params: dict[str, Any]) -> None:
+        initiator = params.get(NEGOTIATION_INITIATOR_PARAM, "buyer")
+        if initiator not in SUPPORTED_INITIATORS:
+            raise ValueError(
+                f"The fast simulator supports negotiation_initiator {SUPPORTED_INITIATORS} only (got {initiator!r}): use the standard simulator"
+            )
+
+    @classmethod
     def _check(cls, params: dict[str, Any]) -> None:
         if not params.get("perishable", True):
             raise ValueError("The fast simulator supports perishable (OneShot) worlds only")
@@ -219,6 +234,7 @@ class FastMarket:
         if params.get("price_multiplier", 0) or params.get("price_range_fraction", 0):
             # the price issue is replaced by a single price (or the band around it) anyway; nothing to check
             pass
+        cls._check_initiator(params)
         if int(params.get(PRICE_BAND_PARAM, 0) or 0) < 0:
             raise ValueError(f"The price band must not be negative (got {params.get(PRICE_BAND_PARAM)})")
 
@@ -312,6 +328,8 @@ class FastMarket:
         params["initial_balance"] = [world.initial_balances[aid] for aid in agent_ids]
         params["catalog_prices"] = np.asarray(world.catalog_prices)
         params[PRICE_BAND_PARAM] = int(getattr(world, PRICE_BAND_PARAM, 0) or 0)
+        params[NEGOTIATION_INITIATOR_PARAM] = getattr(world, NEGOTIATION_INITIATOR_PARAM, "buyer")
+        cls._check_initiator(params)
         types = [type(world.agents[aid]._obj) if aid not in rl_ids else None for aid in agent_ids]  # type: ignore[attr-defined]
         rl_indices = tuple(agent_ids.index(a) for a in rl_ids)
         index = {aid: i for i, aid in enumerate(agent_ids)}
@@ -425,6 +443,7 @@ class FastMarket:
             rl_indices=tuple(rl_indices),
             params=params,
             price_band=int(params.get(PRICE_BAND_PARAM, 0) or 0),
+            negotiation_initiator=str(params.get(NEGOTIATION_INITIATOR_PARAM, "buyer")),
         )
 
     def penalty_scales(self, i: int, trading_prices: np.ndarray) -> tuple[float | None, float | None]:

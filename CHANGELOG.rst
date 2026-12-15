@@ -97,6 +97,15 @@ replacement; they will be removed in a future version.
   factories. ``check_context`` (default on) checks the codec against worlds sampled from the context.
   ``context_size`` gives the environment's size key.
 
+**Fast RL simulator: negotiation initiator**
+
+* The fast simulator (``FastSim``, ``FastOneShotEnv``, ``FastOneShotMAEnv``) follows the world parameter
+  ``negotiation_initiator``: with ``"seller"`` the sellers make the first offers. It used to simulate every world
+  with the buyers first. ``"random"`` is not supported: ``FastMarket`` raises ``ValueError`` and
+  ``fast_simulator_unsupported`` reports it, so ``fast="auto"`` uses the standard simulator.
+* New ``context_negotiation_initiator`` (``scml.oneshot.rl.single_price``) and ``SUPPORTED_INITIATORS``
+  (``scml.oneshot.rl.fastsim``).
+
 **Bug fixes**
 
 * RL deployment contexts check the world's own factories per level and production lines. They used to read

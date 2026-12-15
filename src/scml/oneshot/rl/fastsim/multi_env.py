@@ -4,7 +4,8 @@ OneShot world, backed by `FastSim`.
 
 It mirrors `OneShotMAEnv` (agent keys ``agent_0, agent_1, ...`` in the order of the context's placeholders, dicts of
 observations, rewards, terminations, truncations and infos, inactive agents) with the fast simulator's schedule: one
-environment step is one half-round of negotiation (all buyers move, then all sellers), and the agents acting in it
+environment step is one half-round of negotiation (all buyers move, then all sellers; the reverse when the sellers
+initiate negotiations), and the agents acting in it
 are those that a deployed `OneShotRLAgent` would be called for at that point of a competition world.
 """
 
@@ -67,7 +68,7 @@ class FastOneShotMAEnv:
         - An agent that does not act in a step is *inactive*: its action (if given) is ignored, it receives its last
           observation again and ``infos[agent]["active"]`` is `False`. Actions must be given for all active agents.
         - Differences from `OneShotMAEnv` (to match deployed agents): buyers and sellers act in alternate steps
-          (a seller sees the offers buyers made in the same round), offers are already visible when partners move
+          (the side responding sees the offers the initiating side made in the same round), offers are already visible when partners move
           first, the last day is played and the offer histories start empty.
         - All agents terminate together at the end of the simulation; `truncations` are always `False`.
     """

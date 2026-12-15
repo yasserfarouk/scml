@@ -479,7 +479,8 @@ def fast_simulator_unsupported(context: BaseContext) -> str | None:
 
     Remarks:
         The fast simulator supports single-price (SCML 2027) or price-band OneShot contexts whose non-controlled agents
-        (``non_competitors``) all have a fast port (`scml.oneshot.rl.fastsim.FAST_PARTNERS`).
+        (``non_competitors``) all have a fast port (`scml.oneshot.rl.fastsim.FAST_PARTNERS`) and whose
+        ``negotiation_initiator`` is ``"buyer"`` or ``"seller"`` (`scml.oneshot.rl.fastsim.SUPPORTED_INITIATORS`).
     """
     from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context
 
@@ -487,6 +488,12 @@ def fast_simulator_unsupported(context: BaseContext) -> str | None:
         return "the fast simulator does not support standard-track (std) worlds"
     if not (is_single_price_context(context) or is_price_band_context(context)):
         return "the fast simulator supports single-price (2027) or price-band OneShot contexts only"
+    from scml.oneshot.rl.fastsim.market import SUPPORTED_INITIATORS
+    from scml.oneshot.rl.single_price import context_negotiation_initiator
+
+    initiator = context_negotiation_initiator(context)
+    if initiator not in SUPPORTED_INITIATORS:
+        return f"the fast simulator supports negotiation_initiator {SUPPORTED_INITIATORS} only (got {initiator!r})"
     partners = getattr(context, "non_competitors", None)
     if partners:
         from negmas.helpers import get_class

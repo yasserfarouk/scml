@@ -30,6 +30,7 @@ __all__ = [
     "band_price_range",
     "price_band_n_prices",
     "context_price_band",
+    "context_negotiation_initiator",
     "world_price_band",
     "is_price_band_context",
     "is_price_band_world",
@@ -79,6 +80,19 @@ def context_price_band(context: BaseContext) -> int:
     if PRICE_BAND_PARAM in rules:
         return int(rules[PRICE_BAND_PARAM] or 0)
     return int((getattr(context, "world_params", None) or {}).get(PRICE_BAND_PARAM, 0) or 0)
+
+
+def context_negotiation_initiator(context: BaseContext) -> str:
+    """
+    The ``negotiation_initiator`` of the worlds of `context` (``"buyer"`` if not given).
+
+    Remarks:
+        - As in the world, the world type's ``world_rules`` (if it has any) win over the context's ``world_params``.
+    """
+    rules = getattr(getattr(context, "world_type", None), "world_rules", None) or {}
+    if "negotiation_initiator" in rules:
+        return str(rules["negotiation_initiator"])
+    return str((getattr(context, "world_params", None) or {}).get("negotiation_initiator", "buyer"))
 
 
 def context_quantity_multiplier(context: BaseContext) -> float:

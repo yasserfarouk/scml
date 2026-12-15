@@ -141,13 +141,20 @@ def _codec(price_band: int = 0, quantity_multiplier: float = 1.0):
     return default_single_price_codec(quantity_multiplier) if quantity_multiplier != 1.0 else default_single_price_codec()
 
 
-def _context(context_type, price_band: int = 0, quantity_multiplier: float = 1.0, **kwargs):
+def _context(context_type, price_band: int = 0, quantity_multiplier: float = 1.0, initiator: str = "buyer", **kwargs):
+    world_params = dict(kwargs.pop("world_params", None) or {})
     if quantity_multiplier != 1.0:
-        kwargs["world_params"] = {"quantity_multiplier": quantity_multiplier}
+        world_params["quantity_multiplier"] = quantity_multiplier
+    if initiator != "buyer":
+        world_params["negotiation_initiator"] = initiator
+    if world_params:
+        kwargs["world_params"] = world_params
     return band_context(context_type, price_band=price_band, **kwargs) if price_band else make_single_price_context(context_type, **kwargs)
 
 
-def _record(context_type, seed: int, n_steps: int, monkeypatch, price_band: int = 0, quantity_multiplier: float = 1.0):
+def _record(
+    context_type, seed: int, n_steps: int, monkeypatch, price_band: int = 0, quantity_multiplier: float = 1.0, initiator: str = "buyer"
+):
     random.seed(seed)
     np.random.seed(seed)
     mechanisms: list[SAOMechanism] = []
@@ -161,7 +168,7 @@ def _record(context_type, seed: int, n_steps: int, monkeypatch, price_band: int 
     _, am = _codec(price_band, quantity_multiplier)
     nvec = am().make_space().nvec
     log: list = []
-    context = _context(context_type, price_band, quantity_multiplier, n_steps=n_steps)
+    context = _context(context_type, price_band, quantity_multiplier, initiator, n_steps=n_steps)
     config = context.world_type.replace_agents(
         context.make_config(), context.placeholder_types, (_RecordingRLAgent,), ({"models": [_random_model(seed, nvec, log)]},)
     )
@@ -184,23 +191,25 @@ def _scripts(world, mechanisms: list[SAOMechanism]) -> dict[str, dict[tuple[int,
             continue
         day, buyer, seller = a["sim_step"], a["buyer"], a["seller"]
         owners = [n.owner.id if n.owner is not None else None for n in m.negotiators]
-        assert owners[0] == buyer, f"the buyer is expected to start: {owners=}, {buyer=}"
+        assert sorted(owners) == sorted((buyer, seller)), f"{owners=}, {buyer=}, {seller=}"
+        # the first negotiator (buyer or seller, depending on negotiation_initiator) makes the first offer
+        first, second = owners
         last = None
         for step, nid, offer in m.extended_trace:
-            side = "buyer" if m.negotiator_ids.index(nid) == 0 else "seller"
-            agent, partner = (buyer, seller) if side == "buyer" else (seller, buyer)
+            side = 0 if m.negotiator_ids.index(nid) == 0 else 1
+            agent, partner = (first, second) if side == 0 else (second, first)
             scripts[agent][(day, partner, step)] = ("offer", tuple(offer))
             last = (side, step)
         state = m.state
         if state.timedout and state.agreement is None:
             continue
         if last is None:
-            mover, r = "buyer", 0
-        elif last[0] == "buyer":
-            mover, r = "seller", last[1]
+            mover, r = 0, 0
+        elif last[0] == 0:
+            mover, r = 1, last[1]
         else:
-            mover, r = "buyer", last[1] + 1
-        agent, partner = (buyer, seller) if mover == "buyer" else (seller, buyer)
+            mover, r = 0, last[1] + 1
+        agent, partner = (first, second) if mover == 0 else (second, first)
         scripts[agent][(day, partner, r)] = ("accept", None) if state.agreement is not None else ("end", None)
     return scripts
 
@@ -419,10 +428,11 @@ _CHECKED = {RandDistOneShotAgent: _CheckedRandDist, EqualDistOneShotAgent: _Chec
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
 @pytest.mark.parametrize("price_band", [0, 1])
-def test_partner_parity(context_type, seed, price_band):
+@pytest.mark.parametrize("initiator", ["buyer", "seller"])
+def test_partner_parity(context_type, seed, price_band, initiator):
     random.seed(seed)
     np.random.seed(seed)
-    context = _context(context_type, price_band, n_steps=20 if not price_band else 10)
+    context = _context(context_type, price_band, initiator=initiator, n_steps=20 if not price_band else 10)
     config = context.make_config()
     placeholders = tuple(context.placeholder_types)
     for p in config["agent_params"]:
@@ -765,3 +775,58 @@ def test_ma_env_matches_one_shot_ma_env_agent_mapping():
         np.random.seed(seed)
         market = FastMarket.from_context(context)
         assert [int(market.levels[i]) for i in market.rl_indices] == [1, 0]
+
+
+# ---------------------------------------------------------------------------------------------- negotiation initiator
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("price_band", [0, 1])
+def test_replay_parity_seller_initiator(context_type, seed, price_band, monkeypatch):
+    """Sellers make the first offers (``negotiation_initiator="seller"``): the fast simulator replays the world exactly."""
+    world, agent, log, mechanisms = _record(context_type, seed, 10, monkeypatch, price_band=price_band, initiator="seller")
+    assert world.negotiation_initiator == "seller"
+    sim, market = _replay(world, agent, log, mechanisms, price_band=price_band)
+    assert market.negotiation_initiator == "seller"
+    for i, aid in enumerate(market.agent_ids):
+        assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
+    assert np.allclose(sim.trading_prices, world.trading_prices)
+    assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_replay_parity_seller_initiator_several_controlled_agents(seed, monkeypatch):
+    from scml.oneshot.agents import Placeholder
+
+    context = make_single_price_context(
+        ANACOneShotContext, n_steps=10, placeholder_types=(Placeholder,) * 3, world_params={"negotiation_initiator": "seller"}
+    )
+    world, agents, mechanisms = _record_many(3, seed, monkeypatch, context=context)
+    assert world.negotiation_initiator == "seller"
+    _check_replay_parity(world, agents, mechanisms)
+
+
+def test_random_initiator_is_rejected():
+    """The fast simulator does not simulate ``negotiation_initiator="random"``: it refuses it and "auto" falls back."""
+    from scml.oneshot.rl.env import fast_simulator_unsupported, use_fast_simulator
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+
+    for initiator, supported in (("buyer", True), ("seller", True), ("random", False)):
+        context = _context(ANACOneShotContext, initiator=initiator, n_steps=5)
+        reason = fast_simulator_unsupported(context)
+        assert (reason is None) == supported, reason
+        assert use_fast_simulator(context, "auto") == supported
+        if supported:
+            assert FastMarket.from_context(context).negotiation_initiator == initiator
+            continue
+        assert "negotiation_initiator" in reason
+        with pytest.raises(ValueError, match="negotiation_initiator"):
+            use_fast_simulator(context, True)
+        with pytest.raises(ValueError, match="negotiation_initiator"):
+            FastMarket.from_context(context)
+        with pytest.raises(ValueError, match="negotiation_initiator"):
+            FastOneShotEnv(context=context).reset(seed=0)
+        world = context.world_type(**(context.world_params | context.make_config()))
+        with pytest.raises(ValueError, match="negotiation_initiator"):
+            FastMarket.from_world(world)

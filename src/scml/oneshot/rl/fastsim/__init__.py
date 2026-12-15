@@ -8,7 +8,7 @@ from .awi import FastAWI
 from .engine import FastSim
 from .env import FastOneShotEnv
 from .multi_env import FastOneShotMAEnv
-from .market import FastMarket, day_utility
+from .market import SUPPORTED_INITIATORS, FastMarket, day_utility
 from .partners import FAST_PARTNERS, FastGreedy, FastPartner, FastSyncRandom, make_fast_partner
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "FastOneShotEnv",
     "FastOneShotMAEnv",
     "FastMarket",
+    "SUPPORTED_INITIATORS",
     "day_utility",
     "FAST_PARTNERS",
     "FastGreedy",

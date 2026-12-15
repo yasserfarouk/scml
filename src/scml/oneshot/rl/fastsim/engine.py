@@ -11,7 +11,8 @@ It keeps only the game rules and replaces negmas' worlds and mechanisms by plain
   ``end_on_no_response``) produces with synchronous OneShot agents, as a deployed `OneShotRLAgent`
   experiences it in a competition world: in each round ``r`` (``0 .. neg_n_steps - 1``) every buyer moves
   first on all its running negotiations (round 0: first proposals), then every seller responds to the
-  buyers' offers of that round. A move is accept (agreement), end, or a counter offer; a missing,
+  buyers' offers of that round. With ``negotiation_initiator = "seller"`` the sellers move first and the buyers
+  respond (``"random"`` is not supported: `FastMarket` rejects it). A move is accept (agreement), end, or a counter offer; a missing,
   ``None`` or invalid counter offer (wrong quantity range, day or price) ends the negotiation, as
   ``check_offers`` and ``end_on_no_response`` do. Negotiations still running after the last round time out.
 - **Agents** are the RL agent (its moves come from `act`) and fast partner ports (see `partners`).
@@ -392,12 +393,15 @@ class FastSim:
         while self.day < m.n_steps:
             self._begin_day()
             running = self._running
+            first_movers, responders = (
+                (self._buyers, self._sellers) if m.negotiation_initiator == "buyer" else (self._sellers, self._buyers)
+            )
             for r in range(m.neg_n_steps):
                 if not any(running):
                     break
                 self.round = r
-                yield from self._phase(self._buyers, first=r == 0)
-                yield from self._phase(self._sellers, first=False)
+                yield from self._phase(first_movers, first=r == 0)
+                yield from self._phase(responders, first=False)
             self.round = m.neg_n_steps - 1
             for k in range(len(self._running)):
                 self._running[k] = False
