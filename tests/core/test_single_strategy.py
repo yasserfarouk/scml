@@ -251,19 +251,19 @@ def test_seeded_runs_are_reproducible(world_type, mode, restore_global_seed):
 def test_all_factories_context_in_marl_env(oneshot):
     """Every factory is a learning agent of a multi-agent environment."""
     if oneshot:
-        from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager
+        from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder
         from scml.oneshot.rl import OneShotMAEnv as Env
 
         world_type = SCML2024OneShotWorld
     else:
-        from scml.std.rl import FlexibleActionManager, FlexibleObservationManager
+        from scml.std.rl import FlexibleActionDecoder, FlexibleObservationEncoder
         from scml.std.rl import StdMAEnv as Env
 
         world_type = SCML2024StdWorld
     context = AllFactoriesContext(world_type=world_type, agents_per_level=(2, 2), generate_kwargs={"n_steps": 2})
     env = Env(
-        action_managers=FlexibleActionManager(context),
-        observation_managers=FlexibleObservationManager(context),
+        action_decoders=FlexibleActionDecoder(context),
+        observation_encoders=FlexibleObservationEncoder(context),
         context=context,
     )
     assert len(env.possible_agents) == 4

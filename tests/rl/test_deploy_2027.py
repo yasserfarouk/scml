@@ -1,4 +1,4 @@
-"""A deployed `OneShotRLAgent` with the default single-price managers runs its model in real SCML 2027 worlds."""
+"""A deployed `OneShotRLAgent` with the default single-price codec runs its model in real SCML 2027 worlds."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from scml.common import isinfloat
 from scml.oneshot.agents import GreedyOneShotAgent, RandDistOneShotAgent
 from scml.oneshot.context import ANACOneShotContext, ConsumerContext, SupplierContext
 from scml.oneshot.rl.agent import OneShotRLAgent
-from scml.oneshot.rl.price_free import default_single_price_managers
+from scml.oneshot.rl.price_free import default_single_price_codec
 from scml.oneshot.world import (
     SCML2027_ONESHOT_GENERATE_RULES,
     SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS,
@@ -30,7 +30,7 @@ def _key(agent) -> tuple[str, str]:
 
 
 class BareRecordingRLAgent(OneShotRLAgent):
-    """A bare `OneShotRLAgent` (no managers given: the single-price defaults are used) with a recording zero policy."""
+    """A bare `OneShotRLAgent` (no codec given: the single-price defaults are used) with a recording zero policy."""
 
     def __init__(self, *args, **kwargs):
         kwargs["models"] = [self._policy]
@@ -38,7 +38,7 @@ class BareRecordingRLAgent(OneShotRLAgent):
 
     def _policy(self, obs):
         RECORD[_key(self)][0] += 1
-        return np.zeros(self._action_managers[self._valid_index].make_space().shape, dtype=int)
+        return np.zeros(self._action_decoders[self._valid_index].make_space().shape, dtype=int)
 
     def init(self):
         super().init()
@@ -46,14 +46,14 @@ class BareRecordingRLAgent(OneShotRLAgent):
 
 
 class Recording2027RLAgent(OneShotRLAgent):
-    """`OneShotRLAgent` with the default single-price managers and a recording zero policy."""
+    """`OneShotRLAgent` with the default single-price codec and a recording zero policy."""
 
     def __init__(self, *args, **kwargs):
-        obs_factory, action_factory = default_single_price_managers()
+        obs_factory, action_factory = default_single_price_codec()
         self._am = action_factory()
         kwargs["models"] = [self._policy]
-        kwargs["observation_managers"] = [obs_factory()]
-        kwargs["action_managers"] = [self._am]
+        kwargs["observation_encoders"] = [obs_factory()]
+        kwargs["action_decoders"] = [self._am]
         super().__init__(*args, **kwargs)
 
     def _policy(self, obs):
@@ -92,7 +92,7 @@ def test_2027_context_accepts_the_worlds_of_the_2027_world_generator(seed):
 
 @pytest.mark.parametrize("atype", [Recording2027RLAgent, BareRecordingRLAgent])
 @pytest.mark.parametrize("n_steps", [10, 30])
-def test_default_single_price_managers_run_the_model_in_generated_2027_worlds(n_steps, atype):
+def test_default_single_price_codec_run_the_model_in_generated_2027_worlds(n_steps, atype):
     RECORD.clear()
     names = set()
     for seed in range(3):
@@ -111,7 +111,7 @@ def test_default_single_price_managers_run_the_model_in_generated_2027_worlds(n_
 
 
 @pytest.mark.parametrize("atype", [Recording2027RLAgent, BareRecordingRLAgent])
-def test_default_single_price_managers_run_the_model_in_an_anac2027_tournament(tmp_path, atype):
+def test_default_single_price_codec_run_the_model_in_an_anac2027_tournament(tmp_path, atype):
     RECORD.clear()
     results = anac2027_oneshot(
         competitors=[atype, GreedyOneShotAgent],

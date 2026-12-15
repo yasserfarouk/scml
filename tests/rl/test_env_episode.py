@@ -9,7 +9,7 @@ import pytest
 from gymnasium.utils.env_checker import check_env
 
 from scml.oneshot.context import FixedPartnerNumbersOneShotContext, SupplierContext
-from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv
+from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder, OneShotEnv
 
 
 @pytest.fixture(autouse=True)
@@ -21,7 +21,7 @@ def _quiet():
 
 def _env(context=None):
     context = context if context is not None else FixedPartnerNumbersOneShotContext(n_steps=5)
-    return OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context)
+    return OneShotEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context)
 
 
 def _run(env, seed, action_seed=0):
@@ -68,7 +68,7 @@ def test_the_last_day_is_negotiated_by_the_learner():
 def test_reset_clears_the_offer_history():
     env = _env()
     _run(env, seed=0)
-    om = env._obs_manager
+    om = env._obs_encoder
     assert any(om._previous_offers), "the episode should have left some history"
     n = len(om._previous_offers)
     first = env.reset(seed=1)[0]

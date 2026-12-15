@@ -13,7 +13,7 @@ from gymnasium.utils.env_checker import check_env
 
 from scml.oneshot.agents import GreedyOneShotAgent, Placeholder, RandomOneShotAgent
 from scml.oneshot.context import ANACOneShotContext
-from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv, OneShotMAEnv, OneShotRLAgent
+from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder, OneShotEnv, OneShotMAEnv, OneShotRLAgent
 from scml.oneshot.rl.marl import (
     SingleAgentView,
     as_pettingzoo,
@@ -27,11 +27,11 @@ from scml.oneshot.rl.marl import (
     train_shared_policy,
 )
 from scml.oneshot.rl.price_free import (
-    PriceFreeActionManager,
-    PriceFreeObservationManager,
-    default_single_price_managers,
-    make_action_manager,
-    make_observation_manager,
+    PriceFreeActionDecoder,
+    PriceFreeObservationEncoder,
+    default_single_price_codec,
+    make_action_decoder,
+    make_observation_encoder,
 )
 from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
 
@@ -61,11 +61,11 @@ def test_make_marl_env_defaults_to_2027_price_free_with_deployment_spaces():
     env = _short_env()
     assert is_single_price_context(env._context)
     assert env.possible_agents == ["agent_0", "agent_1", "agent_2"]
-    obs_default, act_default = default_single_price_managers()
+    obs_default, act_default = default_single_price_codec()
     for a in env.possible_agents:
-        assert isinstance(env.observation_manager(a), PriceFreeObservationManager)
-        assert isinstance(env.action_manager(a), PriceFreeActionManager)
-        # the defaults of a deployed OneShotRLAgent: a model trained here needs no managers to be deployed
+        assert isinstance(env.observation_encoder(a), PriceFreeObservationEncoder)
+        assert isinstance(env.action_decoder(a), PriceFreeActionDecoder)
+        # the defaults of a deployed OneShotRLAgent: a model trained here needs no codec to be deployed
         assert env.observation_space(a) == obs_default().make_space()
         assert env.action_space(a) == act_default().make_space()
 
@@ -73,13 +73,13 @@ def test_make_marl_env_defaults_to_2027_price_free_with_deployment_spaces():
 def test_make_marl_env_earlier_years_use_price_aware_managers():
     env = make_marl_env(n_agents=2, year=2024, n_steps=5)
     assert not is_single_price_context(env._context)
-    assert isinstance(env.observation_manager("agent_0"), FlexibleObservationManager)
-    assert not isinstance(env.observation_manager("agent_0"), PriceFreeObservationManager)
+    assert isinstance(env.observation_encoder("agent_0"), FlexibleObservationEncoder)
+    assert not isinstance(env.observation_encoder("agent_0"), PriceFreeObservationEncoder)
 
 
 def test_make_marl_env_accepts_any_managers_and_context():
     context = make_marl_context(2, n_steps=5)
-    env = make_marl_env(context, observation_manager=make_observation_manager, action_manager=make_action_manager(context))
+    env = make_marl_env(context, observation_encoder=make_observation_encoder, action_decoder=make_action_decoder(context))
     observations, _ = env.reset(seed=1)
     assert set(observations) == {"agent_0", "agent_1"}
     with pytest.raises(ValueError, match="cannot be used with an explicit context"):
@@ -176,15 +176,15 @@ def test_deployment_context_keeps_world_type_and_spaces_and_accepts_any_length(s
     context = make_single_price_context(ANACOneShotContext) if single_price else ANACOneShotContext()
     deploy = deployment_context(context)
     assert deploy.world_type is context.world_type
-    assert make_observation_manager(deploy).make_space() == make_observation_manager(context).make_space()
-    assert make_action_manager(deploy).make_space() == make_action_manager(context).make_space()
+    assert make_observation_encoder(deploy).make_space() == make_observation_encoder(context).make_space()
+    assert make_action_decoder(deploy).make_space() == make_action_decoder(context).make_space()
     # a short world with an agent type outside the built-ins is accepted (no fallback)
     world_context = make_single_price_context(ANACOneShotContext, n_steps=5) if single_price else ANACOneShotContext(n_steps=5)
-    policy = CountingPolicy(make_action_manager(deploy).make_space())
+    policy = CountingPolicy(make_action_decoder(deploy).make_space())
     params = {
         "models": [policy],
-        "observation_managers": [make_observation_manager(deploy)],
-        "action_managers": [make_action_manager(deploy)],
+        "observation_encoders": [make_observation_encoder(deploy)],
+        "action_decoders": [make_action_decoder(deploy)],
     }
     world, agents = world_context.generate(types=(OneShotRLAgent,), params=(params,))
     before = CountingPolicy.total_calls
@@ -194,13 +194,13 @@ def test_deployment_context_keeps_world_type_and_spaces_and_accepts_any_length(s
 
 
 def test_evaluate_single_factory_reports_fallbacks_and_handles_builtins():
-    # managers of a training context with a fixed number of days reject longer worlds: the agent falls back
+    # a codec of a training context with a fixed number of days reject longer worlds: the agent falls back
     training = make_single_price_context(ANACOneShotContext, n_steps=5)
-    policy = CountingPolicy(make_action_manager(training).make_space())
+    policy = CountingPolicy(make_action_decoder(training).make_space())
     params = {
         "models": [policy],
-        "observation_managers": [make_observation_manager(training)],
-        "action_managers": [make_action_manager(training)],
+        "observation_encoders": [make_observation_encoder(training)],
+        "action_decoders": [make_action_decoder(training)],
     }
     before = CountingPolicy.total_calls
     results = evaluate_single_factory({"rl": params, "random": RandomOneShotAgent}, n_worlds=1, n_steps=21)
@@ -213,7 +213,7 @@ def test_evaluate_single_factory_reports_fallbacks_and_handles_builtins():
 
 def test_oneshot_env_passes_gymnasium_checker():
     context = make_single_price_context(ANACOneShotContext, n_steps=5)
-    check_env(OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context), skip_render_check=True)
+    check_env(OneShotEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context), skip_render_check=True)
 
 
 def test_oneshot_env_passes_sb3_checker():
@@ -221,7 +221,7 @@ def test_oneshot_env_passes_sb3_checker():
     from stable_baselines3.common.env_checker import check_env as sb3_check_env
 
     context = make_single_price_context(ANACOneShotContext, n_steps=5)
-    sb3_check_env(OneShotEnv(make_action_manager(context), make_observation_manager(context), context=context))
+    sb3_check_env(OneShotEnv(make_action_decoder(context), make_observation_encoder(context), context=context))
 
 
 @pytest.fixture
@@ -275,7 +275,7 @@ def test_make_marl_env_controls_all_factories():
 
     context = AllFactoriesContext(world_type=SCML2027OneShotWorld, agents_per_level=(2, 3), generate_kwargs={"n_steps": 5})
     env = make_marl_env(context)
-    assert isinstance(env.observation_manager("agent_0"), PriceFreeObservationManager)
+    assert isinstance(env.observation_encoder("agent_0"), PriceFreeObservationEncoder)
     observations, infos = env.reset(seed=1)
     assert len(env.possible_agents) == len(env.world.agents) - 2  # every factory (the two system agents excluded)
     assert [infos[a]["level"] for a in env.possible_agents] == [0, 0, 1, 1, 1]
@@ -301,7 +301,7 @@ def _competition_world(rl_params, n_steps=10):
 
 def test_rl_agent_params_used_in_2027_competition_worlds():
     """2027 competition worlds use economics outside ANACOneShotContext's ranges: the deployed policy must still run."""
-    policy = CountingPolicy(make_action_manager(make_marl_context(1)).make_space())
+    policy = CountingPolicy(make_action_decoder(make_marl_context(1)).make_space())
     world, agents = _competition_world(rl_agent_params(policy))
     before = CountingPolicy.total_calls
     world.run()
@@ -326,14 +326,14 @@ def test_evaluate_single_factory_puts_candidates_in_the_same_world():
 
 
 def test_make_marl_env_with_situation_aware_managers():
-    from scml.oneshot.rl.situation import make_situation_managers
+    from scml.oneshot.rl.situation import make_situation_codec
 
     env = make_marl_env(
         n_agents=3,
         n_steps=5,
-        observation_manager=lambda context: make_situation_managers(year=2027, deployment=True)[0],
-        action_manager=lambda context: make_situation_managers(year=2027, deployment=True)[1],
-        check_context=False,  # the deployment managers' context is broader than the environment's
+        observation_encoder=lambda context: make_situation_codec(year=2027, deployment=True)[0],
+        action_decoder=lambda context: make_situation_codec(year=2027, deployment=True)[1],
+        check_context=False,  # the deployment codec's context is broader than the environment's
     )
     assert len({repr(env.observation_space(a)) for a in env.possible_agents}) == 1  # parameter sharing works
     observations, infos = env.reset(seed=0)
@@ -461,8 +461,8 @@ def test_deployment_timing_matches_deployed_agents():
     # rerun the same world with deployed agents using the same (deterministic) policy
     params = {
         "models": [policy],
-        "observation_managers": [env.observation_manager("agent_0")],
-        "action_managers": [env.action_manager("agent_0")],
+        "observation_encoders": [env.observation_encoder("agent_0")],
+        "action_decoders": [env.action_decoder("agent_0")],
     }
     env2 = make_marl_env(n_agents=2, n_steps=5)
     np.random.seed(3)
@@ -492,7 +492,7 @@ def test_deployment_timing_trains_with_sb3():
 def test_deployment_context_rejects_worlds_with_other_rules(trained, deployed):
     """A policy trained under one year's rules falls back (instead of misreading observations) in another's worlds."""
     training = make_marl_context(1, year=trained)
-    policy = CountingPolicy(make_action_manager(training).make_space())
+    policy = CountingPolicy(make_action_decoder(training).make_space())
     params = rl_agent_params(policy, context=training)
     world_context = make_marl_context(1, year=deployed, n_steps=5, placeholder_types=(OneShotRLAgent,))
     world, agents = world_context.generate(types=(OneShotRLAgent,), params=(params,))

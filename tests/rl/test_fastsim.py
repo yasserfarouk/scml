@@ -26,7 +26,7 @@ from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.fastsim.engine import FastSim
 from scml.oneshot.rl.fastsim.market import FastMarket, day_utility
 from scml.oneshot.rl.fastsim.partners import FastGreedy, FastPartner, FastSyncRandom
-from scml.oneshot.rl.price_free import default_single_price_managers
+from scml.oneshot.rl.price_free import default_single_price_codec
 from scml.oneshot.rl.single_price import make_single_price_context
 from scml.oneshot.ufun import OneShotUFun
 
@@ -43,7 +43,7 @@ def _decode_seed(call: int) -> None:
 
 
 class _RecordingRLAgent(OneShotRLAgent):
-    """A deployed RL agent (default managers) that records what it sees and does."""
+    """A deployed RL agent (default codec) that records what it sees and does."""
 
     def init(self):
         super().init()
@@ -142,7 +142,7 @@ def _record(context_type, seed: int, n_steps: int, monkeypatch):
         mechanisms.append(self)
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
-    _, am = default_single_price_managers()
+    _, am = default_single_price_codec()
     nvec = am().make_space().nvec
     log: list = []
     context = make_single_price_context(context_type, n_steps=n_steps)
@@ -230,7 +230,7 @@ def _replay(world, agent, log, mechanisms):
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_id=rl_id)
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    om, am = (f() for f in default_single_price_managers())
+    om, am = (f() for f in default_single_price_codec())
     sim.reset()
     call = 0
     while sim.needs_action:
@@ -465,7 +465,7 @@ def test_policy_trained_on_fast_env_deploys_with_default_managers():
     from scml.oneshot.rl.fastsim import FastOneShotEnv
 
     env = FastOneShotEnv()
-    om, am = (f() for f in default_single_price_managers())
+    om, am = (f() for f in default_single_price_codec())
     assert env.observation_space == om.make_space()
     assert env.action_space == am.make_space()
     seen = []
@@ -563,7 +563,7 @@ def _record_many(n_agents: int, seed: int, monkeypatch, context=None):
         mechanisms.append(self)
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
-    _, am = default_single_price_managers()
+    _, am = default_single_price_codec()
     if context is None:
         context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * n_agents)
     config = context.world_type.replace_agents(
@@ -603,14 +603,14 @@ def _check_replay_parity(world, agents, mechanisms):
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_ids=tuple(a.id for a in agents))
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    managers = [tuple(f() for f in default_single_price_managers()) for _ in agents]
+    codecs = [tuple(f() for f in default_single_price_codec()) for _ in agents]
     calls = [0] * len(agents)
     sim.reset()
     n_shared = 0
     while sim.needs_action:
         for i in sorted(sim.pending):
             j = market.rl_indices.index(i)
-            agent, (om, am), c = agents[j], managers[j], calls[j]
+            agent, (om, am), c = agents[j], codecs[j], calls[j]
             awi = sim.awis[i]
             obs = om.encode(awi)
             assert c < len(agent.log), f"{agent.id}: the fast simulator asks for more moves than the world"

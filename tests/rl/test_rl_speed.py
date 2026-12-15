@@ -4,16 +4,16 @@ import numpy as np
 import pytest
 
 from scml.oneshot.context import FixedPartnerNumbersOneShotContext
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.env import OneShotEnv, make_vector_env
-from scml.oneshot.rl.observation import FlexibleObservationManager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder
 
 
 def _make_env(world_params: dict | None = None) -> OneShotEnv:
     context = FixedPartnerNumbersOneShotContext(world_params=world_params or {})
     return OneShotEnv(
-        action_manager=FlexibleActionManager(context=context),
-        observation_manager=FlexibleObservationManager(context=context),
+        action_decoder=FlexibleActionDecoder(context=context),
+        observation_encoder=FlexibleObservationEncoder(context=context),
         context=context,
     )
 

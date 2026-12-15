@@ -83,12 +83,12 @@ def test_middle_man_std_contexts_place_the_agent_in_the_middle(name):
 
 
 def test_std_env_default_context_generates_std_worlds():
-    from scml.std.rl.action import FlexibleActionManager
+    from scml.std.rl.action import FlexibleActionDecoder
     from scml.std.rl.env import StdEnv
-    from scml.std.rl.observation import FlexibleObservationManager
+    from scml.std.rl.observation import FlexibleObservationEncoder
 
     context = sc.FixedPartnerNumbersStdContext()
-    env = StdEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context)
+    env = StdEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context)
     env.reset(seed=0)
     assert isinstance(env._world, StdWorld) and not env._world.perishable
     env.step(env.action_space.sample())

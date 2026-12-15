@@ -15,7 +15,7 @@ import pytest
 from scml.oneshot import SCML2024OneShotWorld
 from scml.oneshot.agents import GreedyOneShotAgent, Placeholder
 from scml.oneshot.context import FixedPartnerNumbersOneShotContext
-from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv, OneShotMAEnv, OneShotRLAgent
+from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder, OneShotEnv, OneShotMAEnv, OneShotRLAgent
 from scml.std import SCML2024StdWorld
 from scml.std.agents import GreedyStdAgent
 from scml.std.context import FixedPartnerNumbersStdContext
@@ -36,16 +36,16 @@ def _make_env(kind: str, world_params: dict[str, Any] | None = None, **kwargs):
     world_params = world_params if world_params is not None else {}
     if kind == "oneshot":
         context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=world_params)
-        env = OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, **kwargs)
+        env = OneShotEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, **kwargs)
     elif kind == "std":
         context = FixedPartnerNumbersStdContext(n_steps=N_STEPS, world_params=world_params)
-        env = StdEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, extra_checks=False, **kwargs)
+        env = StdEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, extra_checks=False, **kwargs)
     elif kind == "oneshot-ma":
         context = FixedPartnerNumbersOneShotContext(placeholder_types=(Placeholder,) * 2, n_steps=N_STEPS, world_params=world_params)
-        env = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, **kwargs)
+        env = OneShotMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, **kwargs)
     elif kind == "std-ma":
         context = FixedPartnerNumbersStdContext(placeholder_types=(Placeholder,) * 2, n_steps=N_STEPS, world_params=world_params)
-        env = StdMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, **kwargs)
+        env = StdMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, **kwargs)
     else:
         raise ValueError(kind)
     return env, context

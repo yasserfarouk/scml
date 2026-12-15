@@ -6,19 +6,19 @@ import warnings
 
 from scml.std.agents.nothing import StdPlaceholder
 from scml.std.context import FixedPartnerNumbersStdContext
-from scml.std.rl import FlexibleActionManager, FlexibleObservationManager, StdEnv
+from scml.std.rl import FlexibleActionDecoder, FlexibleObservationEncoder, StdEnv
 
 
 def _make(**kwargs) -> StdEnv:
     context = FixedPartnerNumbersStdContext(n_steps=5)
-    return StdEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, **kwargs)
+    return StdEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, **kwargs)
 
 
 def test_std_env_constructor_passes_arguments_by_name():
     # StdEnv used to pass its arguments positionally to OneShotEnv whose order differs,
     # so `context` received `render_mode` (None) and construction failed.
     context = FixedPartnerNumbersStdContext(n_steps=5)
-    env = StdEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, render_mode="human")
+    env = StdEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, render_mode="human")
     assert env._context is context
     assert env._agent_type is StdPlaceholder
     assert env.render_mode == "human"

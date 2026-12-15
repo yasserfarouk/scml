@@ -23,8 +23,8 @@ from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.agents import GreedyOneShotAgent, OneshotDoNothingAgent, Placeholder, RandDistOneShotAgent
 from scml.oneshot.context import ANACOneShotContext, FixedPartnerNumbersOneShotContext, GeneralContext
 from scml.oneshot.rl import (
-    FlexibleActionManager,
-    FlexibleObservationManager,
+    FlexibleActionDecoder,
+    FlexibleObservationEncoder,
     OneShotEnv,
     OneShotMAEnv,
     OneShotRLAgent,
@@ -110,7 +110,7 @@ def make_env(name: str = "oneshot-same-level", **kwargs) -> OneShotMAEnv:
     context = factory()
     env_type = StdMAEnv if std else OneShotMAEnv
     kwargs.setdefault("check_context", False)
-    return env_type(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, **kwargs)
+    return env_type(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, **kwargs)
 
 
 def run_episode(env: OneShotMAEnv, seed: int, policy: Callable[[str, np.ndarray], np.ndarray] | None = None, check=None):
@@ -181,8 +181,8 @@ def test_reset_and_step_contract(name):
 def test_spaces_are_per_agent_and_match_managers(name):
     env = make_env(name)
     for a in env.possible_agents:
-        assert env.action_space(a) == env.action_manager(a).make_space()
-        assert env.observation_space(a) == env.observation_manager(a).make_space()
+        assert env.action_space(a) == env.action_decoder(a).make_space()
+        assert env.observation_space(a) == env.observation_encoder(a).make_space()
         assert env.action_space(a) is env.action_spaces[a]
         assert env.observation_space(a) is env.observation_spaces[a]
 
@@ -211,15 +211,15 @@ def test_controlled_agents_are_the_placeholders():
 
 @pytest.mark.parametrize("name", ["oneshot-same-level", "oneshot-levels-0-1", "oneshot-anac-3", "std-same-level"])
 def test_observations_are_encoded_from_each_agents_own_awi(name):
-    """Re-encodes every observation from the agent's own AWI with an independent manager."""
+    """Re-encodes every observation from the agent's own AWI with an independent encoder."""
     env = make_env(name)
-    shadows: dict[str, FlexibleObservationManager] = {}
+    shadows: dict[str, FlexibleObservationEncoder] = {}
 
     def check(env, obs, rewards, terms, truncs, infos):
         for a in env.possible_agents:
             awi = env.controlled_agents[a].awi
             if rewards is None:
-                shadows[a] = FlexibleObservationManager(env.observation_manager(a).context)
+                shadows[a] = FlexibleObservationEncoder(env.observation_encoder(a).context)
                 expected = shadows[a].make_first_observation(awi)
             elif not infos[a]["active"]:
                 continue
@@ -299,8 +299,8 @@ def test_per_agent_reward_functions_are_used():
 
     context = _oneshot_same()
     env = OneShotMAEnv(
-        FlexibleActionManager(context),
-        FlexibleObservationManager(context),
+        FlexibleActionDecoder(context),
+        FlexibleObservationEncoder(context),
         reward_functions=[Constant(1.0), Constant(-2.0)],
         context=context,
         check_context=False,
@@ -342,7 +342,7 @@ def test_actions_of_agents_negotiating_with_each_other_are_both_delivered():
     assert a1.id in a0.awi.my_partners
     shared = _shared_mechanisms(env)
     assert shared
-    decoded = {k: env.action_manager(k).decode(env.controlled_agents[k].awi, env.action_space(k).sample()) for k in env.possible_agents}
+    decoded = {k: env.action_decoder(k).decode(env.controlled_agents[k].awi, env.action_space(k).sample()) for k in env.possible_agents}
     neg_actions = env._neg_actions(decoded)
     for mid in shared:
         assert len(neg_actions[mid]) == 2, "both controlled negotiators must get their action"
@@ -368,10 +368,10 @@ def test_world_step_with_handles_agents_negotiating_with_each_other():
     random.seed(1)
     world, agents = context.generate()
     world.step_with({}, init=True)
-    managers = [FlexibleActionManager(context) for _ in agents]
+    decoders = [FlexibleActionDecoder(context) for _ in agents]
     for k in range(200):
         actions = {}
-        for agent, m in zip(agents, managers, strict=True):
+        for agent, m in zip(agents, decoders, strict=True):
             space = m.make_space()
             space.seed(k)
             actions[agent.id] = m.decode(agent.awi, space.sample())
@@ -384,20 +384,20 @@ def test_world_step_with_handles_agents_negotiating_with_each_other():
 # ---------------------------------------------------------------------------------------------
 
 
-def test_observation_managers_are_not_shared():
+def test_observation_encoders_are_not_shared():
     context = _oneshot_same()
-    om = FlexibleObservationManager(context)
+    om = FlexibleObservationEncoder(context)
     before = list(om._previous_offers)
-    env = OneShotMAEnv(FlexibleActionManager(context), om, context=context, check_context=False)
+    env = OneShotMAEnv(FlexibleActionDecoder(context), om, context=context, check_context=False)
     env.reset(seed=0)
-    first = [env.observation_manager(a) for a in env.possible_agents]
+    first = [env.observation_encoder(a) for a in env.possible_agents]
     assert len({id(m) for m in first}) == len(first)
     assert all(m is not om and m.context is context for m in first)
     run_episode(env, seed=0)
-    assert list(om._previous_offers) == before, "the caller's manager must not be modified"
+    assert list(om._previous_offers) == before, "the caller's encoder must not be modified"
     env.reset(seed=1)
-    assert all(env.observation_manager(a) is not m for a, m in zip(env.possible_agents, first, strict=True))
-    assert all(not any(env.observation_manager(a)._previous_offers) for a in env.possible_agents), "history must not leak"
+    assert all(env.observation_encoder(a) is not m for a, m in zip(env.possible_agents, first, strict=True))
+    assert all(not any(env.observation_encoder(a)._previous_offers) for a in env.possible_agents), "history must not leak"
 
 
 @pytest.mark.parametrize("name", ["oneshot-same-level", "oneshot-levels-0-1", "std-same-level"])
@@ -421,7 +421,7 @@ def test_different_seeds_give_different_episodes():
 @given(seed=st.integers(0, 2**31 - 1), n=st.integers(1, 3))
 def test_random_episodes_of_any_size(seed, n):
     context = FixedPartnerNumbersOneShotContext(placeholder_types=(Placeholder,) * n, n_steps=3, world_params=WORLD_PARAMS)
-    env = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, check_context=False)
+    env = OneShotMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, check_context=False)
     trace = run_episode(env, seed=seed)
     assert len(env.possible_agents) == n
     for item in trace[1:]:
@@ -437,9 +437,9 @@ def test_single_agent_env_matches_oneshot_env():
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)
     # OneShotMAEnv still advances one negotiation round per step (world.step_with)
     single = OneShotEnv(
-        FlexibleActionManager(context), FlexibleObservationManager(context), context=context, extra_checks=False, deployment_timing=False
+        FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, extra_checks=False, deployment_timing=False
     )
-    multi = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, check_context=False)
+    multi = OneShotMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, check_context=False)
     space = single.action_space
     rng = np.random.default_rng(0)
     actions = [rng.integers(0, space.nvec) for _ in range(500)]  # type: ignore[attr-defined]
@@ -469,10 +469,10 @@ def test_single_agent_env_matches_oneshot_env():
 
 def test_validation_errors():
     context = _oneshot_same(2)
-    am, om = FlexibleActionManager(context), FlexibleObservationManager(context)
-    with pytest.raises(ValueError, match="action_managers"):
+    am, om = FlexibleActionDecoder(context), FlexibleObservationEncoder(context)
+    with pytest.raises(ValueError, match="action_decoders"):
         OneShotMAEnv([am] * 3, om, context=context, check_context=False)
-    with pytest.raises(ValueError, match="observation_managers"):
+    with pytest.raises(ValueError, match="observation_encoders"):
         OneShotMAEnv(am, [om], context=context, check_context=False)
     with pytest.raises(ValueError, match="agent types"):
         OneShotMAEnv(am, om, context=context, agent_types=(Placeholder,), check_context=False)
@@ -488,7 +488,7 @@ def test_same_type_placeholders_with_recorded_indices_map_exactly():
 
     context = AllFactoriesContext(world_type=SCML2024OneShotWorld, agents_per_level=(2, 2), generate_kwargs={"n_steps": N_STEPS})
     types = (PlaceholderA, PlaceholderB, PlaceholderB, PlaceholderA)
-    env = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, agent_types=types)
+    env = OneShotMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, agent_types=types)
     env.reset(seed=0)
     factories = list(env.world.agent_profiles.keys())
     for i, t in enumerate(types):
@@ -499,7 +499,7 @@ def test_same_type_placeholders_with_recorded_indices_map_exactly():
 
 def test_distinct_placeholder_types_allow_distinct_agents():
     context = FixedPartnerNumbersOneShotContext(placeholder_types=(PlaceholderA, PlaceholderB), n_steps=N_STEPS, world_params=WORLD_PARAMS)
-    env = OneShotMAEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, check_context=False)
+    env = OneShotMAEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, check_context=False)
     env.reset(seed=0)
     assert [type(env.controlled_agents[a]) for a in env.possible_agents] == [PlaceholderA, PlaceholderB]
     run_episode(env, seed=0)
@@ -507,13 +507,13 @@ def test_distinct_placeholder_types_allow_distinct_agents():
 
 def test_default_contexts():
     env = OneShotMAEnv(
-        FlexibleActionManager(FixedPartnerNumbersOneShotContext()),
-        FlexibleObservationManager(FixedPartnerNumbersOneShotContext()),
+        FlexibleActionDecoder(FixedPartnerNumbersOneShotContext()),
+        FlexibleObservationEncoder(FixedPartnerNumbersOneShotContext()),
         n_agents=3,
     )
     assert len(env.possible_agents) == 3
     assert isinstance(env._context, FixedPartnerNumbersOneShotContext)
-    std = StdMAEnv(FlexibleActionManager(FixedPartnerNumbersStdContext()), FlexibleObservationManager(FixedPartnerNumbersStdContext()))
+    std = StdMAEnv(FlexibleActionDecoder(FixedPartnerNumbersStdContext()), FlexibleObservationEncoder(FixedPartnerNumbersStdContext()))
     assert len(std.possible_agents) == 2
     assert isinstance(std._context, FixedPartnerNumbersStdContext)
 
@@ -522,7 +522,7 @@ def test_incompatible_managers_are_rejected():
     context = _oneshot_anac(2)
     small = FixedPartnerNumbersOneShotContext()
     with pytest.raises(ValueError, match="not compatible"):
-        OneShotMAEnv(FlexibleActionManager(small), FlexibleObservationManager(small), context=context)
+        OneShotMAEnv(FlexibleActionDecoder(small), FlexibleObservationEncoder(small), context=context)
 
 
 def test_extra_checks_validate_generated_worlds():
@@ -561,11 +561,11 @@ class CountingModel:
 
 
 def _deploy_params(context, tag):
-    am = FlexibleActionManager(context)
+    am = FlexibleActionDecoder(context)
     return {
         "models": [CountingModel(tag, am.make_space())],
-        "observation_managers": [FlexibleObservationManager(context)],
-        "action_managers": [am],
+        "observation_encoders": [FlexibleObservationEncoder(context)],
+        "action_decoders": [am],
     }
 
 
@@ -585,7 +585,7 @@ def test_several_rl_agents_with_a_shared_policy_in_one_world(levels):
     assert len(agents) == n
     world.step()
     assert all(a._valid_index == 0 for a in agents), "all agents must run the model (no fallback)"
-    assert len({id(a._obs_managers[0]) for a in agents}) == n, "each agent must have its own observation manager"
+    assert len({id(a._obs_encoders[0]) for a in agents}) == n, "each agent must have its own observation encoder"
     world.run()
     assert CountingModel.calls["shared"] > 0
     assert world.current_step == world.n_steps
@@ -673,8 +673,8 @@ def run_env_and_deployment(make_single_env: Callable[[], OneShotEnv], policy: Ca
     np.random.seed(seed)
     params = {
         "models": [policy],
-        "observation_managers": [FlexibleObservationManager(env._obs_manager.context)],
-        "action_managers": [env._action_manager],
+        "observation_encoders": [FlexibleObservationEncoder(env._obs_encoder.context)],
+        "action_decoders": [env._action_decoder],
     }
     world, _ = context.generate(types=(OneShotRLAgent,), params=(params,))
     world.run()
@@ -683,13 +683,13 @@ def run_env_and_deployment(make_single_env: Callable[[], OneShotEnv], policy: Ca
 
 def test_policy_behaves_the_same_in_env_and_deployment():
     context = FixedPartnerNumbersOneShotContext(n_steps=N_STEPS, world_params=WORLD_PARAMS)
-    n = FlexibleActionManager(context).make_space().shape[0]  # type: ignore[index]
+    n = FlexibleActionDecoder(context).make_space().shape[0]  # type: ignore[index]
 
     def policy(obs):
         return np.random.default_rng(int(np.asarray(obs).sum())).integers(0, [11, 2] * (n // 2))
 
     def make_single_env():
-        return OneShotEnv(FlexibleActionManager(context), FlexibleObservationManager(context), context=context, extra_checks=False)
+        return OneShotEnv(FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, extra_checks=False)
 
     in_env, deployed = run_env_and_deployment(make_single_env, policy, seed=0)
     assert in_env == deployed
@@ -712,15 +712,15 @@ def test_std_observations_are_in_space():
 
 
 def deployment_context(context):
-    """The recipe from docs/marl.rst: a context for the *deployment* managers that accepts any agent type."""
+    """The recipe from docs/marl.rst: a context for the *deployment* codec that accepts any agent type."""
     return attrs.evolve(context, non_competitors=tuple(context.non_competitors) + (OneShotAgent,))
 
 
 def test_widened_deployment_context_keeps_spaces():
     context = ANACOneShotContext()
     wide = deployment_context(context)
-    assert FlexibleObservationManager(wide).make_space() == FlexibleObservationManager(context).make_space()
-    assert FlexibleActionManager(wide).make_space() == FlexibleActionManager(context).make_space()
+    assert FlexibleObservationEncoder(wide).make_space() == FlexibleObservationEncoder(context).make_space()
+    assert FlexibleActionDecoder(wide).make_space() == FlexibleActionDecoder(context).make_space()
 
 
 def test_distinct_rl_agent_types_run_their_models_with_a_deployment_context():
@@ -769,7 +769,7 @@ def test_several_std_rl_agents_with_a_shared_policy_in_one_world(context_type):
 def test_std_env_with_std_placeholders():
     context = FixedPartnerNumbersStdContext(placeholder_types=(StdPlaceholder,) * 2, n_steps=N_STEPS, world_params=WORLD_PARAMS)
     env = StdMAEnv(
-        FlexibleActionManager(context), FlexibleObservationManager(context), context=context, check_context=False, extra_checks=True
+        FlexibleActionDecoder(context), FlexibleObservationEncoder(context), context=context, check_context=False, extra_checks=True
     )
     env.reset(seed=0)
     assert all(isinstance(a, StdPlaceholder) for a in env.controlled_agents.values())

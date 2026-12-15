@@ -37,7 +37,7 @@ from scml.oneshot.context import (
     WeakConsumerContext,
     WeakSupplierContext,
 )
-from scml.oneshot.rl.action import ActionManager, FlexibleActionManager
+from scml.oneshot.rl.action import ActionDecoder, FlexibleActionDecoder
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.common import group_partners, model_wrapper
 from scml.oneshot.rl.env import OneShotEnv
@@ -48,7 +48,7 @@ from scml.oneshot.rl.helpers import (
     encode_offers_no_time,
     normalize_and_clip,
 )
-from scml.oneshot.rl.observation import FlexibleObservationManager, ObservationManager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder
 from scml.oneshot.rl.policies import greedy_policy, random_action, random_policy
 from scml.oneshot.rl.reward import RewardFunction
 
@@ -118,9 +118,9 @@ def make_env(
         "sync_calls": True,
     }
     if oneshot:
-        obs_type, act_type = (FlexibleObservationManager, FlexibleActionManager)
+        obs_type, act_type = (FlexibleObservationEncoder, FlexibleActionDecoder)
     else:
-        obs_type, act_type = (FlexibleObservationManager, FlexibleActionManager)
+        obs_type, act_type = (FlexibleObservationEncoder, FlexibleActionDecoder)
     context = context_type(
         # n_suppliers=n_suppliers,  #
         # n_consumers=n_consumers,  #
@@ -129,8 +129,8 @@ def make_env(
         world_params=world_params,
     )
     return OneShotEnv(
-        action_manager=act_type(context=context, continuous=continuous),
-        observation_manager=obs_type(context=context, extra_checks=extra_checks, continuous=continuous),
+        action_decoder=act_type(context=context, continuous=continuous),
+        observation_encoder=obs_type(context=context, extra_checks=extra_checks, continuous=continuous),
         context=context,
         extra_checks=extra_checks,
         debug=confirm_context_match,
@@ -197,15 +197,15 @@ def test_rl_agent_with_a_trained_model_in_memory(type_, continuous):
     model.learn(total_timesteps=NTRAINING)
 
     context = env._context
-    obs = env._obs_manager
-    act = env._action_manager
+    obs = env._obs_encoder
+    act = env._action_decoder
     world, agents = context.generate(
         types=(OneShotRLAgent,),
         params=(
             {
                 "models": [model_wrapper(model)],
-                "observation_managers": [obs],
-                "action_managers": [act],
+                "observation_encoders": [obs],
+                "action_decoders": [act],
             },
         ),
     )
@@ -235,15 +235,15 @@ def test_rl_agent_with_a_trained_model(type_, continuous):
         context = type_(configs=env._context.configs)  # type: ignore
     else:
         context = type_()
-    obs = FlexibleObservationManager(context, continuous=continuous)
-    act = FlexibleActionManager(context, continuous=continuous)
+    obs = FlexibleObservationEncoder(context, continuous=continuous)
+    act = FlexibleActionDecoder(context, continuous=continuous)
     world, agents = context.generate(
         types=(OneShotRLAgent,),
         params=(  # type: ignore
             {
                 "models": [model_wrapper(model)],
-                "observation_managers": [obs],
-                "action_managers": [act],
+                "observation_encoders": [obs],
+                "action_decoders": [act],
             }
         ),
     )
@@ -274,11 +274,11 @@ class MyOneShotAgent(GreedyOneShotAgent): ...
 @mark.skip("Known to fail but maybe it does not affect real operation of the RL agent.")
 @mark.parametrize(
     ["context_type", "continuous", "type_"],
-    list(itertools.product(context_types, [False, True], [FlexibleActionManager])),
+    list(itertools.product(context_types, [False, True], [FlexibleActionDecoder])),
 )
-def test_action_manager(context_type, continuous, type_: type[ActionManager]):
+def test_action_decoder(context_type, continuous, type_: type[ActionDecoder]):
     context = context_type(placeholder_types=(MyOneShotAgent,))
-    manager = type_(context=context, continuous=continuous)
+    decoder = type_(context=context, continuous=continuous)
     world, agents = context.generate()
     agent = agents[0]
     assert world.neg_n_steps is not None
@@ -310,9 +310,9 @@ def test_action_manager(context_type, continuous, type_: type[ActionManager]):
                 )
         world.step(1, neg_actions={agent.id: responses})
         if awi is not None:
-            action = manager.encode(awi, responses)
-            decoded = manager.decode(awi, action)
-            encoded = manager.encode(awi, decoded)
+            action = decoder.encode(awi, responses)
+            decoded = decoder.decode(awi, action)
+            encoded = decoder.encode(awi, decoded)
             if not np.all(np.isclose(action, encoded)):
                 raise AssertionError(f"Unexpected decoding on step {awi.current_step}\n{responses=}\n{action=}\n{decoded=}\n{encoded=}")
 
@@ -351,7 +351,7 @@ class RecorderAgent(RandDistOneShotAgent):
             assert sum(_[0] for _ in expected.values() if _) == sum(_[0] for _ in decoded.values() if _), (
                 f"{self.awi.current_step=}\n{self.awi.current_input_issues}\n{self.awi.current_output_issues}\n{decoded=}\n{expected=}\n{encoded=}"
             )
-            # note that decoding may not be perfect for discrete obs managers because encoding converts to int which loses fractions for groups
+            # note that decoding may not be perfect for discrete observation encoders because encoding converts to int which loses fractions for groups
             if not (
                 abs(sum(_[0] * _[-1] for _ in expected.values() if _) - sum(_[0] * _[-1] for _ in decoded.values() if _))
                 <= sum(_[0] for _ in expected.values() if _)
@@ -390,9 +390,9 @@ class RecorderAgent(RandDistOneShotAgent):
 # @mark.skip(reason=f"Known to fail.")
 @mark.parametrize(
     ["context_type", "continuous", "type_"],
-    list(itertools.product(context_types, [False, True], [FlexibleObservationManager])),
+    list(itertools.product(context_types, [False, True], [FlexibleObservationEncoder])),
 )
-def test_obs_manager(context_type, continuous, type_: type[ObservationManager]):
+def test_obs_encoder(context_type, continuous, type_: type[ObservationEncoder]):
     n_worlds = 2
     context = context_type()
     obs = type_(context, continuous=continuous)
@@ -430,17 +430,17 @@ def test_env_greedy_policy_no_end():
     ended_everything = True
     greedy = partial(
         greedy_policy,
-        action_manager=env._action_manager,
-        obs_manager=env._obs_manager,
+        action_decoder=env._action_decoder,
+        obs_encoder=env._obs_encoder,
         awi=env._agent.awi,
         debug=SCML_TEST_BRITTLE_ISSUES,
     )
     assert isinstance(world.neg_n_steps, int)
     for _ in range(world.n_steps * world.neg_n_steps):  #
         # decoded_action = greedy(obs)
-        # action = env._action_manager.encode(env._agent.awi, decoded_action)
+        # action = env._action_decoder.encode(env._agent.awi, decoded_action)
         action = greedy(obs)
-        decoded_action = env._action_manager.decode(env._agent.awi, action)  #
+        decoded_action = env._action_decoder.decode(env._agent.awi, action)  #
         if not all(_.response == ResponseType.END_NEGOTIATION for _ in decoded_action.values()):
             ended_everything = False
         if any(_.response == ResponseType.ACCEPT_OFFER for _ in decoded_action.values()):
@@ -470,7 +470,7 @@ def test_env_random_policy_no_end():
     assert world.n_steps is not None and world.neg_n_steps is not None
     for _ in range(world.n_steps * world.neg_n_steps):
         action = partial(random_policy, env=env)(obs)
-        decoded_action = env._action_manager.decode(env._agent.awi, action)
+        decoded_action = env._action_decoder.decode(env._agent.awi, action)
         if not all(_.response == ResponseType.END_NEGOTIATION for _ in decoded_action.values()):
             ended_everything = False
         if any(_.response == ResponseType.ACCEPT_OFFER for _ in decoded_action.values()):
@@ -508,8 +508,8 @@ def test_reward_reception():
 
     rewardfun = RewardNeedsReduction()
     env = OneShotEnv(
-        action_manager=FlexibleActionManager(context=context),
-        observation_manager=FlexibleObservationManager(context=context),
+        action_decoder=FlexibleActionDecoder(context=context),
+        observation_encoder=FlexibleObservationEncoder(context=context),
         context=context,
         reward_function=rewardfun,
     )
@@ -519,8 +519,8 @@ def test_reward_reception():
     results, n_steps = [], 100
     policy = partial(
         greedy_policy,
-        action_manager=env._action_manager,
-        obs_manager=env._obs_manager,
+        action_decoder=env._action_decoder,
+        obs_encoder=env._obs_encoder,
         awi=env._agent.awi,
         debug=SCML_TEST_BRITTLE_ISSUES,
     )
@@ -540,8 +540,8 @@ def test_relative_times_make_sense():
     context = DefaultContext()
 
     env = OneShotEnv(
-        action_manager=FlexibleActionManager(context=context, extra_checks=True),
-        observation_manager=FlexibleObservationManager(context=context, n_bins=20),
+        action_decoder=FlexibleActionDecoder(context=context, extra_checks=True),
+        observation_encoder=FlexibleObservationEncoder(context=context, n_bins=20),
         context=context,
     )
 
@@ -550,8 +550,8 @@ def test_relative_times_make_sense():
     results = []
     policy = partial(
         greedy_policy,
-        action_manager=env._action_manager,
-        obs_manager=env._obs_manager,
+        action_decoder=env._action_decoder,
+        obs_encoder=env._obs_encoder,
         awi=env._agent.awi,
         debug=SCML_TEST_BRITTLE_ISSUES,
     )
@@ -844,8 +844,8 @@ def test_grouping_too_many_partners(extend):
 def _make_seed_test_env():
     context = DefaultContext()
     return OneShotEnv(
-        action_manager=FlexibleActionManager(context=context),
-        observation_manager=FlexibleObservationManager(context=context),
+        action_decoder=FlexibleActionDecoder(context=context),
+        observation_encoder=FlexibleObservationEncoder(context=context),
         context=context,
     )
 

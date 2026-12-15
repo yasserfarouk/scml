@@ -20,7 +20,7 @@ from scml.oneshot.rl.selfplay import (
     reward_weight,
     rl_competitor,
     sample_size,
-    selfplay_managers,
+    selfplay_codec,
     selfplay_sizes,
 )
 from scml.placement import agent_levels
@@ -133,7 +133,7 @@ def test_all_factories_controlled(track, fast):
         levels = [infos[k]["level"] for k in env.possible_agents]
         assert levels == sorted(levels)  # keys in level order
     # spaces are those of a deployed agent
-    obs, act = selfplay_managers(track)
+    obs, act = selfplay_codec(track)
     assert repr(env.observation_space("agent_0")) == repr(obs.make_space())
     assert repr(env.action_space("agent_0")) == repr(act.make_space())
 
@@ -236,7 +236,7 @@ def test_contextual_selfplay_controls_every_factory_of_the_context(track, fast):
         assert world.n_steps == N_STEPS  # the context's worlds, not the tournament generator's
         assert len(world.non_system_agent_ids) == sum(size)
         assert {a.id for a in env.controlled_agents.values()} == set(world.non_system_agent_ids)
-    obs, act = selfplay_managers(track)
+    obs, act = selfplay_codec(track)
     assert repr(env.observation_space("agent_0")) == repr(obs.make_space())
     assert repr(env.action_space("agent_0")) == repr(act.make_space())
 
@@ -282,13 +282,13 @@ def test_contextual_selfplay_rejects_invalid_arguments():
             make_selfplay_env(context=context, **kwargs)
     with pytest.raises(ValueError, match="explicit context"):
         make_marl_env(context, control="all", n_steps=5)
-    # the default managers of 2027 are price-free: a multi-price context needs the matching year
+    # the default codec of 2027 are price-free: a multi-price context needs the matching year
     old = AllFactoriesContext(agents_per_level=(4, 4), world_type=SCML2024OneShotWorld, generate_kwargs={"n_steps": N_STEPS})
     with pytest.raises(ValueError, match="single-price"):
         make_selfplay_env(context=old)
     env = make_selfplay_env(context=old, year=2024)
     assert _episode(env, seed=0)[0] > 0
-    # more partners than the default managers handle
+    # more partners than the default codec handle
     big = _all_factories_context("oneshot", (4, 10))
     with pytest.raises(ValueError, match="does not accept"):
         make_selfplay_env(context=big)
@@ -406,7 +406,7 @@ def test_train_selfplay_policy(track):
         512, track=track, n_steps=N_STEPS, fast="auto", reward=0.5, algorithm_params={"n_steps": 16, "batch_size": 64}
     )
     assert model.num_timesteps >= 512
-    obs, act = selfplay_managers(track)
+    obs, act = selfplay_codec(track)
     assert repr(model.observation_space) == repr(obs.make_space())
 
 
@@ -426,7 +426,7 @@ class _Seeded:
 
 @pytest.mark.parametrize("track", ["oneshot", "std"])
 def test_rl_competitor_runs_in_every_factory_without_fallback(track):
-    _, act = selfplay_managers(track)
+    _, act = selfplay_codec(track)
     agent_type, params = rl_competitor(_Seeded(act.make_space().nvec), track=track)
     pickle.loads(pickle.dumps(params))
     for config in selfplay_configs(2, track, n_steps=N_STEPS, seed=5):

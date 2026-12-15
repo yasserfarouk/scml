@@ -10,15 +10,15 @@ from scml.oneshot.context import (
     LimitedPartnerNumbersOneShotContext,
     SupplierContext,
 )
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.env import OneShotEnv
-from scml.oneshot.rl.observation import FlexibleObservationManager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder
 from scml.oneshot.rl.price_free import (
-    PriceFreeActionManager,
-    PriceFreeObservationManager,
-    make_action_manager,
-    make_observation_manager,
+    PriceFreeActionDecoder,
+    PriceFreeObservationEncoder,
+    make_action_decoder,
+    make_observation_encoder,
     single_prices,
 )
 from scml.oneshot.rl.single_price import (
@@ -62,18 +62,18 @@ def test_single_price_context_gives_one_price_every_day(context_type):
 @pytest.mark.parametrize("context_type", CONTEXTS)
 def test_factories_select_managers_by_context(context_type):
     single = make_single_price_context(context_type)
-    assert type(make_observation_manager(single)) is PriceFreeObservationManager
-    assert type(make_action_manager(single)) is PriceFreeActionManager
+    assert type(make_observation_encoder(single)) is PriceFreeObservationEncoder
+    assert type(make_action_decoder(single)) is PriceFreeActionDecoder
     old = context_type()
-    assert type(make_observation_manager(old)) is FlexibleObservationManager
-    assert type(make_action_manager(old)) is FlexibleActionManager
+    assert type(make_observation_encoder(old)) is FlexibleObservationEncoder
+    assert type(make_action_decoder(old)) is FlexibleActionDecoder
 
 
 def _env(context_type, continuous, extra_checks=True):
     context = make_single_price_context(context_type)
     return OneShotEnv(
-        action_manager=make_action_manager(context, continuous=continuous),
-        observation_manager=make_observation_manager(context, continuous=continuous, extra_checks=extra_checks),
+        action_decoder=make_action_decoder(context, continuous=continuous),
+        observation_encoder=make_observation_encoder(context, continuous=continuous, extra_checks=extra_checks),
         context=context,
     )
 
@@ -82,7 +82,7 @@ def _env(context_type, continuous, extra_checks=True):
 @pytest.mark.parametrize("context_type", [ANACOneShotContext, SupplierContext])
 def test_price_free_env_runs_and_observations_are_in_space(context_type, continuous):
     env = _env(context_type, continuous)
-    om, am = env._obs_manager, env._action_manager
+    om, am = env._obs_encoder, env._action_decoder
     # no price: one value per partner in actions and in each offer block of the observation
     assert env.action_space.shape == (am.n_partners,)
     assert env.observation_space.shape == (om.n_partners * (1 + om.n_past_received_offers) + 10,)
@@ -100,7 +100,7 @@ def test_price_free_decode_semantics():
     env = _env(SupplierContext, False)
     env.reset(seed=5)
     awi = env._agent.awi
-    am: PriceFreeActionManager = env._action_manager  # type: ignore
+    am: PriceFreeActionDecoder = env._action_decoder  # type: ignore
     pin, pout = single_prices(awi)
     groups = am.n_partners
     # zero ends every negotiation
@@ -131,7 +131,7 @@ def test_price_free_accepts_matching_offers():
             break
         env.step(env.action_space.sample())
     awi = env._agent.awi
-    am: PriceFreeActionManager = env._action_manager  # type: ignore
+    am: PriceFreeActionDecoder = env._action_decoder  # type: ignore
     groups = am.n_suppliers  # suppliers have no suppliers: consumer groups follow
     consumers = awi.my_consumers
     assert offers, "no offers received"
@@ -151,8 +151,8 @@ def test_price_free_accepts_matching_offers():
 def test_price_free_managers_refuse_multi_price_worlds():
     context = ANACOneShotContext()  # 2024 rules: two prices per negotiation
     env = OneShotEnv(
-        action_manager=PriceFreeActionManager(context=context),
-        observation_manager=PriceFreeObservationManager(context=context),
+        action_decoder=PriceFreeActionDecoder(context=context),
+        observation_encoder=PriceFreeObservationEncoder(context=context),
         context=context,
     )
     with pytest.raises(ValueError):
@@ -161,8 +161,8 @@ def test_price_free_managers_refuse_multi_price_worlds():
 
 def test_offer_history_starts_empty_every_episode():
     context = make_single_price_context(SupplierContext)
-    om = make_observation_manager(context, n_past_received_offers=2)
-    env = OneShotEnv(action_manager=make_action_manager(context), observation_manager=om, context=context)
+    om = make_observation_encoder(context, n_past_received_offers=2)
+    env = OneShotEnv(action_decoder=make_action_decoder(context), observation_encoder=om, context=context)
     env.reset(seed=1)
     for _ in range(30):
         env.step(env.action_space.sample())
@@ -174,7 +174,7 @@ def test_offer_history_starts_empty_every_episode():
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext])
 def test_deployed_rl_agent_uses_price_free_managers(context_type):
     context = make_single_price_context(context_type, n_steps=10)
-    om, am = make_observation_manager(context), make_action_manager(context)
+    om, am = make_observation_encoder(context), make_action_decoder(context)
     ospace, aspace = om.make_space(), am.make_space()
     seen, decoded_prices = [], set()
 
@@ -183,7 +183,7 @@ def test_deployed_rl_agent_uses_price_free_managers(context_type):
         return np.full(aspace.shape, 2)
 
     world, (agent,) = context.generate(
-        types=(OneShotRLAgent,), params=({"models": [model], "observation_managers": [om], "action_managers": [am]},)
+        types=(OneShotRLAgent,), params=({"models": [model], "observation_encoders": [om], "action_decoders": [am]},)
     )
     world.run()
     assert not agent.has_no_valid_model()
@@ -210,23 +210,23 @@ def test_single_price_detection_uses_the_native_2027_world():
 
 def test_deployed_rl_agent_defaults_to_price_free_managers_in_single_price_worlds():
     context = make_single_price_context(ANACOneShotContext, n_steps=20)  # the default context needs >= 20 days
-    # the managers one would train with for the default ANAC 2027 context
+    # the codec one would train with for the default ANAC 2027 context
     train_context = make_single_price_context(ANACOneShotContext)
-    train_om, train_am = make_observation_manager(train_context), make_action_manager(train_context)
+    train_om, train_am = make_observation_encoder(train_context), make_action_decoder(train_context)
     holder, n_same = [], [0, 0]
 
     def model(obs):
-        # a training-side manager encoding the same awi in lock-step must give the same observation
+        # a training-side encoder encoding the same awi in lock-step must give the same observation
         n_same[0] += int(np.array_equal(obs, train_om.encode(holder[0].awi)))
         n_same[1] += 1
         return np.full(train_am.make_space().shape, 2)
 
     world, (agent,) = context.generate(types=(OneShotRLAgent,), params=({"models": [model]},))
     holder.append(agent)
-    world.step()  # init: managers chosen
+    world.step()  # init: codec chosen
     assert not agent.has_no_valid_model()
-    om, am = agent._obs_managers[0], agent._action_managers[0]
-    assert type(om) is PriceFreeObservationManager and type(am) is PriceFreeActionManager
+    om, am = agent._obs_encoders[0], agent._action_decoders[0]
+    assert type(om) is PriceFreeObservationEncoder and type(am) is PriceFreeActionDecoder
     assert om.make_space() == train_om.make_space() and am.make_space() == train_am.make_space()
     world.run()
     assert n_same[1] > 0 and n_same[0] == n_same[1]
@@ -234,17 +234,17 @@ def test_deployed_rl_agent_defaults_to_price_free_managers_in_single_price_world
 
 def test_deployed_rl_agent_keeps_old_defaults_in_multi_price_worlds():
     context = ANACOneShotContext(n_steps=5)  # 2024 rules
-    om = FlexibleObservationManager(context=ANACOneShotContext())
-    space = FlexibleActionManager(ANACOneShotContext()).make_space()
+    om = FlexibleObservationEncoder(context=ANACOneShotContext())
+    space = FlexibleActionDecoder(ANACOneShotContext()).make_space()
 
     world, (agent,) = context.generate(
-        types=(OneShotRLAgent,), params=({"models": [lambda obs: space.sample()], "observation_managers": [om]},)
+        types=(OneShotRLAgent,), params=({"models": [lambda obs: space.sample()], "observation_encoders": [om]},)
     )
     world.step()
-    am = agent._action_managers[0]
-    assert type(am) is FlexibleActionManager and type(am.context) is ANACOneShotContext and am.context.year == 2024
-    assert type(agent._obs_managers[0]) is FlexibleObservationManager  # (agent params are copied by the world)
-    # without observation managers there is no usable model in a multi-price world (today's behaviour)
+    am = agent._action_decoders[0]
+    assert type(am) is FlexibleActionDecoder and type(am.context) is ANACOneShotContext and am.context.year == 2024
+    assert type(agent._obs_encoders[0]) is FlexibleObservationEncoder  # (agent params are copied by the world)
+    # without observation encoders there is no usable model in a multi-price world (today's behaviour)
     world2, (agent2,) = context.generate(types=(OneShotRLAgent,), params=({"models": [lambda obs: space.sample()]},))
     world2.step()
     assert agent2.has_no_valid_model()
@@ -264,7 +264,7 @@ def test_default_managers_run_the_model_next_to_unknown_agent_types():
     from scml.oneshot.agents import GreedyOneShotAgent
 
     context = make_single_price_context(ANACOneShotContext, n_steps=20)
-    shape = make_action_manager(make_single_price_context(ANACOneShotContext)).make_space().shape
+    shape = make_action_decoder(make_single_price_context(ANACOneShotContext)).make_space().shape
     config = context.world_type.replace_agents(context.make_config(), (GreedyOneShotAgent,), (_ForeignAgent,), ({},))
     config = context.world_type.replace_agents(
         config, context.placeholder_types, (OneShotRLAgent,), ({"models": [lambda obs: np.full(shape, 2)]},)
@@ -276,13 +276,13 @@ def test_default_managers_run_the_model_next_to_unknown_agent_types():
     assert not agent.has_no_valid_model()
 
 
-def test_default_action_manager_follows_a_given_price_aware_observation_manager():
+def test_default_action_decoder_follows_a_given_price_aware_observation_encoder():
     context = make_single_price_context(ANACOneShotContext, n_steps=20)
-    om = FlexibleObservationManager(context=ANACOneShotContext())
-    old_space = FlexibleActionManager(ANACOneShotContext()).make_space()
+    om = FlexibleObservationEncoder(context=ANACOneShotContext())
+    old_space = FlexibleActionDecoder(ANACOneShotContext()).make_space()
     world, (agent,) = context.generate(
-        types=(OneShotRLAgent,), params=({"models": [lambda obs: np.zeros(old_space.shape, dtype=np.int64)], "observation_managers": [om]},)
+        types=(OneShotRLAgent,), params=({"models": [lambda obs: np.zeros(old_space.shape, dtype=np.int64)], "observation_encoders": [om]},)
     )
     world.step()
-    assert type(agent._obs_managers[0]) is FlexibleObservationManager
-    assert type(agent._action_managers[0]) is FlexibleActionManager
+    assert type(agent._obs_encoders[0]) is FlexibleObservationEncoder
+    assert type(agent._action_decoders[0]) is FlexibleActionDecoder

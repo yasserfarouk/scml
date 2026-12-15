@@ -12,12 +12,12 @@ import pytest
 
 from scml.oneshot.agents import GreedyOneShotAgent
 from scml.oneshot.context import ANACOneShotContext, ConsumerContext, SupplierContext
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.driver import WorldDriver
 from scml.oneshot.rl.env import OneShotEnv
-from scml.oneshot.rl.observation import FlexibleObservationManager
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.single_price import make_single_price_context
 
 
@@ -31,7 +31,7 @@ def _deterministic_policy(space):
 
 
 def _managers(context):
-    return make_observation_manager(context), make_action_manager(context)
+    return make_observation_encoder(context), make_action_decoder(context)
 
 
 def _deployed_observations(context, seed, policy):
@@ -46,7 +46,7 @@ def _deployed_observations(context, seed, policy):
     np.random.seed(seed)
     om, am = _managers(context)
     world, agents = context.generate(
-        types=(OneShotRLAgent,), params=({"models": [model], "observation_managers": [om], "action_managers": [am]},)
+        types=(OneShotRLAgent,), params=({"models": [model], "observation_encoders": [om], "action_decoders": [am]},)
     )
     world.mechanisms["negmas.sao.SAOMechanism"]["sync_calls"] = True
     world.run()
@@ -122,15 +122,15 @@ def test_same_seed_same_episode():
     assert run() == run()
 
 
-class _BrokenActionManager(FlexibleActionManager):
+class _BrokenActionDecoder(FlexibleActionDecoder):
     def decode(self, awi, action):
         raise ZeroDivisionError("broken decode")
 
 
 def test_agent_errors_reach_the_learner_even_when_the_world_isolates_them():
     context = make_single_price_context(SupplierContext, n_steps=5)  # 2027 worlds isolate agent exceptions
-    om = make_observation_manager(context)
-    env = OneShotEnv(_BrokenActionManager(context), om, context=context, extra_checks=False)
+    om = make_observation_encoder(context)
+    env = OneShotEnv(_BrokenActionDecoder(context), om, context=context, extra_checks=False)
     obs, _ = env.reset(seed=1)
     with pytest.raises(ZeroDivisionError, match="broken decode"):
         env.step(env.action_space.sample())
@@ -173,19 +173,19 @@ def test_driver_serves_several_controlled_agents():
     np.random.seed(0)
 
     def params():
-        om, am = FlexibleObservationManager(context), FlexibleActionManager(context)
-        return {"models": [None], "observation_managers": [om], "action_managers": [am]}
+        om, am = FlexibleObservationEncoder(context), FlexibleActionDecoder(context)
+        return {"models": [None], "observation_encoders": [om], "action_decoders": [am]}
 
     world, agents = context.generate(types=(OneShotRLAgent, OneShotRLAgent), params=(params(), params()))
     ids = [a.id for a in agents]
     driver = WorldDriver(world, ids)
-    space = agents[0]._action_managers[0].make_space()
+    space = agents[0]._action_decoders[0].make_space()
     counts = dict.fromkeys(ids, 0)
     request = driver.next_request()
     while request is not None:
         aid, obs = request
         assert driver.pending == aid
-        assert agents[ids.index(aid)]._obs_managers[0].make_space().contains(obs)
+        assert agents[ids.index(aid)]._obs_encoders[0].make_space().contains(obs)
         counts[aid] += 1
         driver.respond(aid, space.sample())
         request = driver.next_request()

@@ -15,7 +15,7 @@ import pytest
 
 from scml.oneshot.agents import GreedyOneShotAgent, Placeholder
 from scml.oneshot.context import ConsumerContext, GeneralContext, SupplierContext
-from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotRLAgent
+from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder, OneShotRLAgent
 from scml.oneshot.world import SCML2024OneShotWorld
 
 
@@ -33,7 +33,7 @@ class _CountingModel:
 
     def __init__(self, tag: str, context):
         self.tag = tag
-        self.n = FlexibleActionManager(context).make_space().nvec  # type: ignore[attr-defined]
+        self.n = FlexibleActionDecoder(context).make_space().nvec  # type: ignore[attr-defined]
 
     def __call__(self, obs):
         _CountingModel.calls[self.tag] = _CountingModel.calls.get(self.tag, 0) + 1
@@ -45,8 +45,8 @@ def _supplier_consumer_params() -> dict:
     sup, con = SupplierContext(), ConsumerContext()
     return {
         "models": [_CountingModel("supplier", sup), _CountingModel("consumer", con)],
-        "observation_managers": [FlexibleObservationManager(sup), FlexibleObservationManager(con)],
-        "action_managers": [FlexibleActionManager(sup), FlexibleActionManager(con)],
+        "observation_encoders": [FlexibleObservationEncoder(sup), FlexibleObservationEncoder(con)],
+        "action_decoders": [FlexibleActionDecoder(sup), FlexibleActionDecoder(con)],
     }
 
 
@@ -127,13 +127,13 @@ def test_extract_context_params_with_a_fixed_number_of_agents_per_process():
 
 
 # ---------------------------------------------------------------------------------------------
-# default managers of OneShotRLAgent
+# default codec of OneShotRLAgent
 # ---------------------------------------------------------------------------------------------
 
 
-def test_default_action_managers_follow_the_observation_managers_context():
-    """A model trained in a supplier context, deployed with only its observation manager, must get the action
-    manager (and action space) of that context, not the ANAC one (different number of partners)."""
+def test_default_action_decoders_follow_the_observation_encoders_context():
+    """A model trained in a supplier context, deployed with only its observation encoder, must get the action
+    decoder (and action space) of that context, not the ANAC one (different number of partners)."""
     _CountingModel.calls = {}
     random.seed(0)
     np.random.seed(0)
@@ -141,14 +141,14 @@ def test_default_action_managers_follow_the_observation_managers_context():
     world, (agent,) = context.generate()
     world.run()
     assert agent._valid_index == 0
-    assert isinstance(agent._action_managers[0].context, SupplierContext)
+    assert isinstance(agent._action_decoders[0].context, SupplierContext)
     assert _CountingModel.calls["supplier"] > 0
 
 
 class _SupplierObsOnlyRL(OneShotRLAgent):
-    """Deployed with a supplier model and its observation manager only."""
+    """Deployed with a supplier model and its observation encoder only."""
 
     def __init__(self, *args, **kwargs):
         sup = SupplierContext()
-        params = {"models": [_CountingModel("supplier", sup)], "observation_managers": [FlexibleObservationManager(sup)]}
+        params = {"models": [_CountingModel("supplier", sup)], "observation_encoders": [FlexibleObservationEncoder(sup)]}
         super().__init__(*args, **(kwargs | params))
