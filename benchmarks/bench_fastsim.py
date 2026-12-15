@@ -1,7 +1,7 @@
 """Benchmark of the fast single-price simulator (`FastOneShotEnv`) against `OneShotEnv` on the same 2027 context.
 
 Both environments use the same context (``make_single_price_context(ANACOneShotContext, n_steps=...)``), the same
-price-free managers and a random policy. Runs alternate between the two environments (interleaved, so both see the
+price-free codec and a random policy. Runs alternate between the two environments (interleaved, so both see the
 same machine load) and the script reports the median and the range [min, max] of:
 
 - steps/s: environment steps per second. A `FastOneShotEnv` step is one decision of the agent (one per negotiation
@@ -32,22 +32,22 @@ from scml.oneshot.context import ANACOneShotContext
 from scml.oneshot.rl.env import OneShotEnv
 from scml.oneshot.rl.fastsim import FastOneShotEnv, FastOneShotMAEnv
 from scml.oneshot.rl.multi_env import OneShotMAEnv
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.single_price import make_single_price_context
 
 
 def make_env(kind: str, n_steps: int, n_agents: int = 1):
     if n_agents > 1:
         context = make_single_price_context(ANACOneShotContext, n_steps=n_steps, placeholder_types=(Placeholder,) * n_agents)
-        am, om = make_action_manager(context), make_observation_manager(context)
+        am, om = make_action_decoder(context), make_observation_encoder(context)
         if kind == "fast":
-            return FastOneShotMAEnv(action_managers=am, observation_managers=om, context=context)
-        return OneShotMAEnv(action_managers=am, observation_managers=om, context=context)
+            return FastOneShotMAEnv(action_decoders=am, observation_encoders=om, context=context)
+        return OneShotMAEnv(action_decoders=am, observation_encoders=om, context=context)
     context = make_single_price_context(ANACOneShotContext, n_steps=n_steps)
-    am, om = make_action_manager(context), make_observation_manager(context)
+    am, om = make_action_decoder(context), make_observation_encoder(context)
     if kind == "fast":
-        return FastOneShotEnv(action_manager=am, observation_manager=om, context=context)
-    return OneShotEnv(action_manager=am, observation_manager=om, context=context, extra_checks=False)
+        return FastOneShotEnv(action_decoder=am, observation_encoder=om, context=context)
+    return OneShotEnv(action_decoder=am, observation_encoder=om, context=context, extra_checks=False)
 
 
 def current_day(env) -> int:

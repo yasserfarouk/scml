@@ -2,7 +2,7 @@
 Settings shared by training (train.py), evaluation (evaluate.py) and the agent (myagent.py).
 
 Most of your work happens here: change the number of factories trained together, the observation and
-action managers (what the policy sees and decides), the reward or the training algorithm.
+action decoders (what the policy sees and decides), the reward or the training algorithm.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from scml.oneshot.context import ANACOneShotContext, BaseContext
 from scml.oneshot.rl import model_wrapper
 from scml.oneshot.rl.marl import deployment_context, make_marl_context, make_marl_env
 from scml.oneshot.rl.multi_env import OneShotMAEnv
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.selfplay import SelfPlayMAEnv, make_selfplay_env
 from scml.oneshot.rl.single_price import make_single_price_context
 
@@ -49,14 +49,14 @@ MODEL_PATH = Path(__file__).parent / "models" / "policy.zip"
 """Where train.py saves the policy and from where MyAgent loads it."""
 
 
-def observation_manager(context: BaseContext):
+def observation_encoder(context: BaseContext):
     """What the policy observes. Must be identical in training and deployment."""
-    return make_observation_manager(context)
+    return make_observation_encoder(context)
 
 
-def action_manager(context: BaseContext):
+def action_decoder(context: BaseContext):
     """How the policy's actions become offers. Must be identical in training and deployment."""
-    return make_action_manager(context)
+    return make_action_decoder(context)
 
 
 def training_context(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS) -> BaseContext:
@@ -70,8 +70,8 @@ def make_env(n_agents: int = N_AGENTS, n_steps: int = TRAINING_DAYS, simulator: 
     # deployment_timing: the standard simulator asks the policy when a deployed agent would (as the fast one does)
     return make_marl_env(
         context,
-        observation_manager=observation_manager(context),
-        action_manager=action_manager(context),
+        observation_encoder=observation_encoder(context),
+        action_decoder=action_decoder(context),
         fast=simulator,
         deployment_timing=True,
     )
@@ -95,15 +95,15 @@ def make_all_env(
         reward=reward,
         agents_per_level=agents_per_level,
         pad=pad,
-        observation_manager=observation_manager,
-        action_manager=action_manager,
+        observation_encoder=observation_encoder,
+        action_decoder=action_decoder,
     )
 
 
-def deployment_managers():
-    """Managers for the deployed agent: same spaces as in training, but accepting any competition world."""
+def deployment_codec():
+    """Codec for the deployed agent: same spaces as in training, but accepting any competition world."""
     context = deployment_context(make_single_price_context(ANACOneShotContext, year=YEAR))
-    return observation_manager(context), action_manager(context)
+    return observation_encoder(context), action_decoder(context)
 
 
 def load_model(path: str | Path | None = None):

@@ -4,11 +4,11 @@
 worlds with the fast simulator (`FastOneShotEnv`) and evaluates them in real `SCML2027OneShotWorld`
 worlds against the built-in agents. The run is self-contained.
 
-| setting    | training worlds                                  | managers (spaces)                                    |
+| setting    | training worlds                                  | codec (spaces)                                    |
 |------------|--------------------------------------------------|------------------------------------------------------|
-| `supplier` | `SupplierContext` (agent on the first level)     | price-free managers of `SupplierContext`             |
-| `consumer` | `ConsumerContext` (agent on the last level)      | price-free managers of `ConsumerContext`             |
-| `mixture`  | half the environments supplier, half consumer    | price-free managers of `ANACOneShotContext` (both)   |
+| `supplier` | `SupplierContext` (agent on the first level)     | price-free codec of `SupplierContext`             |
+| `consumer` | `ConsumerContext` (agent on the last level)      | price-free codec of `ConsumerContext`             |
+| `mixture`  | half the environments supplier, half consumer    | price-free codec of `ANACOneShotContext` (both)   |
 
 `--setting all` trains the three settings and then evaluates in real worlds:
 
@@ -18,7 +18,7 @@ worlds against the built-in agents. The run is self-contained.
   model whose context accepts its position in the world) in ANAC worlds.
 
 The baselines are placed in the *same* worlds (same seeds), so the comparison is paired:
-`random-policy(...)` (a random policy using the same managers, i.e. an untrained model),
+`random-policy(...)` (a random policy using the same codec, i.e. an untrained model),
 `GreedyOneShotAgent`, `RandDistOneShotAgent`, `EqualDistOneShotAgent` and `SyncRandomOneShotAgent`.
 The script fails if an RL agent did not call its model in any evaluation world, so a silent fallback
 to `GreedyOneShotAgent` cannot pass for a trained policy.
@@ -66,7 +66,7 @@ update dominates.
 
 Smoke result on the laptop (one seed, consumer setting, 400k steps, 10 paired evaluation worlds of
 50 days): the trained consumer policy scored 0.987 +- 0.012 (sem). Paired differences: +0.062 +- 0.029
-to the untrained policy with the same managers (better in 8/10 worlds), +0.322 +- 0.083 to Greedy
+to the untrained policy with the same codec (better in 8/10 worlds), +0.322 +- 0.083 to Greedy
 (9/10), and -0.075 +- 0.013 to the random-distribution built-ins (about 1.06; 0/10). The learning
 curve (mean episode reward -0.116 -> -0.035 over 400k steps) was still improving, hence the
 longer run above.
@@ -87,7 +87,7 @@ longer run above.
 The score of an agent is its final balance divided by its initial balance (1.0 means no profit).
 Compare an RL agent with the other agents of the same context: all were evaluated in the same worlds
 (only the evaluated agent changes), so the paired differences are what matter. A trained policy
-should beat `random-policy(...)` (an untrained policy with the same managers) and
+should beat `random-policy(...)` (an untrained policy with the same codec) and
 `GreedyOneShotAgent`; whether it reaches the random-distribution built-ins is what the long run tests. The random-distribution built-ins
 (`RandDistOneShotAgent`, `EqualDistOneShotAgent`, `SyncRandomOneShotAgent`) are strong in these worlds.
 
@@ -97,13 +97,13 @@ To deploy a trained model (e.g. in a tournament):
 from stable_baselines3 import PPO
 from scml.oneshot.rl import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
-from examples.rl.contextual_training import managers_for  # or rebuild the same managers
+from examples.rl.contextual_training import codec_for  # or rebuild the same codec
 
 
 class MyAgent(OneShotRLAgent):
     def __init__(self, *args, **kwargs):
         settings = ("supplier", "consumer")
-        obs, act = zip(*(managers_for(s) for s in settings))
+        obs, act = zip(*(codec_for(s) for s in settings))
         models = [
             model_wrapper(
                 PPO.load(f"runs/contextual/{s}/model.zip"), deterministic=True
@@ -113,8 +113,8 @@ class MyAgent(OneShotRLAgent):
         super().__init__(
             *args,
             models=models,
-            observation_managers=obs,
-            action_managers=act,
+            observation_encoders=obs,
+            action_decoders=act,
             **kwargs,
         )
 ```

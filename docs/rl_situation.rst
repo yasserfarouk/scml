@@ -27,7 +27,7 @@ Dynamic features (change during the episode)
    and demand, today's penalties, balance, the partners' current offers, and
    running fill rates per side.
 Per-slot features
-   Partners occupy a fixed number of slots, the same slots the action manager
+   Partners occupy a fixed number of slots, the same slots the action decoder
    uses: 4 supplier and 4 consumer slots of up to two partners each. Each slot
    has a mask (it holds a real partner), its group size, and running summaries
    of the quantities agreed with and offered by its partners.
@@ -40,14 +40,14 @@ fixed maxima, so one policy runs in worlds of any size. The observation size
 depends only on the constructor arguments, never on the world or the agent's
 level. This is what parameter sharing in MARL needs.
 
-Two managers append these features to the existing observation, normalized to
+Two observation encoders append these features to the existing observation, normalized to
 ``[0, 1]``, and return a ``Box`` space:
 
-- ``SituationObservationManager`` for multi-price worlds (2024);
-- ``PriceFreeSituationObservationManager`` for single-price worlds (2027). It
+- ``SituationObservationEncoder`` for multi-price worlds (2024);
+- ``PriceFreeSituationObservationEncoder`` for single-price worlds (2027). It
   drops every price part.
 
-``SituationWrapper`` adds the features to any other observation manager.
+``SituationWrapper`` adds the features to any other observation encoder.
 
 Training and deployment
 -----------------------
@@ -58,35 +58,35 @@ Training and deployment
     from scml.oneshot.rl.common import model_wrapper
     from scml.oneshot.rl.fastsim import FastOneShotEnv
     from scml.oneshot.rl.situation import (
-        make_situation_managers,
+        make_situation_codec,
         situation_training_context,
     )
     from stable_baselines3 import PPO
 
     # train ONE policy on every ANAC 2027 world, using the fast simulator
-    obs_manager, action_manager = make_situation_managers(year=2027, deployment=False)
+    obs_encoder, action_decoder = make_situation_codec(year=2027, deployment=False)
     env = FastOneShotEnv(
-        action_manager=action_manager,
-        observation_manager=obs_manager,
+        action_decoder=action_decoder,
+        observation_encoder=obs_encoder,
         context=situation_training_context(year=2027),
     )
     model = PPO("MlpPolicy", env).learn(1_000_000)
 
     # deploy it in any OneShot world: no context matching, no fallback
-    obs_manager, action_manager = make_situation_managers(year=2027)
+    obs_encoder, action_decoder = make_situation_codec(year=2027)
     agent_params = dict(
         models=[model_wrapper(model, deterministic=True)],
-        observation_managers=[obs_manager],
-        action_managers=[action_manager],
+        observation_encoders=[obs_encoder],
+        action_decoders=[action_decoder],
     )
     # e.g. world_type.replace_agents(config, placeholder_types, (OneShotRLAgent,), (agent_params,))
 
-With ``deployment=True`` (the default), the managers' context is an
+With ``deployment=True`` (the default), the codec's context is an
 ``AnyOneShotWorldContext``. It accepts every OneShot world with at most 8
 factories per level, whatever its agent types and number of days. A
-``OneShotRLAgent`` with these managers therefore always runs its model.
+``OneShotRLAgent`` with this codec therefore always runs its model.
 
-For 2024 worlds, use ``make_situation_managers(year=2024)`` and train with
+For 2024 worlds, use ``make_situation_codec(year=2024)`` and train with
 ``OneShotEnv``. The fast simulator supports single-price worlds only.
 
 Combining situations and contexts
@@ -97,11 +97,11 @@ Contexts are still useful for shaping the training distribution:
 - ``MixtureEnv`` samples one of several environments, for example one per
   context, at every reset. One situation-aware policy then trains on the
   mixture and is deployed alone.
-- ``make_situation_managers(include_context_id=True)`` adds the coarse
+- ``make_situation_codec(include_context_id=True)`` adds the coarse
   context id to the features.
-- For MARL, pass the same managers to ``OneShotMAEnv``. All agents share the
+- For MARL, pass the same codec to ``OneShotMAEnv``. All agents share the
   same spaces, so parameter sharing (self-play) works.
-- If an environment rejects the managers' context, build the managers with
+- If an environment rejects the codec's context, build the codec with
   ``context=`` set to the environment's training context. The spaces stay the
   same as long as that context keeps the ANAC ranges of partners and lines.
 

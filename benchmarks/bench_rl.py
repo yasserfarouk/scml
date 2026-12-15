@@ -50,9 +50,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from scml.oneshot.context import ANACOneShotContext, FixedPartnerNumbersOneShotContext, SupplierContext
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.env import OneShotEnv
-from scml.oneshot.rl.observation import FlexibleObservationManager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder
 from scml.std.agents.nothing import StdPlaceholder
 from scml.std.context import FixedPartnerNumbersStdContext
 from scml.std.rl.env import StdEnv
@@ -68,8 +68,8 @@ def _oneshot(context_type, continuous=False, extra_checks=True):
     def make():
         context = context_type()
         return OneShotEnv(
-            action_manager=FlexibleActionManager(context=context, continuous=continuous),
-            observation_manager=FlexibleObservationManager(context=context, continuous=continuous),
+            action_decoder=FlexibleActionDecoder(context=context, continuous=continuous),
+            observation_encoder=FlexibleObservationEncoder(context=context, continuous=continuous),
             context=context,
             extra_checks=extra_checks,
         )
@@ -81,8 +81,8 @@ def _std(context_type=FixedPartnerNumbersStdContext, continuous=False):
     def make():
         context = context_type()
         kwargs = {
-            "action_manager": FlexibleActionManager(context=context, continuous=continuous),
-            "observation_manager": FlexibleObservationManager(context=context, continuous=continuous),
+            "action_decoder": FlexibleActionDecoder(context=context, continuous=continuous),
+            "observation_encoder": FlexibleObservationEncoder(context=context, continuous=continuous),
             "context": context,
             # extra_checks would fail: the context checks for the OneShot Placeholder type
             "extra_checks": False,
@@ -195,8 +195,8 @@ def bench_sb3(timesteps: int, seed: int):
 
 def wall_clock_slots(env: OneShotEnv) -> set[int]:
     """Observation slots that depend on wall-clock time (relative times), see the module remarks."""
-    m = env._obs_manager
-    if not isinstance(m, FlexibleObservationManager):
+    m = env._obs_encoder
+    if not isinstance(m, FlexibleObservationEncoder):
         return set()
     offset = 2 * m.n_partners * (1 + m.n_past_received_offers)
     # extra_obs order: needed sales, needed supplies, level, relative time, negotiation relative time, ...

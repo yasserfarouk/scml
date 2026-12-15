@@ -65,17 +65,17 @@ from scml.oneshot.context import (
     WeakConsumerContext,
     WeakSupplierContext,
 )
-from scml.oneshot.rl.action import FlexibleActionManager
+from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.env import OneShotEnv
-from scml.oneshot.rl.observation import FlexibleObservationManager
-from scml.oneshot.rl.price_free import make_action_manager, make_observation_manager
+from scml.oneshot.rl.observation import FlexibleObservationEncoder
+from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.single_price import make_single_price_context
 from scml.oneshot.rl.situation import (
     AnyOneShotWorldContext,
     MixtureEnv,
     accept_any_agent_type,
-    make_situation_managers,
+    make_situation_codec,
 )
 
 CONTEXTS2 = (SupplierContext, ConsumerContext)
@@ -106,7 +106,7 @@ def year_of(arm: str) -> int:
     return 2024 if arm.endswith("2024") else 2027
 
 
-# ----------------------------------------------------------------------------------------------- contexts / managers
+# ----------------------------------------------------------------------------------------------- contexts / codecs
 
 
 def train_context(year: int, context_type=ANACOneShotContext, **kwargs):
@@ -116,39 +116,39 @@ def train_context(year: int, context_type=ANACOneShotContext, **kwargs):
     return context_type(year=year, **kwargs)
 
 
-def context_managers(year: int, context_type, deployment: bool, **kw):
-    """Managers of one contextual model (spaces from the context itself, as the contexts approach does)."""
+def context_codec(year: int, context_type, deployment: bool, **kw):
+    """Codec of one contextual model (spaces from the context itself, as the contexts approach does)."""
     ctx = train_context(year, context_type, **kw)
     if deployment:
         ctx = accept_any_agent_type(ctx)  # still rejects worlds outside the context's ranges: that is the selection
     if year >= 2027:
-        return make_observation_manager(ctx), make_action_manager(ctx)
-    return FlexibleObservationManager(ctx), FlexibleActionManager(ctx)
+        return make_observation_encoder(ctx), make_action_decoder(ctx)
+    return FlexibleObservationEncoder(ctx), FlexibleActionDecoder(ctx)
 
 
-def broad_managers(year: int, deployment: bool, **kw):
-    """Default (no situation) managers built on the broad context."""
+def broad_codec(year: int, deployment: bool, **kw):
+    """The default (no situation) codec built on the broad context."""
     ctx = train_context(year, ANACOneShotContext, **kw)
     if deployment:
         ctx = make_single_price_context(AnyOneShotWorldContext, year=year) if year >= 2027 else AnyOneShotWorldContext(year=year)
     if year >= 2027:
-        return make_observation_manager(ctx), make_action_manager(ctx)
-    return FlexibleObservationManager(ctx), FlexibleActionManager(ctx)
+        return make_observation_encoder(ctx), make_action_decoder(ctx)
+    return FlexibleObservationEncoder(ctx), FlexibleActionDecoder(ctx)
 
 
-def arm_managers(arm: str, deployment: bool, context_type=None, **kw):
-    """(observation manager, action manager) of an arm (of the given sub-context for contextual arms).
+def arm_codec(arm: str, deployment: bool, context_type=None, **kw):
+    """(observation encoder, action decoder) of an arm (of the given sub-context for contextual arms).
 
-    ``kw`` (e.g. ``n_steps``) go to the training context of the managers (only when not ``deployment``)."""
+    ``kw`` (e.g. ``n_steps``) go to the training context of the codec (only when not ``deployment``)."""
     year = year_of(arm)
     if deployment:
         kw = {}
     if arm.startswith("context"):
-        return context_managers(year, context_type, deployment, **kw)
+        return context_codec(year, context_type, deployment, **kw)
     if arm.startswith("baseline"):
-        return broad_managers(year, deployment, **kw)
+        return broad_codec(year, deployment, **kw)
     ctx = None if deployment else train_context(year, ANACOneShotContext, **kw)
-    return make_situation_managers(year, include_context_id=arm == "situation_ctxid", deployment=deployment, context=ctx)
+    return make_situation_codec(year, include_context_id=arm == "situation_ctxid", deployment=deployment, context=ctx)
 
 
 def arm_models(arm: str) -> list[tuple[str, Any]]:
@@ -172,14 +172,14 @@ def _make_env(arm: str, context_type=None, n_steps=None):
     if arm == "situation_mixture":
         envs = []
         for c in (*CONTEXTS6, ANACOneShotContext):
-            o, a = arm_managers(arm, deployment=False, **kw)
-            envs.append(FastOneShotEnv(action_manager=a, observation_manager=o, context=train_context(year, c, **kw)))
+            o, a = arm_codec(arm, deployment=False, **kw)
+            envs.append(FastOneShotEnv(action_decoder=a, observation_encoder=o, context=train_context(year, c, **kw)))
         return MixtureEnv(envs)
-    o, a = arm_managers(arm, deployment=False, context_type=context_type, **kw)
+    o, a = arm_codec(arm, deployment=False, context_type=context_type, **kw)
     ctx = train_context(year, context_type or ANACOneShotContext, **kw)
     if year >= 2027:
-        return FastOneShotEnv(action_manager=a, observation_manager=o, context=ctx)
-    return OneShotEnv(action_manager=a, observation_manager=o, context=ctx, extra_checks=False)
+        return FastOneShotEnv(action_decoder=a, observation_encoder=o, context=ctx)
+    return OneShotEnv(action_decoder=a, observation_encoder=o, context=ctx, extra_checks=False)
 
 
 class MAVecEnv:
@@ -202,10 +202,10 @@ class MAVecEnv:
         self.envs = []
         for _ in range(n_worlds):
             ctx = make_single_price_context(ANACOneShotContext, placeholder_types=(Placeholder,) * n_agents, **kw)
-            o, a = make_situation_managers(2027, deployment=False)
-            self.envs.append(OneShotMAEnv(action_managers=a, observation_managers=o, context=ctx, check_context=False))
+            o, a = make_situation_codec(2027, deployment=False)
+            self.envs.append(OneShotMAEnv(action_decoders=a, observation_encoders=o, context=ctx, check_context=False))
         self.n_agents = n_agents
-        o, a = make_situation_managers(2027)
+        o, a = make_situation_codec(2027)
         self._seed = seed
         self._actions = None
         self._returns = np.zeros(n_worlds * n_agents)
@@ -386,20 +386,20 @@ def agent_spec(arm: str, run: Path, ckpt: str | None = None):
         path = run / (f"{name}_ckpt{ckpt}" if ckpt else name)
         model = PPO.load(path, device="cpu")
         models.append(_policy(model))
-        o, a = arm_managers(arm, deployment=True, context_type=ctype)
+        o, a = arm_codec(arm, deployment=True, context_type=ctype)
         if o.make_space() != model.observation_space or a.make_space() != model.action_space:
             raise RuntimeError(
                 f"{arm}/{name}: deployment spaces differ from the trained model's: {o.make_space()} vs {model.observation_space}"
             )
         oms.append(o)
         ams.append(a)
-    return OneShotRLAgent, {"models": models, "observation_managers": oms, "action_managers": ams, "fallback_type": GreedyOneShotAgent}
+    return OneShotRLAgent, {"models": models, "observation_encoders": oms, "action_decoders": ams, "fallback_type": GreedyOneShotAgent}
 
 
 def random_spec(year: int):
-    o, a = make_situation_managers(year)
+    o, a = make_situation_codec(year)
     sp = a.make_space()
-    return OneShotRLAgent, {"models": [lambda obs: sp.sample()], "observation_managers": [o], "action_managers": [a], "fallback_type": None}
+    return OneShotRLAgent, {"models": [lambda obs: sp.sample()], "observation_encoders": [o], "action_decoders": [a], "fallback_type": None}
 
 
 def eval_config(year: int, i: int, n_steps=None):

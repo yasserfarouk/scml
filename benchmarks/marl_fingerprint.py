@@ -55,11 +55,11 @@ def plain_world(seed: int) -> str:
 
 def single_env(seed: int) -> str:
     from scml.oneshot.context import ANACOneShotContext
-    from scml.oneshot.rl import FlexibleActionManager, FlexibleObservationManager, OneShotEnv
+    from scml.oneshot.rl import FlexibleActionDecoder, FlexibleObservationEncoder, OneShotEnv
 
     _seed(seed)
     ctx = ANACOneShotContext(n_steps=10)
-    env = OneShotEnv(FlexibleActionManager(ctx), FlexibleObservationManager(ctx), context=ctx)
+    env = OneShotEnv(FlexibleActionDecoder(ctx), FlexibleObservationEncoder(ctx), context=ctx)
     env.action_space.seed(seed)
     obs, _ = env.reset(seed=seed)
     trace = [obs.tolist()]

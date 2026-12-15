@@ -18,13 +18,13 @@ So the template:
 
 In 2027 OneShot, only the quantity of an offer is open. The delivery day is always the current day, and the
 unit price is fixed too: it is the product's trading price, rounded, set when the negotiation is created. So the
-policy only decides quantities (the price-free observation and action managers of `scml.oneshot.rl.price_free`).
+policy only decides quantities (the price-free codec of `scml.oneshot.rl.price_free`).
 
 ## Files
 
 - `myagent/myagent.py`: the agent you submit (`MyAgent`). It loads `models/policy.zip`.
 - `myagent/common.py`: settings shared by training and the agent: number of controlled factories, days per
-  training world, observation/action managers, algorithm, model path. Most of your work happens here.
+  training world, codec, algorithm, model path. Most of your work happens here.
 - `myagent/train.py`: trains and saves the policy (self-play in some factories, `--mode selfplay-all` for every
   factory, or a single-agent baseline with `--mode single`).
 - `myagent/evaluate.py`: evaluates the saved policy in one factory of normal 2027 worlds (and, with `--selfplay N`,
@@ -89,9 +89,9 @@ policy only decides quantities (the price-free observation and action managers o
 
    `evaluate` places every candidate in the same factory of the same worlds, so the scores are directly
    comparable. It also reports worlds in which an RL agent used its **fallback** agent instead of the policy
-   (that happens when the managers do not accept the world); such scores are not the policy's.
+   (that happens when the codec does not accept the world); such scores are not the policy's.
 
-5. Ideas: change the observation manager (`common.observation_manager`, any `ObservationManager` works), the
+5. Ideas: change the observation encoder (`common.observation_encoder`, any `ObservationEncoder` works), the
    reward (`make_marl_env(reward_function=...)`), the number of self-play factories, train a population
    (per-agent policies, e.g. with RLlib: `examples/marl/rllib_selfplay.py` in the scml repository) or mix
    self-play with built-in partners.

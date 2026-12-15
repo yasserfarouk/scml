@@ -4,6 +4,29 @@ Changelog
 Unreleased
 ----------
 
+**Renamed: RL observation managers and action managers are now observation encoders and action decoders**
+
+The pair of an observation encoder and an action decoder is called the *codec*. The old names keep working (the same
+class objects, so ``isinstance`` checks and saved models keep working) but emit a ``DeprecationWarning`` naming the
+replacement; they will be removed in a future version.
+
+* Classes: ``ObservationManager`` -> ``ObservationEncoder``, ``ActionManager`` -> ``ActionDecoder``, and their
+  subclasses ``BaseObservationManager``, ``FlexibleObservationManager``, ``DefaultObservationManager``,
+  ``PriceFreeObservationManager``, ``SituationObservationManager``, ``PriceFreeSituationObservationManager``,
+  ``FlexibleActionManager``, ``DefaultActionManager``, ``PriceFreeActionManager`` -> ``...ObservationEncoder`` /
+  ``...ActionDecoder`` (OneShot and Std).
+* Functions: ``make_observation_manager`` -> ``make_observation_encoder``, ``make_action_manager`` ->
+  ``make_action_decoder``, ``default_single_price_managers`` -> ``default_single_price_codec``,
+  ``make_situation_managers`` -> ``make_situation_codec``, ``selfplay_managers`` -> ``selfplay_codec``.
+* Keyword arguments (``OneShotRLAgent``/``StdRLAgent``, ``OneShotEnv``/``StdEnv``, ``OneShotMAEnv``/``StdMAEnv``,
+  ``FastOneShotEnv``, ``FastOneShotMAEnv``, ``make_rl_env``, ``make_marl_env``, ``make_selfplay_env``,
+  ``selfplay_codec``, ``rl_competitor``, ``greedy_policy``): ``observation_manager(s)`` -> ``observation_encoder(s)``,
+  ``action_manager(s)`` -> ``action_decoder(s)``, ``observation_manager_params`` -> ``observation_encoder_params``,
+  ``action_manager_params`` -> ``action_decoder_params``, ``obs_manager`` -> ``obs_encoder``. Passing both an old
+  and its new keyword raises ``TypeError``. ``rl_agent_params`` returns the new keys.
+* Methods: ``OneShotMAEnv.observation_manager(agent)`` / ``action_manager(agent)`` (and ``FastOneShotMAEnv``'s) ->
+  ``observation_encoder(agent)`` / ``action_decoder(agent)``.
+
 **Self-play evaluation** (``scml.selfplay``, see ``docs/selfplay.rst``)
 
 * ``selfplay_evaluation(competitors, track="oneshot"|"std", year=2027, n_configs=20, ...)``: every factory runs its own,
@@ -43,23 +66,23 @@ Unreleased
   configuration with an optional pinned ``agents_per_level``; ``selfplay_metrics`` reports ``n_rl_fallbacks``.
 * MARL template: ``--mode selfplay-all`` next to ``selfplay`` and ``single``; ``evaluate --selfplay N`` adds the
   self-play evaluation; ``run_experiment.sh`` compares the three modes on the same budget under both evaluations.
-* Fixes: the price-aware action managers decoded price indices into prices below the negotiation's price range when
+* Fixes: the price-aware action decoders decoded price indices into prices below the negotiation's price range when
   the range had more prices than ``n_prices`` (all Std RL agents offered invalid prices and never agreed with each
   other); indices are now spread over the range. Deployment contexts accept every number of levels in their range
-  (Std 2027 managers rejected 2-level worlds) and can be pickled (RL agents can run in worker processes).
+  (the Std 2027 codec rejected 2-level worlds) and can be pickled (RL agents can run in worker processes).
   Generating self-play configs and running self-play worlds serially no longer leave the global generators (and
   negmas' global seed) changed (``scml.selfplay.preserved_random_state``).
 * Contextual self-play: ``make_selfplay_env``, ``make_marl_env(control="all")``, ``make_rl_env(opponents="self")``,
   ``train_selfplay_policy`` and ``train_selfplay_single`` accept ``context=``. The policy (or the learner and its
   frozen copies) controls every placeholder of the context's worlds; any built-in agents of the context run the other
-  factories. ``check_context`` (default on) checks the managers against worlds sampled from the context.
+  factories. ``check_context`` (default on) checks the codec against worlds sampled from the context.
   ``context_size`` gives the environment's size key.
 
 **Bug fixes**
 
 * RL deployment contexts check the world's own factories per level and production lines. They used to read
   ``world.info``, which keeps the generator's arguments (e.g. the ``(4, 8)`` range of factories per level), so a
-  world with more partners than the managers handle was accepted.
+  world with more partners than the codec handles was accepted.
 
 * A negotiation request rejected by the partner no longer crashes OneShot and Std worlds (2024+):
   ``SCMLBaseWorld._request_negotiation`` returns ``None`` (and the AWI's ``request_negotiation`` ``False``) when negmas

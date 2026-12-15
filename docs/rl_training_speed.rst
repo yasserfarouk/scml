@@ -48,8 +48,8 @@ timing out):
 .. code:: python
 
     env = OneShotEnv(
-        action_manager=FlexibleActionManager(context=context),
-        observation_manager=FlexibleObservationManager(context=context),
+        action_decoder=FlexibleActionDecoder(context=context),
+        observation_encoder=FlexibleObservationEncoder(context=context),
         context=context,
         sync_calls=False,
     )
@@ -75,8 +75,8 @@ environment per core. ``make_vector_env`` wraps gymnasium's
 
     from scml.oneshot.context import FixedPartnerNumbersOneShotContext
     from scml.oneshot.rl import (
-        FlexibleActionManager,
-        FlexibleObservationManager,
+        FlexibleActionDecoder,
+        FlexibleObservationEncoder,
         OneShotEnv,
     )
     from scml.oneshot.rl.env import make_vector_env
@@ -84,11 +84,11 @@ environment per core. ``make_vector_env`` wraps gymnasium's
 
     def make_env(context_type=FixedPartnerNumbersOneShotContext):
         # create everything inside the factory: every environment needs its own
-        # observation manager (it remembers previously received offers)
+        # observation encoder (it remembers previously received offers)
         context = context_type()
         return OneShotEnv(
-            action_manager=FlexibleActionManager(context=context),
-            observation_manager=FlexibleObservationManager(context=context),
+            action_decoder=FlexibleActionDecoder(context=context),
+            observation_encoder=FlexibleObservationEncoder(context=context),
             context=context,
         )
 
@@ -123,14 +123,14 @@ kind of factory:
         model.learn(total_timesteps=100_000)
 
 The trained model is used exactly as when training with a single environment
-(e.g. with ``OneShotRLAgent`` and the same observation and action managers).
+(e.g. with ``OneShotRLAgent`` and the same codec).
 
 A fast simulator for single-price (SCML 2027) worlds
 ----------------------------------------------------
 
 In SCML 2027 OneShot every negotiation has a single price, and RL observations
-and actions ignore it (``PriceFreeObservationManager`` and
-``PriceFreeActionManager``). For these worlds ``scml.oneshot.rl.fastsim``
+and actions ignore it (``PriceFreeObservationEncoder`` and
+``PriceFreeActionDecoder``). For these worlds ``scml.oneshot.rl.fastsim``
 provides ``FastOneShotEnv``. It is a gymnasium environment backed by a
 simulator that keeps only the game rules: the days, the negotiation schedule,
 profits, bankruptcy and trading prices, written in plain python with no negmas
@@ -147,8 +147,8 @@ environment as above:
     # train, e.g. PPO("MlpPolicy", env).learn(...)
 
 Deploy the trained model with ``OneShotRLAgent(models=[model])``. In a
-single-price world, a ``OneShotRLAgent`` created without managers uses the
-same price-free managers as the environment's defaults. The environment
+single-price world, a ``OneShotRLAgent`` created without a codec uses the
+same price-free codec as the environment's defaults. The environment
 matches what a deployed agent experiences in a competition world:
 
 - one step per negotiation round in which the agent has running
@@ -192,7 +192,7 @@ Switching between the fast and the standard simulator
 
 ``make_rl_env`` (single agent) and ``make_marl_env`` (several agents) build
 the environment with the fast or the standard simulator from one switch,
-with the same observation and action managers and rewards either way:
+with the same codec and rewards either way:
 
 .. code:: python
 
@@ -242,7 +242,7 @@ What it does not do:
 Tips
 ----
 
-- Keep ``extra_checks=False`` (in the environment and the managers) for long
+- Keep ``extra_checks=False`` (in the environment and the codec) for long
   training runs; the checks are meant for debugging.
 - ``benchmarks/bench_rl.py`` measures steps/second, reset and episode times
   for the built-in environments and can profile one of them

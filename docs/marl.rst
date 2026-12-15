@@ -84,16 +84,16 @@ The environment
 
 ``make_marl_env`` returns a ``OneShotMAEnv`` (PettingZoo parallel API): every step takes one action per
 agent and returns dicts keyed ``agent_0``, ``agent_1``, ... It uses the fast settings (synchronous
-negotiator calls, no per-step logs) and, by default, the managers of a deployed ``OneShotRLAgent``: in
-2027 (single price) the price-free managers (quantities only), for earlier years (``year=2024``) the
-flexible price-aware managers. Options:
+negotiator calls, no per-step logs) and, by default, the codec of a deployed ``OneShotRLAgent``: in
+2027 (single price) the price-free codec (quantities only), for earlier years (``year=2024``) the
+flexible price-aware codec. Options:
 
 - ``context=``: any context; its ``placeholder_types`` are the controlled factories (use
   ``placeholder_levels`` to fix their levels). A context generating only placeholders controls ALL
   factories.
-- ``observation_manager=`` / ``action_manager=``: any manager (or a function of the context), e.g. the
-  situation-aware managers of ``scml.oneshot.rl.situation``. Each agent gets its own copy. Pass
-  ``check_context=False`` for managers whose context is broader than the environment's.
+- ``observation_encoder=`` / ``action_decoder=``: any encoder or decoder (or a function of the context), e.g. the
+  situation-aware codec of ``scml.oneshot.rl.situation``. Each agent gets its own copy. Pass
+  ``check_context=False`` for a codec whose context is broader than the environment's.
 - ``reward_function=``: one for all agents or one per agent (default: the change of the agent's score).
 - ``fast=True``: use ``FastOneShotMAEnv`` (2027 single-price OneShot with built-in partners): about 25x
   more simulated days per second, and the policy is asked for actions exactly when a deployed
@@ -112,7 +112,7 @@ flexible price-aware managers. Options:
 
 For the standard track pass ``track="std"`` to ``make_marl_env``, ``evaluate_single_factory`` (and pass the
 std training context to ``rl_agent_params``; the policy then runs in a ``StdRLAgent``). It uses ``StdMAEnv``
-and the std flexible managers; every helper above works the same way.
+and the std flexible codec; every helper above works the same way.
 
 Best responses and exploitability
 ---------------------------------
@@ -149,10 +149,10 @@ RLlib module as a ``OneShotRLAgent`` policy. Observations are ``MultiDiscrete``:
 Deployment
 ----------
 
-A ``OneShotRLAgent`` uses its model only if its managers' context accepts the world; otherwise it
+A ``OneShotRLAgent`` uses its model only if its codec's context accepts the world; otherwise it
 silently plays its ``fallback_type`` (``GreedyOneShotAgent``). A training context rejects worlds
 with other teams' agent types and worlds whose length is outside its ``n_steps`` range.
-``rl_agent_params`` (and ``deployment_context(context)`` if you build the managers yourself) use a
+``rl_agent_params`` (and ``deployment_context(context)`` if you build the codec yourself) use a
 context that accepts any agent type and any number of days, with unchanged spaces. A competitor
 class simply loads the model in its constructor, see ``examples/templates/marl`` (the 2027 MARL
 template: train, evaluate, submit).

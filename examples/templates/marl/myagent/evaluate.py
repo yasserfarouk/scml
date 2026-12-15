@@ -30,7 +30,7 @@ from scml.oneshot.rl.marl import evaluate_single_factory, exploitability
 from scml.oneshot.rl.selfplay import evaluate_selfplay
 from scml.oneshot.rl.single_price import make_single_price_context
 
-from .common import MODEL_PATH, YEAR, deployment_managers, load_model, load_policy, make_env
+from .common import MODEL_PATH, YEAR, deployment_codec, load_model, load_policy, make_env
 from .myagent import MyAgent
 
 BUILTINS = {"Random": RandomOneShotAgent, "SyncRandom": SyncRandomOneShotAgent, "Greedy": GreedyOneShotAgent}
@@ -60,9 +60,9 @@ def evaluate(
     if winners is not None:
         context = attrs.evolve(context, non_competitors=past_winners(winners))
     candidates: dict = {"MyAgent": (MyAgent, {})}
-    obs, act = deployment_managers()
+    obs, act = deployment_codec()
     for name, path in (baselines or {}).items():
-        candidates[name] = {"models": [load_policy(str(path))], "observation_managers": [obs], "action_managers": [act]}
+        candidates[name] = {"models": [load_policy(str(path))], "observation_encoders": [obs], "action_decoders": [act]}
     candidates.update(BUILTINS)
     results = evaluate_single_factory(candidates, n_worlds=n_worlds, context=context, seed=seed)
     print(f"Score of one factory in {n_worlds} worlds ({n_days} days, partners: {'winners ' + str(winners) if winners else 'built-ins'})")

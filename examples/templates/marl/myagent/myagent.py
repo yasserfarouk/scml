@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from scml.oneshot.rl.agent import OneShotRLAgent
 
-from .common import deployment_managers, load_policy
+from .common import deployment_codec, load_policy
 
 __all__ = ["MyAgent"]
 
@@ -25,8 +25,8 @@ class MyAgent(OneShotRLAgent):
     """
 
     def __init__(self, *args, **kwargs):
-        obs_manager, act_manager = deployment_managers()
-        kwargs.update(models=[load_policy()], observation_managers=[obs_manager], action_managers=[act_manager])
+        obs_encoder, act_decoder = deployment_codec()
+        kwargs.update(models=[load_policy()], observation_encoders=[obs_encoder], action_decoders=[act_decoder])
         super().__init__(*args, **kwargs)
 
 

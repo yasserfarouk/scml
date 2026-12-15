@@ -50,7 +50,7 @@ list is padded to the largest size. Padding agents are never active, observe zer
 the others (``infos[agent]["padding"]``). The policy can ignore them, and SuperSuit/stable-baselines3 vector
 environments work unchanged. Training on padding agents costs some samples: their actions are ignored.
 
-*Spaces.* By default the observation and action managers are those of a deployed agent (``selfplay_managers``).
+*Spaces.* By default the codec is that of a deployed agent (``selfplay_codec``).
 They are sized for competition worlds of up to 8 factories per level, so one policy fits every world size.
 
 Single learner against frozen copies
@@ -107,11 +107,11 @@ controls every placeholder of the context:
     # three copies of the learner among built-in agents
     mixed = make_rl_env(make_marl_context(3, 2027, n_steps=20), opponents="self")
 
-The context's world type sets the track. ``year`` still selects the default managers, and it must agree with the
+The context's world type sets the track. ``year`` still selects the default codec, and it must agree with the
 context on single prices, so pass ``year=2024`` for a 2024 context. Set the world size and the number of days in the
 context: ``agents_per_level``, ``pad``, ``n_steps``, ``n_processes`` and ``tournament_kwargs`` are rejected with a
-context. The default ``check_context=True`` samples worlds from the context and checks that the managers accept them
-(for example, no more partners than the managers handle). The model deploys as usual with ``rl_agent_params(model)``.
+context. The default ``check_context=True`` samples worlds from the context and checks that the codec accepts them
+(for example, no more partners than the codec handles). The model deploys as usual with ``rl_agent_params(model)``.
 
 Rewards
 -------
@@ -171,7 +171,7 @@ A self-play-trained model is evaluated in two ways:
     )
 
 ``n_rl_fallbacks`` (in every world row and in the summary) counts the factories in which an RL agent used its
-fallback agent instead of the model because its managers rejected the world. Those scores are not the model's.
+fallback agent instead of the model because its codec rejected the world. Those scores are not the model's.
 The policy is frozen into a picklable copy, so the evaluation runs in worker processes (``parallelism="parallel"``).
 
 The MARL template (``examples/templates/marl``) has a ``--mode selfplay-all`` next to ``selfplay`` and ``single``.
