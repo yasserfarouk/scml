@@ -15,6 +15,7 @@ Contents
    rl_selfplay
    rl_training_speed
    rl_situation
+   rl_bilateral
    faq
 
    .. modules/scmloneshot

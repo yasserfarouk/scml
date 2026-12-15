@@ -5,6 +5,22 @@ Unreleased
 ----------
 
 **New world parameter: negotiation_breakdown_probability**
+**Bilateral worlds: one supplier, one consumer**
+
+* ``scml.oneshot.bilateral_world`` / ``bilateral_config`` (and ``scml.std.bilateral_world`` / ``bilateral_config``)
+  create worlds with exactly one supplier and one consumer under the rules of a year. A side left unspecified is drawn
+  from a pool (default: the year's background agents, ``bilateral_pool``). With ``seed``, the same arguments give the
+  same world.
+* ``scml.oneshot.context.BilateralContext`` and ``scml.std.context.BilateralStdContext`` generate these worlds for RL,
+  with the controlled factories on the supplier side, the consumer side, either side or both. Default codecs size
+  themselves from the context (one partner slot per side). ``make_rl_env``, ``make_marl_env``, the fast simulator
+  (``fast="auto"``) and ``make_selfplay_env(context=...)`` accept them. ``repeat_world=True`` repeats one world
+  exactly (the same config and the same random state at creation).
+* ``make_selfplay_env(context=...)`` builds its default codec on contexts that set ``codec_from_context``.
+* ``FastMarket.from_context`` draws the per-day penalties from the context's ``construction_seed`` when it has one.
+* ``benchmarks/bilateral_rl.py``, ``examples/rl/bilateral.py`` and the "Bilateral worlds" documentation page.
+
+**SCML 2027 OneShot rules (provisional, may still change): price band and profit means**
 
 * OneShot worlds accept ``negotiation_breakdown_probability`` (default ``0.0``, in ``[0, 1)``): the probability that a
   negotiation still running after each round ends without agreement. No year's world rules set it. The AWI exposes
