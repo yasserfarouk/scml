@@ -36,7 +36,9 @@ Unreleased
   0.15; was 0.25).
 * ``SCML2027_STD_GENERATE_RULES`` adds factory-profile defaults of ``SCML2027StdWorld.generate``:
   ``production_costs=(2, 3)`` (scaled by the level as before), ``profit_means=(0.45, 0.55)`` and
-  ``profit_stddevs=0.02``. Year-2027 Std contexts use them too. Passing a parameter to ``generate`` still wins.
+  ``profit_stddevs=(0.02, 0.02)`` (a markup std. dev. of 0.02 at every level; a scalar ``profit_stddevs`` is
+  truncated to an integer, so the earlier default 0.05 gives 0). Year-2027 Std contexts use them too. Passing a
+  parameter to ``generate`` still wins.
 * ``SCML2027_STD_TOURNAMENT_SIZE``: 2-4 levels of 3-5 factories (was 4-6), used by ``anac2027_std``, the year-2027
   Std contexts (and their partner ranges), Std self-play sizes and the default Std RL codecs. It is also part of
   ``SCML2027_STD_GENERATE_RULES``: ``SCML2027StdWorld.generate`` without ``n_processes`` / ``n_agents_per_process``
