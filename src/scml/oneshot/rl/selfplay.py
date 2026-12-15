@@ -202,7 +202,10 @@ class SelfPlayTrainingContext(AllFactoriesContext):
         n_steps: Days per world (int or range). ``None``: the year's tournament range (long episodes).
         tournament_kwargs: Passed to the tournament generator (as `scml.selfplay.selfplay_configs`'s extra kwargs).
         world_params: World constructor parameters that override the generated config (e.g. a price band
-                      ``{"price_band": 1}`` or, for Std, ``{"horizon": 4}``), as `scml.selfplay.selfplay_world`'s.
+                      ``{"price_band": 1}`` in years whose world type does not force one, or, for Std,
+                      ``{"horizon": 4}``), as `scml.selfplay.selfplay_world`'s. Parameters that the world type's
+                      ``world_rules`` force (e.g. the 2027 OneShot price band) need a rule variant as `world_class`
+                      (see `scml.oneshot.rl.single_price.price_band_world_type`).
         world_class: A world type replacing the year's (a world type with class-level
                      ``world_rules``): its class-level rules apply when worlds are built (a year world
                      type may force parameters that `world_params` cannot change, e.g. the 2027 Std price range).
@@ -454,7 +457,10 @@ def selfplay_codec(
     tournament and self-play generators (for Std, 2-4 levels).
 
     `world_params` (e.g. ``{"price_band": 1}``) are the training worlds' extra parameters: they select the codec
-    (a price-band context gets the price-aware codec with one index per price of the band).
+    (a price-band context gets the price-aware codec with one index per price of the band). Parameters that
+    `world_type` (default: the year's) forces through its ``world_rules`` raise `ValueError` if `world_params` set them
+    to another value: pass a rule variant as `world_type` instead (e.g. from
+    `scml.oneshot.rl.single_price.price_band_world_type`).
     """
     return _default_codec(
         _codec_context(track, year, world_params, world_type), observation_encoder_params or {}, action_decoder_params or {}
@@ -668,7 +674,9 @@ def make_selfplay_env(
                        rules, levels and lines). Worlds with more partners per side than the codec's slots are
                        accepted with a `GroupingWarning` (partners then share slots).
         world_params: World parameters overriding the generated ones (e.g. a price band
-                      ``{"price_band": 1}``, or ``{"horizon": 4}`` for Std). They also select the default codec
+                      ``{"price_band": 1}`` in years whose world type does not force one, or ``{"horizon": 4}``
+                      for Std; values that the world type's ``world_rules`` force raise `ValueError`: use
+                      `world_type`). They also select the default codec
                       (price-aware with ``n_prices = 2b + 1`` in a price-band world); deploy with
                       ``rl_competitor(model, world_params=...)`` / `rl_agent_params` on the same context.
         world_type: A world type replacing the year's in the training worlds (e.g. one with class-level ``world_rules``; see

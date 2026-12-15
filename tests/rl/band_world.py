@@ -1,8 +1,11 @@
 """
 A test-only stand-in for a OneShot price band.
 
-The band (``price_band = b``: unit-price issue ``(max(1, v - b), v + b)`` around the single price
-``v = max(1, round(trading price))``) is a base-world parameter. When the installed base world does not accept it,
+`SCML2027OneShotWorld` forces its own band through ``world_rules`` (see `SCML2027_ONESHOT_WORLD_RULES`), so
+`band_context` gives that world for the year's band and a rule variant
+(`scml.oneshot.rl.single_price.price_band_world_type`) for any other band. The band (``price_band = b``: unit-price
+issue ``(max(1, v - b), v + b)`` around the single price ``v = max(1, round(trading price))``) is a base-world
+parameter. When the installed base world does not accept it,
 these tests use `BandOneShotWorld`, a subclass of `SCML2027OneShotWorld` accepting the same ``price_band`` world
 parameter, so the RL layer (which only reads ``world_params["price_band"]`` / ``world.price_band``) is tested
 against the interface it will meet. Once the base world accepts ``price_band`` (`NATIVE_PRICE_BAND`), the

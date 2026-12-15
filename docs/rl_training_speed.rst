@@ -128,7 +128,7 @@ The trained model is used exactly as when training with a single environment
 A fast simulator for single-price and price-band (SCML 2027) worlds
 -------------------------------------------------------------------
 
-In SCML 2027 OneShot every negotiation has the unit prices ``max(1, v - 1) .. v + 1`` around one price ``v``
+In SCML 2027 OneShot (current rules) every negotiation has the unit prices ``max(1, v - 1) .. v + 1`` around one price ``v``
 (the product's trading price, rounded): a price band ``b = 1``. RL observations and actions have one price
 index per price of the band (``FlexibleObservationEncoder`` and ``FlexibleActionDecoder`` with
 ``n_prices = 2b + 1``). In single-price worlds (``make_single_price_context()``) they ignore the price

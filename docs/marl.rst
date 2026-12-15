@@ -85,7 +85,7 @@ The environment
 ``make_marl_env`` returns a ``OneShotMAEnv`` (PettingZoo parallel API): every step takes one action per
 agent and returns dicts keyed ``agent_0``, ``agent_1``, ... It uses the fast settings (synchronous
 negotiator calls, no per-step logs) and, by default, the codec of a deployed ``OneShotRLAgent``, chosen from
-the world rules of the context: in 2027 (a price band of ``b = 1`` around one price per negotiation) the
+the world rules of the context: in 2027 (currently a price band of ``b = 1`` around one price per negotiation) the
 price-aware codec with one price index per price of the band (``n_prices = 2b + 1``), in single-price worlds
 (e.g. ``make_single_price_context()``) the price-free codec (quantities only), for earlier years
 (``year=2024``) the flexible price-aware codec. Options:

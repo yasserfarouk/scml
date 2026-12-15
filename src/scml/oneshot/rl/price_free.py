@@ -1,5 +1,5 @@
 """
-codec that ignore the unit price (for single-price worlds, SCML 2027).
+codec that ignore the unit price (for single-price worlds).
 
 In a single-price world (see `scml.oneshot.rl.single_price`) every offer on a product has the
 same unit price, so the price carries no information and needs no decision. This codec
@@ -13,7 +13,7 @@ encode offers and actions as quantities only:
 
 Use `make_observation_encoder` / `make_action_decoder` to get this codec for single-price
 contexts and the original price-aware codec for every other context (earlier years). For a price-band
-context (``world_params["price_band"] = b > 0``) they are the price-aware codec with
+context (``price_band = b > 0`` in the world type's ``world_rules``, e.g. SCML 2027, or in ``world_params``) they are the price-aware codec with
 one price index per price of the band (``n_prices = 2b + 1``) unless ``n_prices`` is given.
 """
 
@@ -333,9 +333,10 @@ def default_single_price_codec(
           ``make_action_decoder(ctx)`` for ``ctx = make_single_price_context(ANACOneShotContext)``)
           to deploy without passing a codec.
         - Their context accepts worlds with agents of any `OneShotAgent` type (competitors) and of any length,
-          so that a deployed agent runs its model in SCML 2027 tournaments (``anac2027_oneshot``) and in worlds of
-          ``SCML2027OneShotWorld.generate`` instead of falling back. Its world profile ranges are those of the
-          2027 competition (``SCML2027_ONESHOT_GENERATE_RULES``).
+          so that a deployed agent runs its model in single-price 2027 worlds (the rule variant of
+          `make_single_price_context`) of any length and agent types instead of falling back. Its world profile
+          ranges are those of the 2027 competition (``SCML2027_ONESHOT_GENERATE_RULES``). In 2027 OneShot worlds
+          themselves (price band) the default is `default_price_band_codec`.
     """
     base = ANACOneShotContext()
     # Accept worlds containing any OneShotAgent type (as in a tournament). With the context's default
