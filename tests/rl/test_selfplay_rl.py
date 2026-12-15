@@ -295,9 +295,9 @@ def test_contextual_selfplay_rejects_invalid_arguments():
             make_selfplay_env(context=context, **kwargs)
     with pytest.raises(ValueError, match="explicit context"):
         make_marl_env(context, control="all", n_steps=5)
-    # the default codec of 2027 are price-free: a multi-price context needs the matching year
+    # the default codec of 2027 follows its price band: a multi-price context needs the matching year
     old = AllFactoriesContext(agents_per_level=(4, 4), world_type=SCML2024OneShotWorld, generate_kwargs={"n_steps": N_STEPS})
-    with pytest.raises(ValueError, match="single-price"):
+    with pytest.raises(ValueError, match="several prices per negotiation"):
         make_selfplay_env(context=old)
     env = make_selfplay_env(context=old, year=2024)
     assert _episode(env, seed=0)[0] > 0

@@ -30,11 +30,16 @@ from scml.oneshot.rl.marl import (
 from scml.oneshot.rl.price_free import (
     PriceFreeActionDecoder,
     PriceFreeObservationEncoder,
-    default_single_price_codec,
+    default_price_band_codec,
     make_action_decoder,
     make_observation_encoder,
 )
-from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
+from scml.oneshot.rl.single_price import (
+    context_price_band,
+    is_price_band_context,
+    is_single_price_context,
+    make_single_price_context,
+)
 
 TEMPLATE = Path(__file__).parents[2] / "examples" / "templates" / "marl"
 
@@ -58,14 +63,15 @@ class CountingPolicy:
         return self.action
 
 
-def test_make_marl_env_defaults_to_2027_price_free_with_deployment_spaces():
+def test_make_marl_env_defaults_to_2027_rules_with_deployment_spaces():
     env = _short_env()
-    assert is_single_price_context(env._context)
+    assert is_price_band_context(env._context) and not is_single_price_context(env._context)
     assert env.possible_agents == ["agent_0", "agent_1", "agent_2"]
-    obs_default, act_default = default_single_price_codec()
+    obs_default, act_default = default_price_band_codec(context_price_band(env._context))
     for a in env.possible_agents:
-        assert isinstance(env.observation_encoder(a), PriceFreeObservationEncoder)
-        assert isinstance(env.action_decoder(a), PriceFreeActionDecoder)
+        assert isinstance(env.observation_encoder(a), FlexibleObservationEncoder)
+        assert not isinstance(env.observation_encoder(a), PriceFreeObservationEncoder)
+        assert not isinstance(env.action_decoder(a), PriceFreeActionDecoder)
         # the defaults of a deployed OneShotRLAgent: a model trained here needs no codec to be deployed
         assert env.observation_space(a) == obs_default().make_space()
         assert env.action_space(a) == act_default().make_space()
@@ -245,7 +251,7 @@ def test_template_trains_and_deploys_without_fallback(template):
     train.train(256, n_agents=2, n_days=5, path=template.MODEL_PATH)
     assert template.MODEL_PATH.exists()
     myagent = importlib.import_module("myagent.myagent")
-    context = make_single_price_context(ANACOneShotContext, n_steps=5)
+    context = ANACOneShotContext(year=2027, n_steps=5)
     world, agents = context.generate(types=(myagent.MyAgent,), params=({},))
     world.run()
     assert not agents[0].has_no_valid_model()
@@ -258,7 +264,7 @@ def test_template_selfplay_all_mode_trains_and_is_evaluated_both_ways(template, 
     other = tmp_path / "selfplay_all_mean.zip"
     train.train(256, mode="selfplay-all", n_days=5, path=other, simulator="standard", reward="mean")
     myagent = importlib.import_module("myagent.myagent")
-    context = make_single_price_context(ANACOneShotContext, n_steps=5)
+    context = ANACOneShotContext(year=2027, n_steps=5)
     world, agents = context.generate(types=(myagent.MyAgent,), params=({},))
     world.run()
     assert not agents[0].has_no_valid_model()
@@ -276,7 +282,9 @@ def test_make_marl_env_controls_all_factories():
 
     context = AllFactoriesContext(world_type=SCML2027OneShotWorld, agents_per_level=(2, 3), generate_kwargs={"n_steps": 5})
     env = make_marl_env(context)
-    assert isinstance(env.observation_encoder("agent_0"), PriceFreeObservationEncoder)
+    # the codec follows the world rules of SCML2027OneShotWorld (price band)
+    assert isinstance(env.observation_encoder("agent_0"), FlexibleObservationEncoder)
+    assert not isinstance(env.observation_encoder("agent_0"), PriceFreeObservationEncoder)
     observations, infos = env.reset(seed=1)
     assert len(env.possible_agents) == len(env.world.agents) - 2  # every factory (the two system agents excluded)
     assert [infos[a]["level"] for a in env.possible_agents] == [0, 0, 1, 1, 1]
