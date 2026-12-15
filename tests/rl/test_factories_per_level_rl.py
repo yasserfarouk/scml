@@ -3,10 +3,13 @@ overridden one), for several world structures."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
 import scml.oneshot.rl.selfplay as rl_selfplay
+from scml.oneshot.context import ANACOneShotContext
 from scml.oneshot.rl.marl import make_marl_context, make_marl_env
 from scml.oneshot.rl.selfplay import SelfPlayTrainingContext, make_selfplay_env, selfplay_codec, selfplay_sizes
 from scml.oneshot.world import SCML2027_ONESHOT_FACTORIES_PER_LEVEL
@@ -102,3 +105,24 @@ def test_selfplay_padding_over_an_explicit_range(n_per_level):
     assert seen <= {(a, b) for a in (lo, n_per_level) for b in (lo, n_per_level)}
     assert len(seen) > 1
     assert np.all([max(s) <= n_per_level for s in seen])
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_2027_worlds_need_no_grouping(n_per_level, fast):
+    """The default 2027 codec has one slot per partner: 2027 worlds never group partners."""
+    from scml.oneshot.rl.common import _WARNED, GroupingWarning
+    from scml.oneshot.rl.marl import deployment_context
+    from scml.oneshot.rl.situation import AnyOneShotWorldContext
+
+    _WARNED.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GroupingWarning)
+        assert _run(make_marl_env(make_marl_context(n_per_level, 2027, n_steps=N_STEPS), fast=fast)) > 0
+        assert _run(make_selfplay_env(fast=fast, n_steps=N_STEPS)) > 0
+        deploy = deployment_context(make_marl_context(1, 2027))
+        any_world = AnyOneShotWorldContext(year=2027)
+        assert any_world.n_agents_per_process == (n_per_level, n_per_level)
+        for _ in range(3):
+            world, _ = ANACOneShotContext(year=2027, n_steps=N_STEPS).generate()
+            assert deploy.is_valid_world(world, raise_on_failure=True)
+            assert any_world.is_valid_world(world, raise_on_failure=True)
