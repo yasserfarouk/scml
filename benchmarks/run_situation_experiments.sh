@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs all situation-vs-context experiments (see benchmarks/SITUATION_EXPERIMENTS.md).
+# Runs all situation-vs-context experiments; run with --help for the options.
 set -uo pipefail  # no -e: a failed training job must not stop the others or the evaluation
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=1

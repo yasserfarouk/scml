@@ -1,5 +1,5 @@
 """
-Situation-aware observations vs contexts: training, evaluation and report (see benchmarks/SITUATION_EXPERIMENTS.md).
+Situation-aware observations vs contexts: training, evaluation and report; run it with ``--help`` for the options.
 
 Arms (all trained with stable-baselines3 PPO on the same budget of environment steps per seed):
 

@@ -114,4 +114,4 @@ Experiments
 training budget. It covers contextual models, one situation-aware policy, the
 combinations above, MARL self-play, and a no-situation ablation. Evaluation
 runs on held-out normal worlds of 2027 and 2024.
-``benchmarks/SITUATION_EXPERIMENTS.md`` explains how to run it.
+Run it with ``--help`` for its options; ``benchmarks/run_situation_experiments.sh`` runs all of them.
