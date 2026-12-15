@@ -4,6 +4,12 @@ Changelog
 Unreleased
 ----------
 
+**New world parameter: negotiation_breakdown_probability**
+
+* OneShot worlds accept ``negotiation_breakdown_probability`` (default ``0.0``, in ``[0, 1)``): the probability that a
+  negotiation still running after each round ends without agreement. No year's world rules set it. The AWI exposes
+  the value to agents.
+
 **SCML 2027 OneShot rules (provisional, may still change): price band and profit means**
 
 * ``SCML2027_ONESHOT_WORLD_RULES`` currently sets ``price_band = 1``: the unit prices of every negotiation are the integers
