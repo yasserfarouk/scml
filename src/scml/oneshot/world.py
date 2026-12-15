@@ -323,6 +323,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                                the world is created, so it does not affect any other random stream). Only the order
                                of the partners in the negotiation changes: the agent that requests the negotiation
                                (the `caller` in the annotation) and `is_buy` are unchanged.
+                               Agents of earlier competitions were developed with the buyer first; sync agents
+                               (`OneShotSyncAgent`) that propose first in some negotiations and respond first in
+                               others may answer before they have every partner's offer (the mechanism breaks waiting
+                               loops between sync agents).
         **kwargs: Other parameters that are passed directly to `SCML2020World` constructor.
 
     """

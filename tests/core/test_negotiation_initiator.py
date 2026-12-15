@@ -116,3 +116,22 @@ def test_works_in_std_world(initiator):
     assert records
     if initiator == "seller":
         assert all(_first(r) == r["seller"] for r in records)
+
+
+@pytest.mark.parametrize("initiator", ["buyer", "seller", "random"])
+def test_mixed_sync_and_async_agents_finish_every_negotiation(initiator):
+    """Sync agents negotiating with each other (and with non-sync agents) from either side finish without errors."""
+    from scml.oneshot.agents import EqualDistOneShotAgent, GreedyOneShotAgent, GreedySyncAgent, SyncRandomOneShotAgent
+
+    types = [GreedyOneShotAgent, GreedySyncAgent, SyncRandomOneShotAgent, RandDistOneShotAgent, EqualDistOneShotAgent]
+    _seed()
+    config = SCML2027OneShotWorld.generate(agent_types=types, n_steps=10, n_processes=2, random_agent_types=True)
+    _seed(1)
+    world = SCML2027OneShotWorld(**config, save_negotiations=True, negotiation_initiator=initiator)
+    world.run()
+    records = world.saved_negotiations
+    assert records
+    assert not any(r["has_error"] for r in records)
+    assert not any(r["running"] for r in records)
+    assert sum(world.n_negotiator_exceptions.values()) == 0
+    assert any(not r["failed"] for r in records)
