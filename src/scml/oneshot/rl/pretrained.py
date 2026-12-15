@@ -449,7 +449,13 @@ def _onesided_context(role: str, year: int, price_band: int, size: dict[str, Any
     if role not in ONESIDED_ROLES:
         raise ValueError(f"Unknown role {role} of a one-sided policy ({ONESIDED_ROLES})")
     context = make_price_band_context(SupplierContext if role == "seller" else ConsumerContext, price_band=price_band, year=year)
+    # the codec sees only the relative day, so a world of any length is supported (the context's n_steps is the range
+    # of the worlds it generates, not a limit of the policy)
+    object.__setattr__(context, "n_steps", (1, _ANY_LENGTH))
     return _with_size(context, size)
+
+
+_ANY_LENGTH = 1_000_000
 
 
 def _onesided_codec(meta: dict[str, Any], year: int, size: dict[str, Any], encoder_params: dict, decoder_params: dict) -> tuple[Any, Any]:

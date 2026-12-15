@@ -198,3 +198,12 @@ def test_default_agent_falls_back_with_more_partners_than_its_slots():
     """The buyer has 3 slots (3 factories per level): a last-level factory with more suppliers falls back."""
     record = _run_default_agent(SCML2027OneShotWorld, 0, n_agents_per_process=5)
     assert record and all(calls == 0 for _, calls, _ in record.values())
+
+
+@needs_shipped
+@pytest.mark.parametrize("n_steps", [5, 12])
+def test_default_buyer_runs_in_short_worlds(n_steps):
+    """The one-sided codec sees only the relative day: worlds shorter than the training worlds are supported."""
+    record = _run_default_agent(SCML2027OneShotWorld, 0, n_steps=n_steps)
+    buyers = [(calls, valid) for level, calls, valid in record.values() if level == 1]
+    assert buyers and all(valid and calls > 0 for calls, valid in buyers)

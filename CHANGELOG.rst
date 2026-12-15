@@ -100,7 +100,8 @@ Unreleased
   agent's position, and falls back to another agent elsewhere (default ``SyncRandomOneShotAgent``, the strongest
   built-in at the first level of 2027 worlds). Its default policy is the shipped 2027 last-level buyer
   (``oneshot_2027_buyer``: one-sided codec, SAC, 10,441 parameters), so first-level factories use the fallback. It is
-  not among the built-in agents of tournaments.
+  not among the built-in agents of tournaments. One-sided policies run in worlds of any length (their codec sees only
+  the relative day).
 * ``policy_codec`` rebuilds one-sided codecs (``codec="onesided"``; ``onesided_policy_meta`` gives the meta to store).
 * One-sided encoder options (off by default, so the original observation and policies trained on it are unchanged):
   ``market`` adds the balance of today's exogenous supply and demand of the market and the trading-price trend of the
