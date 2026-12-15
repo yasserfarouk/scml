@@ -233,6 +233,11 @@ replacement; they will be removed in a future version.
 
 **Bug fixes**
 
+* OneShot worlds counted exogenous quantities twice in breaches: the executed quantities passed to
+  ``OneShotUFun.is_breach`` / ``breach_level`` already included the exogenous contracts, which the ufun adds again.
+  Breaches (the ``breaches`` bulletin-board section) and the ``breach_prob`` / ``breach_level`` of financial reports
+  now count every unit once (last-level factories showed a breach on almost every day). Scores are unchanged. The fast
+  RL simulator follows.
 * ``SyncRandomOneShotAgent`` and the agents built on it (``RandDistOneShotAgent``, ``EqualDistOneShotAgent``) cap
   each partner's share of the distributed quantity at the negotiation's largest quantity; with one partner left on a
   side, a share above it was an invalid offer. The fast simulator's port does the same.

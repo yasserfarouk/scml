@@ -950,6 +950,9 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self._input_price = defaultdict(int)
         self._output_quantity = defaultdict(int)
         self._output_price = defaultdict(int)
+        # the parts of _input_quantity / _output_quantity bought from / sold to the system agents (exogenous contracts)
+        self._exogenous_input_quantity = defaultdict(int)
+        self._exogenous_output_quantity = defaultdict(int)
         self.exogenous_qout = defaultdict(int)
         self.exogenous_qin = defaultdict(int)
         self.exogenous_pout = defaultdict(int)
@@ -2025,6 +2028,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             self._input_price = defaultdict(int)
             self._output_quantity = defaultdict(int)
             self._output_price = defaultdict(int)
+            self._exogenous_input_quantity = defaultdict(int)
+            self._exogenous_output_quantity = defaultdict(int)
             self._n_nullified = 0
             self._nullified_price = 0
             self._nullified_quantity = 0
@@ -2146,8 +2151,11 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             self._disposal_cost[aid] = info.disposal_cost
             self._penalized_quantity[aid] = info.remaining_quantity
             self._profits[aid].append(ucon)
-            self._breach_levels[aid].append(ufun.breach_level(qin, qout))
-            self._breaches_of[aid].append(ufun.is_breach(qin, qout))
+            # the ufun adds the exogenous quantities itself (as from_contracts ignores contracts with system agents):
+            # pass only the negotiated quantities, or exogenous contracts count twice
+            neg_in, neg_out = qin - self._exogenous_input_quantity[aid], qout - self._exogenous_output_quantity[aid]
+            self._breach_levels[aid].append(ufun.breach_level(neg_in, neg_out))
+            self._breaches_of[aid].append(ufun.is_breach(neg_in, neg_out))
             current_balance = self.current_balance(aid)
             self.is_bankrupt[aid] = current_balance < self.bankruptcy_limit or self.is_bankrupt[aid]
             # TODO nullify all contracts of the bankrupt agent
@@ -3038,6 +3046,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self._input_price[contract.annotation["buyer"]] += total_price
         self._output_quantity[contract.annotation["seller"]] += bought
         self._output_price[contract.annotation["seller"]] += total_price
+        if is_system_agent(contract.annotation["seller"]):
+            self._exogenous_input_quantity[contract.annotation["buyer"]] += bought
+        if is_system_agent(contract.annotation["buyer"]):
+            self._exogenous_output_quantity[contract.annotation["seller"]] += bought
         self._activity += total_price
         return breaches
 

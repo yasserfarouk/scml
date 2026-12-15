@@ -503,9 +503,8 @@ class FastSim:
 
 
 def _is_breach(m: FastMarket, i: int, d: int, inputs: list, outputs: list) -> bool:
-    """Whether agent `i` breached on day `d`, as the real world counts it (`OneShotUFun.is_breach` applied to the day's
-    executed quantities, exogenous contracts included, so their quantities count twice: kept for fidelity)."""
-    ex_in, ex_out = int(m.ex_qin[i, d]), int(m.ex_qout[i, d])
-    qin = sum(q for q, _ in inputs) + 2 * ex_in
-    qout = sum(q for q, _ in outputs) + 2 * ex_out
+    """Whether agent `i` breached on day `d`, as the real world counts it (`OneShotUFun.is_breach` of the day's
+    negotiated quantities plus the exogenous ones; perishable worlds keep no inventory)."""
+    qin = sum(q for q, _ in inputs) + int(m.ex_qin[i, d])
+    qout = sum(q for q, _ in outputs) + int(m.ex_qout[i, d])
     return qout > min(qin, int(m.n_lines[i]))
