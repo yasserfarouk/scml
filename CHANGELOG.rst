@@ -49,6 +49,12 @@ Unreleased
   (Std 2027 managers rejected 2-level worlds) and can be pickled (RL agents can run in worker processes).
   Generating self-play configs and running self-play worlds serially no longer leave the global generators (and
   negmas' global seed) changed (``scml.selfplay.preserved_random_state``).
+* Contextual self-play: ``make_selfplay_env``, ``make_marl_env(control="all")``, ``make_rl_env(opponents="self")``,
+  ``train_selfplay_policy`` and ``train_selfplay_single`` accept ``context=``. The policy (or the learner and its
+  frozen copies) controls every placeholder of the context's worlds; any built-in agents of the context run the other
+  factories. ``check_context`` (default on) checks the managers against worlds sampled from the context.
+  ``context_size`` gives the environment's size key.
+
 **Bug fixes**
 
 * RL deployment contexts check the world's own factories per level and production lines. They used to read

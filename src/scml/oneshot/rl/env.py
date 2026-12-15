@@ -546,7 +546,9 @@ def make_rl_env(
                    snapshot of the learner's policy. Returns ``scml.oneshot.rl.selfplay.make_selfplay_single_env``
                    (refresh its snapshots with ``SelfPlayCallback`` or its ``add_snapshot`` method), to which
                    `**context_params` (e.g. ``agents_per_level=(4, 5)``, ``n_steps=20``, ``pool_size=4``,
-                   ``reward="mean"``) are passed. `context` is not used.
+                   ``reward="mean"``) are passed. With `context` (contextual self-play), its worlds are used
+                   instead and the learner and the snapshots control its placeholders (see
+                   ``scml.oneshot.rl.selfplay.make_selfplay_env``).
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
 
     Remarks:
@@ -558,8 +560,6 @@ def make_rl_env(
     from scml.oneshot.rl.marl import _default_managers, make_marl_context
 
     if opponents == "self":
-        if context is not None:
-            raise ValueError("opponents='self' generates its own worlds (as the self-play evaluation): do not pass a context")
         from scml.oneshot.rl.selfplay import make_selfplay_single_env
 
         return make_selfplay_single_env(
@@ -571,6 +571,7 @@ def make_rl_env(
             track=track,
             observation_manager_params=observation_manager_params,
             action_manager_params=action_manager_params,
+            context=context,
             **context_params,
         )
     if opponents is not None:

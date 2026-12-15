@@ -78,6 +78,41 @@ every sub-environment through ``env_method``. This also works for ``SubprocVecEn
 always plays the latest snapshot. A larger pool plays the latest one with probability ``latest_probability`` and
 otherwise an older one, drawn separately for every frozen factory at the start of every episode.
 
+Contextual self-play
+~~~~~~~~~~~~~~~~~~~~
+
+By default the worlds come from the self-play evaluation's generator. To train on your own worlds, pass a context.
+This works with ``make_selfplay_env``, ``make_marl_env(control="all")``, ``make_rl_env(opponents="self")``,
+``train_selfplay_policy`` and ``train_selfplay_single``. The policy (or the learner and its frozen copies) then
+controls every placeholder of the context:
+
+* With a placeholder in every factory (``scml.placement.AllFactoriesContext``), there are no built-in agents.
+* With placeholders in only some factories (for example ``make_marl_context(3)``), the context's built-in agents run
+  the other factories. The learner meets both copies of itself and the built-in agents.
+
+.. code-block:: python
+
+    from scml.oneshot.rl.env import make_rl_env
+    from scml.oneshot.rl.marl import make_marl_context, make_marl_env
+    from scml.oneshot.world import SCML2027OneShotWorld
+    from scml.placement import AllFactoriesContext
+
+    every_factory = AllFactoriesContext(
+        agents_per_level=(4, 6),
+        world_type=SCML2027OneShotWorld,
+        generate_kwargs=dict(n_steps=20),
+    )
+    marl = make_marl_env(every_factory, control="all", fast="auto")
+
+    # three copies of the learner among built-in agents
+    mixed = make_rl_env(make_marl_context(3, 2027, n_steps=20), opponents="self")
+
+The context's world type sets the track. ``year`` still selects the default managers, and it must agree with the
+context on single prices, so pass ``year=2024`` for a 2024 context. Set the world size and the number of days in the
+context: ``agents_per_level``, ``pad``, ``n_steps``, ``n_processes`` and ``tournament_kwargs`` are rejected with a
+context. The default ``check_context=True`` samples worlds from the context and checks that the managers accept them
+(for example, no more partners than the managers handle). The model deploys as usual with ``rl_agent_params(model)``.
+
 Rewards
 -------
 

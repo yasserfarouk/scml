@@ -198,13 +198,109 @@ def test_rewards(reward):
             assert rewards[k] == pytest.approx((1 - w) * own[k] + w * mean)
 
 
-def test_control_all_rejects_a_context():
-    from scml.oneshot.rl.marl import make_marl_context
-
-    with pytest.raises(ValueError):
-        make_marl_env(make_marl_context(2), control="all")
+def test_control_all_rejects_an_unknown_control():
     with pytest.raises(ValueError):
         make_marl_env(control="several")
+
+
+# ---------------------------------------------------------------------------------------------- contextual self-play
+
+
+def _all_factories_context(track: str, size: tuple[int, ...]):
+    from scml.oneshot.world import SCML2027OneShotWorld
+    from scml.placement import AllFactoriesContext
+    from scml.std.world import SCML2027StdWorld
+
+    world_type = SCML2027OneShotWorld if track == "oneshot" else SCML2027StdWorld
+    return AllFactoriesContext(agents_per_level=size, world_type=world_type, generate_kwargs={"n_steps": N_STEPS})
+
+
+@pytest.mark.parametrize("track,fast", [("oneshot", True), ("oneshot", False), ("std", False)])
+def test_contextual_selfplay_controls_every_factory_of_the_context(track, fast):
+    from scml.oneshot.rl.selfplay import context_size
+
+    size = (4, 5) if track == "oneshot" else (4, 4, 4)
+    context = _all_factories_context(track, size)
+    assert context_size(context) == size
+    # the track comes from the context (track= is ignored), as in make_marl_env
+    env = make_marl_env(context, control="all", fast=fast)
+    assert isinstance(env, SelfPlayMAEnv)
+    assert env.possible_agents == [f"agent_{i}" for i in range(sum(size))]
+    n, _, _ = _episode(env, seed=0)
+    assert n > 0
+    assert env.world_size == size
+    if fast:
+        assert type(env.inner).__name__ == "FastOneShotMAEnv"
+    else:
+        world = env.world
+        assert world.n_steps == N_STEPS  # the context's worlds, not the tournament generator's
+        assert len(world.non_system_agent_ids) == sum(size)
+        assert {a.id for a in env.controlled_agents.values()} == set(world.non_system_agent_ids)
+    obs, act = selfplay_managers(track)
+    assert repr(env.observation_space("agent_0")) == repr(obs.make_space())
+    assert repr(env.action_space("agent_0")) == repr(act.make_space())
+
+
+def test_contextual_selfplay_with_builtin_agents():
+    from scml.oneshot.rl.marl import make_marl_context
+    from scml.oneshot.rl.selfplay import context_size
+
+    context = make_marl_context(3, 2027, n_steps=N_STEPS)
+    assert context_size(context) == (3,)
+    env = make_rl_env(context, opponents="self", pool_size=2)
+    assert isinstance(env, SelfPlaySingleEnv)
+    assert env.env.possible_agents == ["agent_0", "agent_1", "agent_2"]
+    calls = []
+
+    def frozen(obs):
+        calls.append(obs)
+        return np.zeros(env.action_space.shape, dtype=np.int64)
+
+    env.set_opponents(frozen)
+    seats = set()
+    for seed in range(6):
+        obs, _ = env.reset(seed=seed)
+        seats.add(env.agent)
+        world = env.env.world
+        controlled = {a.id for a in env.env.controlled_agents.values()}
+        assert len(controlled) == 3 and len(world.non_system_agent_ids) > 3  # built-in agents run the others
+        done = False
+        while not done:
+            obs, reward, done, truncated, info = env.step(env.action_space.sample())
+    assert calls, "the frozen opponents were never asked"
+    assert len(seats) > 1
+
+
+def test_contextual_selfplay_rejects_invalid_arguments():
+    from scml.oneshot.rl.marl import make_marl_context
+    from scml.oneshot.world import SCML2024OneShotWorld
+    from scml.placement import AllFactoriesContext
+
+    context = make_marl_context(2, 2027, n_steps=N_STEPS)
+    for kwargs in ({"n_steps": 5}, {"agents_per_level": (4, 4)}, {"pad": True}, {"n_processes": 2}, {"tournament_kwargs": {"a": 1}}):
+        with pytest.raises(ValueError, match="explicit context"):
+            make_selfplay_env(context=context, **kwargs)
+    with pytest.raises(ValueError, match="explicit context"):
+        make_marl_env(context, control="all", n_steps=5)
+    # the default managers of 2027 are price-free: a multi-price context needs the matching year
+    old = AllFactoriesContext(agents_per_level=(4, 4), world_type=SCML2024OneShotWorld, generate_kwargs={"n_steps": N_STEPS})
+    with pytest.raises(ValueError, match="single-price"):
+        make_selfplay_env(context=old)
+    env = make_selfplay_env(context=old, year=2024)
+    assert _episode(env, seed=0)[0] > 0
+    # more partners than the default managers handle
+    big = _all_factories_context("oneshot", (4, 10))
+    with pytest.raises(ValueError, match="does not accept"):
+        make_selfplay_env(context=big)
+
+
+def test_train_selfplay_single_with_a_context():
+    pytest.importorskip("stable_baselines3")
+    from scml.oneshot.rl.selfplay import train_selfplay_single
+
+    context = _all_factories_context("oneshot", (4, 4))
+    model = train_selfplay_single(128, refresh_every=1, context=context, fast=True, algorithm_params={"n_steps": 64, "batch_size": 64})
+    assert model.num_timesteps >= 128
 
 
 # ---------------------------------------------------------------------------------------------- single learner

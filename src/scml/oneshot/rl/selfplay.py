@@ -13,6 +13,10 @@ Two ways to train, both on worlds drawn by the year's tournament generator exact
    few updates (`SelfPlayCallback`), optionally sampled from a pool of past snapshots (a league, `OpponentPool`).
    It is a plain `gymnasium.Env`: any single-agent trainer works.
 
+Contextual self-play: pass ``context=`` to any of these entry points to train on the worlds of your own context
+instead. The policy then controls every placeholder of the context, and any built-in agents of the context run the
+other factories.
+
 Rewards (``reward=``): ``"own"`` (default) is the change of the factory's own score; ``"mean"`` is the change of the
 mean score of all factories, which is what the self-play evaluation ranks; a number ``w`` in [0, 1] mixes them
 (``(1 - w) * own + w * mean``). A policy trained on the mean reward learns to cooperate with copies of itself; such
@@ -71,6 +75,7 @@ __all__ = [
     "reward_weight",
     "SelfPlayTrainingContext",
     "SelfPlayMAEnv",
+    "context_size",
     "make_selfplay_env",
     "train_selfplay_policy",
     "FrozenPolicy",
@@ -453,6 +458,29 @@ def _inner_env(
     context = SelfPlayTrainingContext(
         agents_per_level=size, track=track, year=year, n_steps=n_steps, tournament_kwargs=dict(tournament_kwargs)
     )
+    return _context_env(
+        size,
+        context=context,
+        fast=fast,
+        observation_manager=observation_manager,
+        action_manager=action_manager,
+        reward_function=reward_function,
+        deployment_timing=deployment_timing,
+        check_context=False,
+    )
+
+
+def _context_env(
+    size: tuple[int, ...],
+    context: BaseContext,
+    fast: bool | str,
+    observation_manager: Any,
+    action_manager: Any,
+    reward_function: Any,
+    deployment_timing: bool,
+    check_context: bool,
+):
+    """The multi-agent environment controlling every placeholder of `context` (`size` is only the size key)."""
     if use_fast_simulator(context, fast):
         from scml.oneshot.rl.fastsim.multi_env import FastOneShotMAEnv
 
@@ -468,9 +496,52 @@ def _inner_env(
         observation_managers=observation_manager,
         reward_functions=reward_function,
         context=context,
-        check_context=False,
+        check_context=check_context,
         deployment_timing=deployment_timing,
     )
+
+
+def _check_managers(context: BaseContext, managers: Sequence[Any], n_tests: int = 10) -> None:
+    """Raises `ValueError` unless every manager accepts `n_tests` worlds sampled from `context`.
+
+    Remarks:
+        - Only the sampled worlds are checked (with each manager context's `is_valid_world`), not the context
+          parameters: the default managers are built on a deployment context, broader than any training context.
+    """
+    checked: set[int] = set()
+    for manager in managers:
+        mine = getattr(manager, "context", None)
+        if mine is None or id(mine) in checked:
+            continue
+        checked.add(id(mine))
+        try:
+            ok = BaseContext.contains_context(mine, context, raise_on_failure=True, n_tests=n_tests)
+        except (AssertionError, ValueError) as e:
+            ok, reason = False, str(e)
+        else:
+            reason = ""
+        if not ok:
+            raise ValueError(
+                f"{type(manager).__name__} does not accept every world of the context{': ' + reason if reason else ''}."
+                " Pass managers that do (or check_context=False)"
+            )
+
+
+def context_size(context: BaseContext) -> tuple[int, ...]:
+    """The size key of a self-play environment over `context` (see `make_selfplay_env`).
+
+    Its factories per level (``agents_per_level``) when every factory is a placeholder (e.g. an `AllFactoriesContext`),
+    otherwise ``(number of placeholders,)``. Its sum is always the number of controlled factories.
+    """
+    n = len(context.placeholder_types)
+    if n < 1:
+        raise ValueError(f"{type(context).__name__} has no placeholder: there is nothing to control")
+    counts = getattr(context, "agents_per_level", None)
+    if counts is not None:
+        counts = tuple(int(_) for _ in counts)
+        if sum(counts) == n:
+            return counts
+    return (n,)
 
 
 def make_selfplay_env(
@@ -492,9 +563,12 @@ def make_selfplay_env(
     reward_function: RewardFunction | None = None,
     deployment_timing: bool = False,
     tournament_kwargs: dict[str, Any] | None = None,
+    context: BaseContext | None = None,
+    check_context: bool = True,
 ) -> SelfPlayMAEnv:
     """
-    A multi-agent environment in which one policy controls EVERY factory (no built-in agents).
+    A multi-agent environment in which one policy controls EVERY factory (no built-in agents), or every placeholder
+    of a given `context`.
 
     Args:
         track: ``"oneshot"`` or ``"std"``.
@@ -517,9 +591,19 @@ def make_selfplay_env(
         deployment_timing: Standard simulator only: ask each factory exactly when a deployed agent would be asked
                            (turn-based; see `scml.oneshot.rl.OneShotMAEnv`).
         tournament_kwargs: Passed to the year's tournament config generator.
+        context: Contextual self-play: the context generating the worlds instead of the self-play evaluation's
+                 generator. The policy controls every placeholder of its worlds: with a placeholder in every factory
+                 (e.g. an `scml.placement.AllFactoriesContext`) there are no built-in agents; otherwise the
+                 context's built-in agents run the other factories. Its world type sets the track (`track` is
+                 ignored); `year` still chooses the default managers, which must agree with it on single prices.
+                 Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes` or
+                 `tournament_kwargs` (set those in the context). The world size is `context_size(context)`.
+        check_context: With `context` only: check that the managers accept worlds sampled from the context (e.g. no
+                       more partners than the managers handle).
 
     Returns:
-        A `SelfPlayMAEnv`. Its agents are ``agent_0 ..`` (one per factory, in level order).
+        A `SelfPlayMAEnv`. Its agents are ``agent_0 ..`` (one per factory, in level order; one per placeholder, in
+        the context's order, with `context`).
 
     Remarks:
         - Worlds come from the generator of the self-play evaluation (`scml.selfplay.selfplay_config`), with the
@@ -527,16 +611,42 @@ def make_selfplay_env(
         - The default managers are sized for competition worlds (up to 8 factories per level), so the trained model
           deploys with ``rl_agent_params(model)`` in a normal world and with `rl_competitor` in self-play worlds.
     """
+    if context is not None:
+        given = {"agents_per_level": agents_per_level, "pad": pad or None, "n_steps": n_steps, "n_processes": n_processes}
+        given["tournament_kwargs"] = tournament_kwargs or None
+        clash = sorted(k for k, v in given.items() if v is not None)
+        if clash:
+            raise ValueError(f"{clash} cannot be used with an explicit context: the context generates the worlds")
+        track = "std" if is_std_context(context) else "oneshot"
     track = _check_track(track)
     manager_context = _manager_context(track, year)
+    if context is not None:
+        from scml.oneshot.rl.single_price import is_single_price_context
+
+        if is_single_price_context(context) != is_single_price_context(manager_context) and (
+            observation_manager is None or action_manager is None
+        ):
+            raise ValueError(
+                f"The context {'has' if is_single_price_context(context) else 'does not have'} single-price worlds but the"
+                f" default managers of {year=} {'do not' if is_single_price_context(context) else 'do'}: pass the year of"
+                " the context's world type (or your own managers)"
+            )
     capacity = manager_context.extract_context_params(False)
-    if max_factories_per_level > max(capacity.nsuppliers, capacity.nconsumers) and observation_manager is None:
+    if context is None and max_factories_per_level > max(capacity.nsuppliers, capacity.nconsumers) and observation_manager is None:
         raise ValueError(
             f"The default managers handle at most {max(capacity.nsuppliers, capacity.nconsumers)} partners per level, not {max_factories_per_level}"
         )
     default_obs, default_action = selfplay_managers(track, year, observation_manager_params, action_manager_params)
     obs = _make_manager(observation_manager, manager_context, ObservationManager) or default_obs
     act = _make_manager(action_manager, manager_context, ActionManager) or default_action
+    if context is not None:
+        if check_context:
+            _check_managers(context, (obs, act))
+        size = context_size(context)
+        make_context_env = partial(_context_env, context=context, fast=fast, observation_manager=obs, action_manager=act,
+                                   reward_function=reward_function, deployment_timing=deployment_timing,
+                                   check_context=False)  # fmt: skip
+        return SelfPlayMAEnv(make_context_env, [size], pad=False, reward=reward)
     if pad:
         sizes = selfplay_sizes(track, min_factories_per_level, max_factories_per_level, n_processes)
     elif agents_per_level is not None:

@@ -180,8 +180,9 @@ def make_marl_env(
                  ``"all"``: the policy controls EVERY factory of worlds drawn as in the self-play evaluation (no
                  built-in agents): returns ``scml.oneshot.rl.selfplay.make_selfplay_env(track=track, year=year,
                  fast=fast, ...)``, to which `**context_params` (e.g. ``agents_per_level=(4, 5)``, ``pad=True``,
-                 ``reward="mean"``, ``n_steps=20``) and the managers/reward arguments are passed. `context`,
-                 `n_agents` and `check_context` are not used.
+                 ``reward="mean"``, ``n_steps=20``) and the managers/reward arguments are passed. With `context`,
+                 its worlds are used instead and the policy controls all its placeholders (contextual self-play;
+                 `check_context` then checks the managers against sampled worlds). `n_agents` is not used.
         **context_params: Passed to `make_marl_context` (e.g. ``n_steps=20``). Not allowed with `context`.
 
     Returns:
@@ -195,8 +196,6 @@ def make_marl_env(
           contain only placeholders (number of placeholders == number of factories).
     """
     if control == "all":
-        if context is not None:
-            raise ValueError("control='all' generates its own worlds (as the self-play evaluation): do not pass a context")
         from scml.oneshot.rl.selfplay import make_selfplay_env
 
         return make_selfplay_env(  # type: ignore[return-value]
@@ -209,6 +208,8 @@ def make_marl_env(
             action_manager_params=action_manager_params,
             reward_function=reward_function,  # type: ignore[arg-type]
             deployment_timing=deployment_timing,
+            context=context,
+            check_context=check_context,
             **context_params,
         )
     if control != "some":
