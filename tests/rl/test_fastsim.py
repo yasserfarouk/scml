@@ -26,9 +26,11 @@ from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.fastsim.engine import FastSim
 from scml.oneshot.rl.fastsim.market import FastMarket, day_utility
 from scml.oneshot.rl.fastsim.partners import FastGreedy, FastPartner, FastSyncRandom
-from scml.oneshot.rl.price_free import default_single_price_codec
+from scml.oneshot.rl.price_free import PriceFreeObservationEncoder, default_price_band_codec, default_single_price_codec
 from scml.oneshot.rl.single_price import make_single_price_context
 from scml.oneshot.ufun import OneShotUFun
+
+from .band_world import band_context
 
 INF = float("inf")
 ACCEPT, REJECT, END = ResponseType.ACCEPT_OFFER, ResponseType.REJECT_OFFER, ResponseType.END_NEGOTIATION
@@ -104,7 +106,8 @@ def _awi_members(awi) -> dict[str, Any]:
     values["offers"] = dict(awi.current_offers)
     values["running"] = sorted(awi.current_states)
     # negotiation ids differ (fast ids vs mechanism ids): compare the rest
-    values["invalid_offers"] = [(d, r, p, tuple(o)) for d, _, r, p, o in awi.invalid_offers]
+    # (and the order within one round, which follows the mechanisms' order in the world)
+    values["invalid_offers"] = sorted((d, r, p, tuple(o)) for d, _, r, p, o in awi.invalid_offers)
     values["penalty_multipliers"] = (float(awi.penalty_multiplier(True, None)), float(awi.penalty_multiplier(False, None)))
     return values
 
@@ -131,7 +134,16 @@ def _random_model(seed: int, nvec: np.ndarray, log: list):
     return model
 
 
-def _record(context_type, seed: int, n_steps: int, monkeypatch):
+def _managers(price_band: int = 0):
+    """The default managers of a deployed agent: price-free (single price) or price-aware (price band)."""
+    return default_price_band_codec(price_band) if price_band else default_single_price_codec()
+
+
+def _context(context_type, price_band: int = 0, **kwargs):
+    return band_context(context_type, price_band=price_band, **kwargs) if price_band else make_single_price_context(context_type, **kwargs)
+
+
+def _record(context_type, seed: int, n_steps: int, monkeypatch, price_band: int = 0):
     random.seed(seed)
     np.random.seed(seed)
     mechanisms: list[SAOMechanism] = []
@@ -142,10 +154,10 @@ def _record(context_type, seed: int, n_steps: int, monkeypatch):
         mechanisms.append(self)
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
-    _, am = default_single_price_codec()
+    _, am = _managers(price_band)
     nvec = am().make_space().nvec
     log: list = []
-    context = make_single_price_context(context_type, n_steps=n_steps)
+    context = _context(context_type, price_band, n_steps=n_steps)
     config = context.world_type.replace_agents(
         context.make_config(), context.placeholder_types, (_RecordingRLAgent,), ({"models": [_random_model(seed, nvec, log)]},)
     )
@@ -225,12 +237,13 @@ class _ScriptedPartner(FastPartner):
         return result
 
 
-def _replay(world, agent, log, mechanisms):
+def _replay(world, agent, log, mechanisms, price_band: int = 0):
     rl_id = agent.id
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_id=rl_id)
+    assert market.price_band == price_band
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    om, am = (f() for f in default_single_price_codec())
+    om, am = (f() for f in _managers(price_band))
     sim.reset()
     call = 0
     while sim.needs_action:
@@ -262,6 +275,23 @@ def _replay(world, agent, log, mechanisms):
 def test_replay_parity(context_type, seed, monkeypatch):
     world, agent, log, mechanisms = _record(context_type, seed, 20, monkeypatch)
     sim, market = _replay(world, agent, log, mechanisms)
+    for i, aid in enumerate(market.agent_ids):
+        assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
+    assert np.allclose(sim.trading_prices, world.trading_prices), f"{sim.trading_prices=} {world.trading_prices=}"
+    assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_replay_parity_price_band(context_type, seed, monkeypatch):
+    """The fast simulator replays a price-band world (b = 1) exactly: issues, offers, AWI, utility, trading prices."""
+    world, agent, log, mechanisms = _record(context_type, seed, 10, monkeypatch, price_band=1)
+    assert not any(world.agent_exceptions.values()) and not any(world.negotiator_exceptions.values())
+    # a band world: the RL agent used the price-aware band codec and offered several prices
+    assert not isinstance(agent._obs_encoders[agent._valid_index], PriceFreeObservationEncoder)
+    prices = {o[2] for c in agent.calls for _, o in c["responses"].values() if o is not None}
+    assert len(prices) > 1, prices
+    sim, market = _replay(world, agent, log, mechanisms, price_band=1)
     for i, aid in enumerate(market.agent_ids):
         assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
     assert np.allclose(sim.trading_prices, world.trading_prices), f"{sim.trading_prices=} {world.trading_prices=}"
@@ -365,10 +395,11 @@ _CHECKED = {RandDistOneShotAgent: _CheckedRandDist, EqualDistOneShotAgent: _Chec
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
-def test_partner_parity(context_type, seed):
+@pytest.mark.parametrize("price_band", [0, 1])
+def test_partner_parity(context_type, seed, price_band):
     random.seed(seed)
     np.random.seed(seed)
-    context = make_single_price_context(context_type, n_steps=20)
+    context = _context(context_type, price_band, n_steps=20 if not price_band else 10)
     config = context.make_config()
     placeholders = tuple(context.placeholder_types)
     for p in config["agent_params"]:
@@ -487,15 +518,18 @@ def test_policy_trained_on_fast_env_deploys_with_default_managers():
 # ---------------------------------------------------------------------------------------------- distributions
 
 
-def _market_stats(scores: dict[str, float], levels: dict[str, int], n_agreements: int, n_negotiations: int):
+def _market_stats(scores: dict[str, float], levels: dict[str, int], n_agreements: int, n_negotiations: int, prices: list[float]):
     return (
         float(np.mean([s for a, s in scores.items() if levels[a] == 0])),
         float(np.mean([s for a, s in scores.items() if levels[a] == 1])),
         n_agreements / max(1, n_negotiations),
+        # agreed price relative to the day's band minimum (always 0 with a single price)
+        float(np.mean(prices)) if prices else 0.0,
     )
 
 
-def test_distributions_match_real_worlds():
+@pytest.mark.parametrize("price_band", [0, 1])
+def test_distributions_match_real_worlds(price_band):
     """Partners-only markets: the same worlds run in real worlds and in the fast simulator give the same statistics.
 
     The schedule and the partner ports are exact, so only the order of random draws differs; per-world results
@@ -505,7 +539,7 @@ def test_distributions_match_real_worlds():
     for seed in range(8):
         random.seed(seed)
         np.random.seed(seed)
-        context = make_single_price_context(ANACOneShotContext, n_steps=20)
+        context = _context(ANACOneShotContext, price_band, n_steps=20)
         config = context.make_config()
         placeholders = tuple(context.placeholder_types)
         for p in config["agent_params"]:
@@ -515,20 +549,42 @@ def test_distributions_match_real_worlds():
         params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
         world = context.world_type(**params, one_offer_per_step=False)
         market = FastMarket.from_world(world)
+        lows: dict[int, int] = {}
+        make_issues = world._make_issues
+
+        def _recording_make_issues(product, world=world, make_issues=make_issues, lows=lows):
+            result = make_issues(product)
+            if product == 1:
+                lows[world.current_step] = int(result[0][0])
+            return result
+
+        world._make_issues = _recording_make_issues  # type: ignore[method-assign]
         world.run()
         levels = {a: int(lv) for a, lv in zip(market.agent_ids, market.levels, strict=True)}
         contracts = [c for c in world.saved_contracts if c["product_name"] == "p1"]
         n_negotiations = sum(int((market.levels == 0).sum() * (market.levels == 1).sum()) for _ in range(market.n_steps))
         scores = {a: s for a, s in world.scores().items() if a in levels}
-        real.append(_market_stats(scores, levels, len(contracts), n_negotiations))
+        real_prices = [float(c["unit_price"]) - lows[int(c["signed_at"])] for c in contracts]
+        real.append(_market_stats(scores, levels, len(contracts), n_negotiations, real_prices))
         sim = FastSim(market)
+        fast_prices: list[float] = []
+        agree = sim._agree
+
+        def _recording_agree(k, outcome, sim=sim, agree=agree, fast_prices=fast_prices):
+            fast_prices.append(float(outcome[2]) - sim.issues[1][2].min_value)
+            agree(k, outcome)
+
+        sim._agree = _recording_agree  # type: ignore[method-assign]
         sim.reset()
         assert sim.done
-        fast.append(_market_stats({a: sim.score(i) for i, a in enumerate(market.agent_ids)}, levels, sim.n_agreements, n_negotiations))
+        stats = _market_stats(
+            {a: sim.score(i) for i, a in enumerate(market.agent_ids)}, levels, sim.n_agreements, n_negotiations, fast_prices
+        )
+        fast.append(stats)
     real_a, fast_a = np.asarray(real), np.asarray(fast)
     diff = fast_a - real_a
     se = diff.std(axis=0, ddof=1) / np.sqrt(len(diff))
-    for j, name in enumerate(("level-0 score", "level-1 score", "agreement rate")):
+    for j, name in enumerate(("level-0 score", "level-1 score", "agreement rate", "agreed price above the band minimum")):
         assert abs(diff[:, j].mean()) <= 3 * se[j] + 0.01, (
             f"{name}: real {real_a[:, j].mean():.4f} fast {fast_a[:, j].mean():.4f} (se {se[j]:.4f})"
         )
