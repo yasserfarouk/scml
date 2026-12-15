@@ -159,6 +159,17 @@ replacement; they will be removed in a future version.
 * ``private_scoring_ufun`` and ``isolate_agent_exceptions`` are on (see below).
 * Tournament settings: ``anac2027_oneshot`` defaults to 20 configurations (like ``anac2027_std``; older years keep 5),
   and ``scml tournament2027`` uses it unless ``--configs`` is given.
+* World size: exactly ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` (3) factories at each of the two levels, from
+  ``SCML2027_ONESHOT_GENERATE_RULES["n_agents_per_process"]``. ``anac2027_oneshot`` (built-in agents fill the levels
+  after the competitors; more competitors per world than factories raises ``ValueError``),
+  ``SCML2027OneShotWorld.generate``, every year-2027 OneShot context (``ANACOneShotContext``, ``SupplierContext``,
+  ``ConsumerContext`` and their strength variants, ``make_marl_context``, single-price and price-band contexts),
+  self-play (``scml.selfplay``, ``scml.oneshot.rl.selfplay``) and the RL codecs built on these contexts follow it.
+  ``anac_config_generator`` gives every level exactly ``min_factories_per_level`` factories when it equals
+  ``max_factories_per_level``. Year-2027 contexts with a strength their partner ranges cannot satisfy (e.g.
+  ``WeakSupplierContext``) raise ``ValueError``. ``scml.oneshot.context.year_world_size`` gives a year's sizes.
+* Placeholders of a context that would not fit on their randomly drawn levels are put in random distinct factories
+  instead of raising.
 
 **SCML 2027 Std rules (``SCML2027_STD_WORLD_RULES``, ``SCML2027_STD_GENERATE_RULES``)**
 
@@ -171,6 +182,9 @@ replacement; they will be removed in a future version.
 * Exogenous quantities are capped at the factory's number of lines (``cap_exogenous_quantities``).
 * ``DefaultAgentsStd2027 = (GreedyStdAgent,)``, ``anac2027_std`` defaults to 20 configurations, and year-2027 std
   contexts use the 2027 background agents. ``private_scoring_ufun`` and ``isolate_agent_exceptions`` are on.
+* World size: ``SCML2027_STD_TOURNAMENT_SIZE`` (2-4 levels of 4-6 factories) is used by ``anac2027_std``, the
+  year-2027 std contexts (``ANACStdContext(year=2027)`` used to draw 2-3 levels of 4-8 factories) and std self-play.
+  ``SCML2027StdWorld.generate`` keeps its defaults.
 
 **Security and robustness**
 

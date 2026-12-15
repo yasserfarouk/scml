@@ -40,7 +40,7 @@ of all factories: what the self-play evaluation ranks, but it trains cooperation
 normal tournament) or a weight in [0, 1] mixing them."""
 
 SELFPLAY_SIZE: tuple[int, ...] | None = None
-"""Factories per level of the ``selfplay-all`` training worlds (None: one size drawn from the 2027 range, 4-6 per level)."""
+"""Factories per level of the ``selfplay-all`` training worlds (None: the 2027 OneShot size, SCML2027_ONESHOT_FACTORIES_PER_LEVEL per level)."""
 
 SELFPLAY_PAD = False
 """``selfplay-all``: train on every world size of the 2027 range, padded to the largest one (instead of one size)."""

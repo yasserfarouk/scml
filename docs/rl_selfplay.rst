@@ -36,22 +36,26 @@ All-factory MARL
     from scml.oneshot.rl.marl import make_marl_env
     from scml.oneshot.rl.selfplay import train_selfplay_policy
 
-    # one PPO policy controls every factory of 20-day worlds of one size (drawn from the 2027 range: 4-6 per level)
+    # one PPO policy controls every factory of 20-day worlds of the 2027 OneShot size
+    # (SCML2027_ONESHOT_FACTORIES_PER_LEVEL factories at each of the two levels)
     model = train_selfplay_policy(total_timesteps=TIMESTEPS, n_steps=20, fast="auto")
 
-    env = make_marl_env(control="all", n_steps=20, agents_per_level=(4, 5))
+    env = make_marl_env(control="all", n_steps=20)
     observations, infos = env.reset(seed=0)
-    print(env.possible_agents)  # agent_0 .. agent_8, in level order
+    print(env.possible_agents)  # agent_0, agent_1, ...: one per factory, in level order
 
-*World size.* By default every training run uses ONE size. Pass ``agents_per_level=(4, 5)`` to choose it, or leave
-it out to draw one from the generator's range with ``size_seed``. With ``pad=True`` every episode instead draws a
-size from the whole range (``selfplay_sizes()``: 9 sizes for OneShot, 117 for Std with 2-4 levels), and the agent
-list is padded to the largest size. Padding agents are never active, observe zeros, get no reward and end with
+*World size.* By default every training run uses ONE size. Pass ``agents_per_level`` (e.g. ``(4, 5)`` for Std) to
+choose it, or leave it out to draw one from the generator's range with ``size_seed``. The range is the year's
+tournament size (``scml.selfplay.selfplay_world_size``): exactly ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` factories
+at both levels for 2027 OneShot (one size), 2-4 levels of 4-6 factories for 2027 Std. With ``pad=True`` every episode
+instead draws a size from the whole range (``selfplay_sizes()``: 117 sizes for 2027 Std), and the agent list is
+padded to the largest size. Padding agents are never active, observe zeros, get no reward and end with
 the others (``infos[agent]["padding"]``). The policy can ignore them, and SuperSuit/stable-baselines3 vector
 environments work unchanged. Training on padding agents costs some samples: their actions are ignored.
 
 *Spaces.* By default the codec is that of a deployed agent (``selfplay_codec``).
-They are sized for competition worlds of up to 8 factories per level, so one policy fits every world size.
+They are sized from the year's tournament context (``make_marl_context(1, year)``), so one policy fits every
+competition world of that year.
 
 Single learner against frozen copies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -94,11 +98,12 @@ controls every placeholder of the context:
 
     from scml.oneshot.rl.env import make_rl_env
     from scml.oneshot.rl.marl import make_marl_context, make_marl_env
+    from scml.oneshot.world import SCML2027_ONESHOT_FACTORIES_PER_LEVEL as N
     from scml.oneshot.world import SCML2027OneShotWorld
     from scml.placement import AllFactoriesContext
 
     every_factory = AllFactoriesContext(
-        agents_per_level=(4, 6),
+        agents_per_level=(N, N),
         world_type=SCML2027OneShotWorld,
         generate_kwargs=dict(n_steps=20),
     )
