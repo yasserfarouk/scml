@@ -62,6 +62,7 @@ __all__ = [
     "ISOLATION_LEVELS",
     "PRIMARY_METRIC",
     "selfplay_world_type",
+    "selfplay_world_size",
     "selfplay_configs",
     "selfplay_config",
     "selfplay_world",
@@ -127,6 +128,42 @@ def selfplay_world_type(track: str, year: int) -> type[SCMLBaseWorld]:
     if not isinstance(cls, type) or not issubclass(cls, SCMLBaseWorld):
         raise ValueError(f"{name} is not an SCMLBaseWorld: self-play needs a OneShot-based world")
     return cls
+
+
+LEGACY_FACTORIES_PER_LEVEL = (4, 6)
+"""Factories per level (min, max) of self-play worlds for years whose world class defines no tournament size."""
+
+
+def selfplay_world_size(
+    track: str,
+    year: int,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
+    n_processes: int | tuple[int, int] | None = None,
+) -> tuple[int, int, int | tuple[int, int]]:
+    """The world size of self-play worlds: (min factories per level, max factories per level, levels).
+
+    Args:
+        track, year: The track and year (their world class, see `selfplay_world_type`).
+        min_factories_per_level, max_factories_per_level, n_processes: Explicit values (kept); ``None`` is replaced
+            by the year's tournament size (`scml.oneshot.context.year_world_size`, e.g. exactly
+            ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` factories at both levels of 2027 OneShot worlds) or, for years
+            without one, `LEGACY_FACTORIES_PER_LEVEL` and 2 levels for OneShot, 2-4 for Std.
+    """
+    from scml.oneshot.context import year_world_size
+
+    track = _check_track(track)
+    size = year_world_size(selfplay_world_type(track, year))
+    if size is None:
+        lo, hi = LEGACY_FACTORIES_PER_LEVEL
+        levels: tuple[int, int] = (2, 2) if track == "oneshot" else (2, 4)
+    else:
+        (lo, hi), levels = size["n_agents_per_process"], size["n_processes"]
+    mn = lo if min_factories_per_level is None else int(min_factories_per_level)
+    mx = max(hi, mn) if max_factories_per_level is None else int(max_factories_per_level)
+    if n_processes is None:
+        n_processes = levels[0] if levels[0] == levels[1] else tuple(levels)
+    return mn, mx, n_processes
 
 
 def _check_track(track: str) -> str:
@@ -198,8 +235,8 @@ def _generate_config_seeded(
     year: int,
     seed: int,
     n_steps: int | tuple[int, int] | None,
-    min_factories_per_level: int,
-    max_factories_per_level: int,
+    min_factories_per_level: int | None,
+    max_factories_per_level: int | None,
     n_processes: int | tuple[int, int] | None,
     generate_kwargs: dict[str, Any],
     agents_per_level: Sequence[int] | None = None,
@@ -212,9 +249,9 @@ def _generate_config_seeded(
     if agents_per_level is not None:
         agents_per_level = tuple(int(_) for _ in agents_per_level)
         n_processes = len(agents_per_level)
-    if n_processes is None:
-        # as in the year's runners: OneShot tournaments have two levels, Std ones 2-4
-        n_processes = 2 if track == "oneshot" else (2, 4)
+    min_factories_per_level, max_factories_per_level, n_processes = selfplay_world_size(
+        track, year, min_factories_per_level, max_factories_per_level, n_processes
+    )
     gen = anac_config_generator_oneshot if track == "oneshot" else anac_config_generator_std
     kwargs = {
         "year": int(year),
@@ -257,8 +294,8 @@ def selfplay_configs(
     n_steps: int | tuple[int, int] | None = None,
     seed: int | None = None,
     path: str | Path | None = None,
-    min_factories_per_level: int = 4,
-    max_factories_per_level: int = 6,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_processes: int | tuple[int, int] | None = None,
     **generate_kwargs,
 ) -> list[dict[str, Any]]:
@@ -273,9 +310,8 @@ def selfplay_configs(
               depend on `n_configs`. ``None`` draws a random base seed.
         path: If given, configuration ``i`` is loaded from ``path/config_00i.pkl`` when that file exists and saved
               there otherwise.
-        min_factories_per_level: As in the year's tournaments (4 for 2027).
-        max_factories_per_level: As in the year's tournaments (6).
-        n_processes: Number of production levels (an int or a range). ``None``: 2 for OneShot, 2-4 for Std.
+        min_factories_per_level, max_factories_per_level, n_processes: Factories per level and number of production
+            levels (an int or a range). ``None``: the year's tournament size (see `selfplay_world_size`).
         **generate_kwargs: Passed to the year's tournament config generator (e.g. ``n_lines``).
 
     Returns:
@@ -318,8 +354,8 @@ def selfplay_config(
     year: int = 2027,
     n_steps: int | tuple[int, int] | None = None,
     agents_per_level: Sequence[int] | None = None,
-    min_factories_per_level: int = 4,
-    max_factories_per_level: int = 6,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_processes: int | tuple[int, int] | None = None,
     **generate_kwargs,
 ) -> dict[str, Any]:
@@ -1085,8 +1121,8 @@ def selfplay_evaluation(
     path: str | Path | None = None,
     seed: int | None = None,
     n_jobs: int | None = None,
-    min_factories_per_level: int = 4,
-    max_factories_per_level: int = 6,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_processes: int | tuple[int, int] | None = None,
     world_params: dict[str, Any] | None = None,
     extra_modules: Iterable[str] = (),
@@ -1141,6 +1177,9 @@ def selfplay_evaluation(
     track = _check_track(track)
     isolation = _check_isolation(isolation)
     world_type = selfplay_world_type(track, year)
+    min_factories_per_level, max_factories_per_level, n_processes = selfplay_world_size(
+        track, year, min_factories_per_level, max_factories_per_level, n_processes
+    )
     jobs = _parse_parallelism(parallelism, n_jobs)
     comps = _normalize_competitors(competitors, competitor_params, track, competitor_names)
     for label, comp, _ in comps:

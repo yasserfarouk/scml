@@ -509,14 +509,16 @@ def test_deployment_context_checks_the_worlds_own_structure():
 
     deploy = deployment_context(make_marl_context(1, year=2027))
     _WARNED.clear()
-    for size in ((4, 8), (4, 10)):
+    params = deploy.extract_context_params(False)
+    n = max(params.nsuppliers, params.nconsumers)
+    for size in ((n, n), (n - 1, n), (n, n + 2)):
         context = AllFactoriesContext(agents_per_level=size, world_type=SCML2027OneShotWorld, generate_kwargs={"n_steps": 3})
         world, _ = context.generate()
-        if max(size) <= 8:
+        if max(size) <= n:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", GroupingWarning)
                 assert deploy.is_valid_world(world), size
             continue
         # more factories per level than the codec's slots: accepted, with a warning naming both counts
-        with pytest.warns(GroupingWarning, match=r"up to 10 factories per level .* 8 slots"):
+        with pytest.warns(GroupingWarning, match=rf"up to {n + 2} factories per level .* {n} slots"):
             assert deploy.is_valid_world(world), size

@@ -65,7 +65,7 @@ from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import RewardFunction
 from scml.placement import AllFactoriesContext, _default_placeholder
-from scml.selfplay import preserved_random_state, selfplay_config, selfplay_world_type
+from scml.selfplay import preserved_random_state, selfplay_config, selfplay_world_size, selfplay_world_type
 
 try:  # stable-baselines3 is optional: only SelfPlayCallback needs it
     from stable_baselines3.common.callbacks import BaseCallback as _CallbackBase
@@ -96,11 +96,15 @@ __all__ = [
 REWARDS = ("own", "mean")
 """Named rewards (a number in [0, 1] mixes them: ``(1 - w) * own + w * mean``)."""
 
-MIN_FACTORIES_PER_LEVEL = 4
-"""The 2027 tournament generator's minimum number of factories per level (as `scml.selfplay.selfplay_configs`)."""
 
-MAX_FACTORIES_PER_LEVEL = 6
-"""The 2027 tournament generator's maximum number of factories per level (as `scml.selfplay.selfplay_configs`)."""
+def _year_size(track: str, year: int, mn: int | None = None, mx: int | None = None, n_processes: Any = None):
+    return selfplay_world_size(track, year, mn, mx, n_processes)
+
+
+MIN_FACTORIES_PER_LEVEL, MAX_FACTORIES_PER_LEVEL, _ = _year_size("oneshot", 2027)
+"""The 2027 OneShot tournament generator's range of factories per level when this module was imported (both are
+``SCML2027_ONESHOT_FACTORIES_PER_LEVEL``). The functions of this module do not use them: their ``None`` defaults
+are resolved when called, from the year's world class (`scml.selfplay.selfplay_world_size`)."""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -108,9 +112,9 @@ MAX_FACTORIES_PER_LEVEL = 6
 # ---------------------------------------------------------------------------------------------
 
 
-def _levels_range(track: str, n_processes: int | tuple[int, int] | None) -> tuple[int, int]:
+def _levels_range(track: str, n_processes: int | tuple[int, int] | None, year: int = 2027) -> tuple[int, int]:
     if n_processes is None:
-        n_processes = 2 if track == "oneshot" else (2, 4)  # as scml.selfplay (the year's runners)
+        n_processes = _year_size(track, year)[2]  # as scml.selfplay (the year's runners)
     if isinstance(n_processes, (tuple, list)):
         return int(min(n_processes)), int(max(n_processes))
     return int(n_processes), int(n_processes)
@@ -125,21 +129,27 @@ def _check_track(track: str) -> str:
 
 def selfplay_sizes(
     track: str = "oneshot",
-    min_factories_per_level: int = MIN_FACTORIES_PER_LEVEL,
-    max_factories_per_level: int = MAX_FACTORIES_PER_LEVEL,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_processes: int | tuple[int, int] | None = None,
+    year: int = 2027,
 ) -> list[tuple[int, ...]]:
     """Every world size (factories per level) in the range of the self-play evaluation's generator.
 
     Args:
-        track: ``"oneshot"`` (two levels by default) or ``"std"`` (2-4 levels by default).
-        min_factories_per_level, max_factories_per_level: The range of factories per level (4-6 in 2027).
-        n_processes: Number of levels (an int or a range); ``None`` as `scml.selfplay.selfplay_configs`.
+        track: ``"oneshot"`` or ``"std"``.
+        min_factories_per_level, max_factories_per_level, n_processes: The range of factories per level and the number
+            of levels (an int or a range). ``None``: the year's tournament size (`scml.selfplay.selfplay_world_size`;
+            for 2027 OneShot exactly ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` factories at both levels).
+        year: Competition year (used for the ``None`` defaults).
     """
     track = _check_track(track)
+    min_factories_per_level, max_factories_per_level, n_processes = _year_size(
+        track, year, min_factories_per_level, max_factories_per_level, n_processes
+    )
     if not 1 <= min_factories_per_level <= max_factories_per_level:
         raise ValueError(f"Invalid factories per level range [{min_factories_per_level}, {max_factories_per_level}]")
-    lo, hi = _levels_range(track, n_processes)
+    lo, hi = _levels_range(track, n_processes, year)
     counts = range(min_factories_per_level, max_factories_per_level + 1)
     return [tuple(s) for n in range(lo, hi + 1) for s in itertools.product(counts, repeat=n)]
 
@@ -147,12 +157,13 @@ def selfplay_sizes(
 def sample_size(
     seed: int | None = None,
     track: str = "oneshot",
-    min_factories_per_level: int = MIN_FACTORIES_PER_LEVEL,
-    max_factories_per_level: int = MAX_FACTORIES_PER_LEVEL,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_processes: int | tuple[int, int] | None = None,
+    year: int = 2027,
 ) -> tuple[int, ...]:
     """One world size drawn uniformly from `selfplay_sizes` (the same seed gives the same size)."""
-    sizes = selfplay_sizes(track, min_factories_per_level, max_factories_per_level, n_processes)
+    sizes = selfplay_sizes(track, min_factories_per_level, max_factories_per_level, n_processes, year)
     return sizes[random.Random(seed).randrange(len(sizes))]
 
 
@@ -183,7 +194,9 @@ class SelfPlayTrainingContext(AllFactoriesContext):
     (as the environments' ``reset(seed=...)`` does) makes the sequence of worlds reproducible.
 
     Args:
-        agents_per_level: Factories per level, e.g. ``(4, 5)`` (fixes the number of levels too).
+        agents_per_level: Factories per level, e.g. ``(4, 5)`` (fixes the number of levels too). ``None``: the
+                          smallest world of the year's tournament size (`scml.selfplay.selfplay_world_size`), e.g.
+                          ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` factories at both levels of 2027 OneShot worlds.
         track: ``"oneshot"`` or ``"std"``. Sets `world_type` (``SCML<year>OneShotWorld`` / ``SCML<year>StdWorld``).
         year: Competition year (its world class and tournament generator are used).
         n_steps: Days per world (int or range). ``None``: the year's tournament range (long episodes).
@@ -201,7 +214,7 @@ class SelfPlayTrainingContext(AllFactoriesContext):
           context (`selfplay_codec`) so that the trained policy deploys in any competition world.
     """
 
-    agents_per_level: tuple[int, ...] = (4, 4)
+    agents_per_level: tuple[int, ...] | None = None  # type: ignore[assignment]
     track: str = "oneshot"
     year: int = 2027
     n_steps: int | tuple[int, int] | None = None
@@ -210,6 +223,9 @@ class SelfPlayTrainingContext(AllFactoriesContext):
 
     def __attrs_post_init__(self):
         self.track = _check_track(self.track)
+        if self.agents_per_level is None:
+            mn, _, levels = _year_size(self.track, self.year)
+            self.agents_per_level = (mn,) * _levels_range(self.track, levels, self.year)[0]
         self.world_type = self.world_class if self.world_class is not None else selfplay_world_type(self.track, self.year)
         self.non_competitors = ()
         default = _default_placeholder(self.world_type)
@@ -451,7 +467,7 @@ def _codec_context(track: str, year: int, world_params: dict[str, Any] | None = 
     kwargs: dict[str, Any] = {"world_params": dict(world_params)} if world_params else {}
     context = make_marl_context(1, year, track=track, **kwargs)
     if track == "std":
-        lo, hi = _levels_range(track, None)
+        lo, hi = _levels_range(track, None, year)
         n = getattr(context, "n_processes", None)
         if n is not None:
             nlo, nhi = (min(n), max(n)) if isinstance(n, (tuple, list)) else (n, n)
@@ -585,8 +601,8 @@ def make_selfplay_env(
     pad: bool = False,
     reward: str | float = "own",
     n_steps: int | tuple[int, int] | None = None,
-    min_factories_per_level: int = MIN_FACTORIES_PER_LEVEL,
-    max_factories_per_level: int = MAX_FACTORIES_PER_LEVEL,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_processes: int | tuple[int, int] | None = None,
     size_seed: int | None = 0,
     observation_encoder: ObservationEncoder | Callable[[BaseContext], ObservationEncoder] | None = None,
@@ -616,7 +632,7 @@ def make_selfplay_env(
                 self-play evaluation ranks) or a weight in [0, 1] mixing them. See the module documentation.
         n_steps: Days per world (``None``: the tournament range, i.e. long episodes; ~20 trains faster).
         min_factories_per_level, max_factories_per_level, n_processes: The range of world sizes (as
-            `scml.selfplay.selfplay_configs`; default 4-6 factories per level, 2 levels for OneShot, 2-4 for Std).
+            `scml.selfplay.selfplay_configs`; default: the year's tournament size, see `scml.selfplay.selfplay_world_size`).
         size_seed: Seed used to draw the size when `agents_per_level` is ``None``.
         observation_encoder, action_decoder: The codec (or callables creating its parts from the codec's context: the
                                              tournament context as a deployment context, see `selfplay_codec`).
@@ -650,7 +666,7 @@ def make_selfplay_env(
     Remarks:
         - Worlds come from the generator of the self-play evaluation (`scml.selfplay.selfplay_config`), with the
           factories per level fixed to the chosen size.
-        - The default codec is sized for competition worlds (up to 8 factories per level), so the trained model
+        - The default codec is sized for competition worlds (the year's tournament context), so the trained model
           deploys with ``rl_agent_params(model)`` in a normal world and with `rl_competitor` in self-play worlds.
     """
     if context is not None:
@@ -675,11 +691,9 @@ def make_selfplay_env(
                 f" default codec of {year=} {'does not' if is_single_price_context(context) else 'does'}: pass the year of"
                 " the context's world type (or your own codec)"
             )
-    capacity = codec_context.extract_context_params(False)
-    if context is None and max_factories_per_level > max(capacity.nsuppliers, capacity.nconsumers) and observation_encoder is None:
-        raise ValueError(
-            f"The default codec handles at most {max(capacity.nsuppliers, capacity.nconsumers)} partners per level, not {max_factories_per_level}"
-        )
+    min_factories_per_level, max_factories_per_level, n_processes_range = _year_size(
+        track, year, min_factories_per_level, max_factories_per_level, n_processes
+    )
     default_obs, default_action = selfplay_codec(track, year, observation_encoder_params, action_decoder_params, world_params, world_type)
     obs = _make_encoder_or_decoder(observation_encoder, codec_context, ObservationEncoder) or default_obs
     act = _make_encoder_or_decoder(action_decoder, codec_context, ActionDecoder) or default_action
@@ -692,11 +706,11 @@ def make_selfplay_env(
                                    check_context=False)  # fmt: skip
         return SelfPlayMAEnv(make_context_env, [size], pad=False, reward=reward)
     if pad:
-        sizes = selfplay_sizes(track, min_factories_per_level, max_factories_per_level, n_processes)
+        sizes = selfplay_sizes(track, min_factories_per_level, max_factories_per_level, n_processes_range, year)
     elif agents_per_level is not None:
         sizes = [tuple(int(_) for _ in agents_per_level)]
     else:
-        sizes = [sample_size(size_seed, track, min_factories_per_level, max_factories_per_level, n_processes)]
+        sizes = [sample_size(size_seed, track, min_factories_per_level, max_factories_per_level, n_processes_range, year)]
     make = partial(_inner_env, track=track, year=year, n_steps=n_steps, tournament_kwargs=dict(tournament_kwargs or {}), fast=fast,
                    observation_encoder=obs, action_decoder=act, reward_function=reward_function, deployment_timing=deployment_timing,
                    world_params=dict(world_params or {}), world_type=world_type)  # fmt: skip

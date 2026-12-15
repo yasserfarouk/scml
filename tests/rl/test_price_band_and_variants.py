@@ -41,6 +41,7 @@ from scml.oneshot.rl.single_price import (
     make_single_price_context,
 )
 from scml.oneshot.rl.situation import make_situation_codec
+from scml.selfplay import selfplay_world_size
 from scml.std.agents.nothing import StdPlaceholder
 from scml.std.context import ANACStdContext, FixedPartnerNumbersStdContext
 from scml.std.world import SCML2024StdWorld
@@ -48,6 +49,8 @@ from scml.std.world import SCML2024StdWorld
 from .band_world import NATIVE_PRICE_BAND, BandForcedWorld, BandOneShotWorld, band_context
 
 N_STEPS = 4
+N_PER_LEVEL = selfplay_world_size("oneshot", 2027)[0]
+"""Factories per level of 2027 OneShot self-play worlds."""
 
 
 def _run_env(env, n: int = 25, seed: int = 0):
@@ -250,7 +253,7 @@ def test_marl_env_with_a_price_band(fast):
 def test_selfplay_with_a_price_band_fast():
     obs, act = selfplay_codec("oneshot", 2027, world_params={"price_band": 1})
     assert obs.n_prices == act.n_prices == 3 and is_price_band_context(obs.context)
-    env = make_selfplay_env(fast=True, agents_per_level=(4, 4), n_steps=N_STEPS, world_params={"price_band": 1})
+    env = make_selfplay_env(fast=True, agents_per_level=(N_PER_LEVEL, N_PER_LEVEL), n_steps=N_STEPS, world_params={"price_band": 1})
     env.reset(seed=0)
     assert isinstance(env.inner, FastOneShotMAEnv) and env.inner._sim.market.price_band == 1
     assert env.inner._obs_encoders[0].n_prices == 3
@@ -357,7 +360,7 @@ def test_std_selfplay_with_a_forcing_world_type():
 def test_selfplay_with_a_band_world_type_fast():
     obs, act = selfplay_codec("oneshot", 2027, world_type=BandForcedWorld)
     assert obs.n_prices == act.n_prices == 3
-    env = make_selfplay_env(fast=True, agents_per_level=(4, 4), n_steps=N_STEPS, world_type=BandForcedWorld)
+    env = make_selfplay_env(fast=True, agents_per_level=(N_PER_LEVEL, N_PER_LEVEL), n_steps=N_STEPS, world_type=BandForcedWorld)
     env.reset(seed=0)
     assert env.inner._sim.market.price_band == 1
 

@@ -24,9 +24,14 @@ from scml.oneshot.rl.selfplay import (
     selfplay_sizes,
 )
 from scml.placement import agent_levels
-from scml.selfplay import selfplay_config, selfplay_configs, selfplay_world, selfplay_world_type
+from scml.selfplay import selfplay_config, selfplay_configs, selfplay_world, selfplay_world_size, selfplay_world_type
 
 N_STEPS = 4
+
+# 2027 OneShot factories per level (both levels) as the self-play generator uses them
+N_PER_LEVEL = selfplay_world_size("oneshot", 2027)[0]
+ONESHOT_SIZES = [(N_PER_LEVEL, N_PER_LEVEL), (N_PER_LEVEL - 1, N_PER_LEVEL), (N_PER_LEVEL, N_PER_LEVEL - 1)]
+"""Two-level world structures with different numbers of partners per side."""
 
 
 def _episode(env, seed: int = 0, policy=None):
@@ -50,8 +55,10 @@ def _episode(env, seed: int = 0, policy=None):
 
 
 def test_sizes_cover_the_generator_range():
-    assert len(selfplay_sizes("oneshot")) == 9
-    assert set(selfplay_sizes("oneshot")) == {(a, b) for a in range(4, 7) for b in range(4, 7)}
+    assert selfplay_sizes("oneshot") == [(N_PER_LEVEL, N_PER_LEVEL)]
+    lo = N_PER_LEVEL - 1
+    explicit = selfplay_sizes("oneshot", lo, N_PER_LEVEL)
+    assert set(explicit) == {(a, b) for a in range(lo, N_PER_LEVEL + 1) for b in range(lo, N_PER_LEVEL + 1)}
     std = selfplay_sizes("std")
     assert {len(s) for s in std} == {2, 3, 4}
     assert len(std) == 9 + 27 + 81
@@ -112,9 +119,11 @@ def test_selfplay_configs_unchanged_by_pinning_option():
 # ---------------------------------------------------------------------------------------------- all-factory MARL
 
 
-@pytest.mark.parametrize("track,fast", [("oneshot", True), ("oneshot", False), ("std", False)])
-def test_all_factories_controlled(track, fast):
-    size = (4, 5) if track == "oneshot" else (4, 4, 5)
+@pytest.mark.parametrize(
+    "track,fast,size",
+    [("oneshot", True, s) for s in ONESHOT_SIZES] + [("oneshot", False, s) for s in ONESHOT_SIZES] + [("std", False, (4, 4, 5))],
+)
+def test_all_factories_controlled(track, fast, size):
     env = make_marl_env(control="all", track=track, fast=fast, n_steps=N_STEPS, agents_per_level=size)
     assert isinstance(env, SelfPlayMAEnv)
     assert env.possible_agents == [f"agent_{i}" for i in range(sum(size))]
@@ -146,15 +155,16 @@ def test_fixed_size_is_drawn_from_the_range_by_default():
 
 @pytest.mark.parametrize("fast", [True, False])
 def test_padded_mode(fast):
-    env = make_selfplay_env(fast=fast, pad=True, n_steps=N_STEPS)
-    assert len(env.possible_agents) == 12
+    lo = N_PER_LEVEL - 1
+    env = make_selfplay_env(fast=fast, pad=True, n_steps=N_STEPS, min_factories_per_level=lo, max_factories_per_level=N_PER_LEVEL)
+    assert len(env.possible_agents) == 2 * N_PER_LEVEL
     seen = set()
     for seed in range(6):
         _, totals, infos = _episode(env, seed=seed)
         size = env.world_size
         seen.add(size)
         padding = env.padding_agents
-        assert len(padding) == 12 - sum(size)
+        assert len(padding) == 2 * N_PER_LEVEL - sum(size)
         for k in padding:
             assert infos[k]["padding"] and not infos[k]["active"]
             assert totals[k] == 0.0
@@ -167,7 +177,7 @@ def test_padded_env_works_with_supersuit_vector_env():
     from scml.oneshot.rl.marl import make_sb3_vec_env
 
     venv = make_sb3_vec_env(n_envs=1, control="all", fast=True, pad=True, n_steps=N_STEPS)
-    assert venv.num_envs == 12
+    assert venv.num_envs == 2 * N_PER_LEVEL
     venv.seed(0)
     venv.reset()
     episodes = 0
@@ -180,10 +190,11 @@ def test_padded_env_works_with_supersuit_vector_env():
     venv.close()
 
 
+@pytest.mark.parametrize("size", ONESHOT_SIZES)
 @pytest.mark.parametrize("reward", ["own", "mean", 0.5])
-def test_rewards(reward):
-    own_env = make_selfplay_env(fast=True, n_steps=N_STEPS, agents_per_level=(4, 4))
-    env = make_selfplay_env(fast=True, n_steps=N_STEPS, agents_per_level=(4, 4), reward=reward)
+def test_rewards(reward, size):
+    own_env = make_selfplay_env(fast=True, n_steps=N_STEPS, agents_per_level=size)
+    env = make_selfplay_env(fast=True, n_steps=N_STEPS, agents_per_level=size, reward=reward)
     w = reward_weight(reward)
     obs, infos = env.reset(seed=3)
     own_env.reset(seed=3)
@@ -215,11 +226,13 @@ def _all_factories_context(track: str, size: tuple[int, ...]):
     return AllFactoriesContext(agents_per_level=size, world_type=world_type, generate_kwargs={"n_steps": N_STEPS})
 
 
-@pytest.mark.parametrize("track,fast", [("oneshot", True), ("oneshot", False), ("std", False)])
-def test_contextual_selfplay_controls_every_factory_of_the_context(track, fast):
+@pytest.mark.parametrize(
+    "track,fast,size",
+    [("oneshot", True, s) for s in ONESHOT_SIZES] + [("oneshot", False, s) for s in ONESHOT_SIZES] + [("std", False, (4, 4, 4))],
+)
+def test_contextual_selfplay_controls_every_factory_of_the_context(track, fast, size):
     from scml.oneshot.rl.selfplay import context_size
 
-    size = (4, 5) if track == "oneshot" else (4, 4, 4)
     context = _all_factories_context(track, size)
     assert context_size(context) == size
     # the track comes from the context (track= is ignored), as in make_marl_env

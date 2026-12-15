@@ -24,6 +24,7 @@ from scml.selfplay import (
     selfplay_evaluation,
     selfplay_metrics,
     selfplay_world,
+    selfplay_world_size,
     selfplay_world_type,
     state_changes,
     state_snapshot,
@@ -63,7 +64,8 @@ def test_every_factory_runs_its_own_instance(track, agent, world_type, isolation
     world = selfplay_world(config, agent, isolation=isolation)
     assert isinstance(world, world_type)
     agents = _agents(world)
-    assert len(agents) == len(config["agent_params"]) >= 8
+    mn, _, levels = selfplay_world_size(track, 2027)
+    assert len(agents) == len(config["agent_params"]) >= mn * (levels if isinstance(levels, int) else min(levels))
     assert all(type(a).__qualname__ == agent.__qualname__ for a in agents)
     assert len({id(a) for a in agents}) == len(agents)
     if isolation == "process":
@@ -81,7 +83,8 @@ def test_configs_follow_the_year_tournament_settings():
     config = selfplay_configs(1, "oneshot", seed=4)[0]
     levels = [p.level for p in config["profiles"]]
     assert sorted(set(levels)) == [0, 1]
-    assert all(4 <= levels.count(lvl) <= 6 for lvl in (0, 1))
+    mn, mx, _ = selfplay_world_size("oneshot", 2027)
+    assert all(mn <= levels.count(lvl) <= mx for lvl in (0, 1))
     assert 50 <= config["n_steps"] <= 200
     assert config["neg_n_steps"] == 20
     assert config["info"]["expected_welfare"] > 0
