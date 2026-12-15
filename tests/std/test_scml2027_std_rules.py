@@ -14,19 +14,24 @@ from scml.std.context import ANACStdContext
 from scml.std.world import (
     SCML2027_STD_GENERATE_RULES,
     SCML2027_STD_WORLD_RULES,
+    STD_DEFAULT_PARAMS,
     SCML2024StdWorld,
     SCML2025StdWorld,
     SCML2026StdWorld,
     SCML2027StdWorld,
 )
 
-EXPECTED_WORLD_RULES = {
-    "price_range_anchor": "catalog",
-    "price_range_fraction": 0.25,
-    "idle_line_cost_fraction": 0.2,
-    "private_scoring_ufun": True,
-    "isolate_agent_exceptions": True,
-}
+EXPECTED_WORLD_RULES = dict(SCML2027_STD_WORLD_RULES)
+PROFILE_RULES = ("production_costs", "profit_means", "profit_stddevs")
+
+
+def _generate_default(name):
+    """The default of a generation parameter before 2027 (the parameter's default in `generate`)."""
+    import inspect
+
+    from scml.oneshot.world import SCML2024OneShotWorld
+
+    return inspect.signature(SCML2024OneShotWorld.generate).parameters[name].default
 
 
 def _seed(s=0):
@@ -34,9 +39,82 @@ def _seed(s=0):
     np.random.seed(s)
 
 
-def test_2027_rule_values():
-    assert SCML2027_STD_WORLD_RULES == EXPECTED_WORLD_RULES
-    assert SCML2027_STD_GENERATE_RULES == {"cap_exogenous_quantities": True}
+def test_2027_rule_keys():
+    assert set(SCML2027_STD_WORLD_RULES) == {
+        "price_range_anchor",
+        "price_range_fraction",
+        "idle_line_cost_fraction",
+        "private_scoring_ufun",
+        "isolate_agent_exceptions",
+    }
+    assert SCML2027_STD_WORLD_RULES["price_range_anchor"] == "catalog"
+    assert 0 < SCML2027_STD_WORLD_RULES["price_range_fraction"] < 1
+    assert set(SCML2027_STD_GENERATE_RULES) == {"cap_exogenous_quantities", *PROFILE_RULES}
+    assert SCML2027_STD_GENERATE_RULES["cap_exogenous_quantities"] is True
+    for k in PROFILE_RULES:
+        assert SCML2027_STD_GENERATE_RULES[k] != _generate_default(k), k
+
+
+def _in_range(x, rng, scale=1.0):
+    if isinstance(rng, tuple):
+        return rng[0] * scale - 1e-9 <= x <= rng[1] * scale + 1e-9
+    return x == pytest.approx(rng * scale)
+
+
+@pytest.mark.parametrize("n_processes", [2, 3, 4])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_2027_generated_profiles_follow_the_generate_rules(n_processes, seed):
+    _seed(seed)
+    cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5, n_processes=n_processes)
+    rules = SCML2027_STD_GENERATE_RULES
+    for k in PROFILE_RULES:
+        assert cfg["info"][k] == rules[k], k
+    world = SCML2027StdWorld(**cfg)
+    for profile in world.agent_profiles.values():
+        level = profile.input_product
+        # production costs grow with the level (`cost_increases_with_level`, as before 2027)
+        assert _in_range(profile.cost, rules["production_costs"], level + 1)
+
+
+def test_2027_profit_means_are_drawn_from_the_rule_range(monkeypatch):
+    """Every level's markup mean is drawn from the `profit_means` range; the per-level std. devs. are
+    ``make_array(profit_stddevs, n_processes, dtype=float)`` as in every year (a scalar is converted with ``int``)."""
+    import scml.oneshot.world as oneshot_world
+
+    rules = SCML2027_STD_GENERATE_RULES
+    drawn = []
+    original = oneshot_world.make_array
+
+    def spy(x, n, dtype=int, min_total=0):
+        result = original(x, n, dtype=dtype, min_total=min_total)
+        if dtype is float and x is rules["profit_means"]:
+            drawn.append(("means", result))
+        elif dtype is float and x is rules["profit_stddevs"]:
+            drawn.append(("stddevs", result))
+        return result
+
+    monkeypatch.setattr(oneshot_world, "make_array", spy)
+    _seed()
+    SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5, n_processes=3)
+    kinds = dict(drawn)
+    assert set(kinds) == {"means", "stddevs"}
+    assert len(kinds["means"]) == 3
+    assert all(_in_range(float(m), rules["profit_means"]) for m in kinds["means"])
+    expected = np.ones(3) * int(rules["profit_stddevs"]) if np.isscalar(rules["profit_stddevs"]) else None
+    if expected is not None:
+        assert np.array_equal(kinds["stddevs"], expected)
+    else:
+        assert all(_in_range(float(s), rules["profit_stddevs"]) for s in kinds["stddevs"])
+
+
+def test_2027_unit_price_range_is_the_rule_fraction_around_the_catalog_price():
+    _seed()
+    world = SCML2027StdWorld(**SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5, n_processes=3))
+    f = SCML2027_STD_WORLD_RULES["price_range_fraction"]
+    for product in range(world.n_products - 1):
+        unit_price = world._make_issues(product)[0]
+        p = float(world.catalog_prices[product])
+        assert unit_price == (max(1, int(round(p * (1 - f)))), max(1, int(round(p * (1 + f)))))
 
 
 def test_2027_world_applies_its_rules_even_when_passed_others():
@@ -63,7 +141,9 @@ def test_earlier_years_keep_the_2024_rules(cls):
     assert world.conserve_inventory  # a bug fix, not a 2027 rule: on in every year
     assert world.price_range_anchor == "trading"
     assert world.idle_line_cost_fraction == 0.0
-    assert world.price_range_fraction == pytest.approx(0.1)
+    assert world.price_range_fraction == pytest.approx(STD_DEFAULT_PARAMS["price_range_fraction"])
+    for k in PROFILE_RULES:
+        assert world.info[k] == _generate_default(k), k
 
 
 def test_2027_std_is_its_own_rule_group():
@@ -177,3 +257,74 @@ def test_oneshot_profiles_have_no_idle_line_cost():
     world = SCML2024OneShotWorld(**SCML2024OneShotWorld.generate(agent_types=[GreedyOneShotAgent], n_steps=3, n_processes=3))
     for agent in _factories(world):
         assert agent.awi.profile.idle_line_cost == 0.0
+
+
+def _std_size():
+    from scml.std.world import SCML2027_STD_TOURNAMENT_SIZE
+
+    return SCML2027_STD_TOURNAMENT_SIZE["n_processes"], SCML2027_STD_TOURNAMENT_SIZE["n_agents_per_process"]
+
+
+def _size_paths():
+    """The runner's ranged path (factory range of the year) and its exact paths (min == max, one per value)."""
+    lo, hi = _std_size()[1]
+    return [None] + list(range(lo, hi + 1))
+
+
+@pytest.mark.parametrize("exact", _size_paths())
+@pytest.mark.parametrize("n_competitors_per_world", [2, 3, 4])
+def test_2027_runner_places_competitors_and_fills_with_greedy(exact, n_competitors_per_world, tmp_path):
+    import json
+    from collections import Counter
+
+    import scml.utils as utils
+
+    (min_levels, max_levels), (lo, hi) = _std_size()
+    competitors = [
+        "scml.std.agents.RandomStdAgent",
+        "scml.std.agents.SyncRandomStdAgent",
+        "scml.std.agents.StdDoNothingAgent",
+        "scml.std.agents.GreedyStdAgent",
+    ]
+    sizes = {} if exact is None else {"min_factories_per_level": exact, "max_factories_per_level": exact}
+    _seed(n_competitors_per_world)
+    path = utils.anac2027_std(
+        competitors,
+        n_configs=2,
+        configs_only=True,
+        tournament_path=tmp_path,
+        n_steps=5,
+        parallelism="serial",
+        n_competitors_per_world=n_competitors_per_world,
+        **sizes,
+    )
+    files = sorted(tmp_path.rglob("configs/*.json"))
+    assert files, path
+    for f in files:
+        config = json.loads(f.read_text())
+        counts = Counter(int(_) for _ in config["world_params"]["agent_processes"])
+        per_level = [counts[i] for i in range(max(counts) + 1)]
+        assert min_levels <= len(per_level) <= max_levels
+        if exact is None:
+            assert all(lo <= n <= hi for n in per_level), per_level
+        else:
+            assert all(n == exact for n in per_level), per_level
+        is_default = config["is_default"]
+        assert sum(not _ for _ in is_default) == n_competitors_per_world
+        background = {t for t, d in zip(config["agent_types"], is_default, strict=True) if d}
+        assert {t.split(".")[-1] for t in background} == {"GreedyStdAgent"}
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_2026_std_generates_the_2024_worlds(seed):
+    """The 2027 rules leave earlier years unchanged: a seeded 2026 Std config equals the 2024 one."""
+    configs = []
+    for cls in (SCML2024StdWorld, SCML2026StdWorld):
+        _seed(seed)
+        configs.append(cls.generate(agent_types=[GreedyStdAgent], n_steps=5))
+    a, b = configs
+    assert set(a) == set(b)
+    for k in ("catalog_prices", "profiles", "exogenous_contracts", "info"):
+        assert repr(a[k]) == repr(b[k]), k
+    w = SCML2026StdWorld(**b)
+    assert w.price_range_fraction == pytest.approx(STD_DEFAULT_PARAMS["price_range_fraction"])

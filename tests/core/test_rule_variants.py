@@ -13,7 +13,7 @@ from scml.oneshot.rl.single_price import is_single_price_context, is_single_pric
 from scml.oneshot.world import SCML2026OneShotWorld, SCML2027OneShotWorld, make_candidate_world
 from scml.std.agents import GreedyStdAgent
 from scml.std.context import GeneralStdContext
-from scml.std.world import SCML2027StdWorld
+from scml.std.world import SCML2027_STD_GENERATE_RULES, SCML2027StdWorld
 
 
 def _seed(s=0):
@@ -135,7 +135,7 @@ def test_generate_rules_apply_and_world_rules_cannot_be_overridden():
         SCML2027StdWorld,
         "StdVariant",
         world_rules={"horizon": 7, "price_range_fraction": 0.1},
-        generate_rules={"production_costs": (2, 3)},
+        generate_rules={"production_costs": (5, 6)},
     )
     _seed()
     cfg = cls.generate(agent_types=[GreedyStdAgent], n_steps=5)
@@ -143,10 +143,11 @@ def test_generate_rules_apply_and_world_rules_cannot_be_overridden():
     assert world.horizon == 7 and world.price_range_fraction == 0.1
     for profile in world.agent_profiles.values():
         level = profile.input_product
-        assert 2 * (level + 1) <= profile.cost <= 3 * (level + 1)
+        assert 5 * (level + 1) <= profile.cost <= 6 * (level + 1)
     world.step()
     assert SCML2027StdWorld.world_rules.get("price_range_fraction") != 0.1
-    assert "production_costs" not in SCML2027StdWorld.generate_rules
+    assert SCML2027StdWorld.generate_rules is SCML2027_STD_GENERATE_RULES
+    assert SCML2027_STD_GENERATE_RULES.get("production_costs") != (5, 6)
 
 
 def test_general_context_generates_worlds_with_the_type_rules():

@@ -44,7 +44,7 @@ from scml.oneshot.rl.situation import make_situation_codec
 from scml.selfplay import selfplay_world_size
 from scml.std.agents.nothing import StdPlaceholder
 from scml.std.context import ANACStdContext, FixedPartnerNumbersStdContext
-from scml.std.world import SCML2024StdWorld
+from scml.std.world import SCML2027_STD_WORLD_RULES, STD_DEFAULT_PARAMS, SCML2024StdWorld
 
 from .band_world import NATIVE_PRICE_BAND, BandForcedWorld, BandOneShotWorld, band_context
 
@@ -85,10 +85,13 @@ def test_every_price_index_decodes_to_an_integer_price_in_the_issue(n_values, n_
         assert decoded_prices == set(range(lo, hi + 1))
 
 
-@pytest.mark.parametrize("fraction", [0.10, 0.25])
+@pytest.mark.parametrize(
+    "fraction", sorted({STD_DEFAULT_PARAMS["price_range_fraction"], 0.25, SCML2027_STD_WORLD_RULES["price_range_fraction"]})
+)
 @pytest.mark.parametrize("n_prices", [2, 3, 5])
 def test_observed_price_index_round_trips_through_decoding(fraction, n_prices):
-    """Std-like ranges (+-10%, +-25% around the catalog price): observing a decoded price gives back its index."""
+    """Std-like ranges (the default, +-25% and the 2027 fraction around the catalog price): observing a decoded price
+    gives back its index."""
     for catalog in (10, 17, 25, 43):
         lo, hi = max(1, round(catalog * (1 - fraction))), max(1, round(catalog * (1 + fraction)))
         for index in range(n_prices):
@@ -277,7 +280,23 @@ def _std_env(context):
 def test_std_2027_env_reset_step():
     env = _run_env(_std_env(ANACStdContext(year=2027, placeholder_types=(StdPlaceholder,), n_steps=N_STEPS)), n=15)
     world = env._world
-    assert world.horizon == 10 and world.price_range_fraction == pytest.approx(0.25)
+    assert world.horizon == 10 and world.price_range_fraction == pytest.approx(SCML2027_STD_WORLD_RULES["price_range_fraction"])
+
+
+@pytest.mark.parametrize("level", [0, 1, None])
+def test_std_2027_default_codec_slots_follow_the_tournament_size(level):
+    from scml.oneshot.rl.marl import _default_codec
+    from scml.std.context import ConsumerStdContext, MiddleManStdContext, SupplierStdContext
+    from scml.std.world import SCML2027_STD_TOURNAMENT_SIZE
+
+    hi = SCML2027_STD_TOURNAMENT_SIZE["n_agents_per_process"][1]
+    make = {0: SupplierStdContext, 1: MiddleManStdContext, None: ANACStdContext}[level]
+    context = make(year=2027, placeholder_types=(StdPlaceholder,))
+    expected = {0: (0, hi), 1: (hi, hi), None: (hi, hi)}[level]
+    for codec in _default_codec(context, {}, {}):
+        assert (codec.n_suppliers, codec.n_consumers) == expected
+    consumer = _default_codec(ConsumerStdContext(year=2027, placeholder_types=(StdPlaceholder,)), {}, {})
+    assert all((c.n_suppliers, c.n_consumers) == (hi, 0) for c in consumer)
 
 
 def test_std_custom_horizon_and_price_range_env_reset_step():
