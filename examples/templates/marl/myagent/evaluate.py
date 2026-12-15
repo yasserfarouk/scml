@@ -28,7 +28,6 @@ from scml.oneshot.agents import GreedyOneShotAgent, RandomOneShotAgent, SyncRand
 from scml.oneshot.context import ANACOneShotContext
 from scml.oneshot.rl.marl import evaluate_single_factory, exploitability
 from scml.oneshot.rl.selfplay import evaluate_selfplay
-from scml.oneshot.rl.single_price import make_single_price_context
 
 from .common import MODEL_PATH, YEAR, deployment_codec, load_model, load_policy, make_env
 from .myagent import MyAgent
@@ -56,7 +55,7 @@ def evaluate(
     selfplay_days: int | None = None,
     parallelism: str = "parallel",
 ) -> dict:
-    context = make_single_price_context(ANACOneShotContext, year=YEAR, **({} if n_days is None else {"n_steps": n_days}))
+    context = ANACOneShotContext(year=YEAR, **({} if n_days is None else {"n_steps": n_days}))
     if winners is not None:
         context = attrs.evolve(context, non_competitors=past_winners(winners))
     candidates: dict = {"MyAgent": (MyAgent, {})}

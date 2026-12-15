@@ -9,7 +9,7 @@ arm                    what is trained / deployed
 context                one model per context (Supplier, Consumer; budget split equally), selected at deployment
                        by the context that accepts the world, Greedy fallback otherwise (the existing approach)
 context6               as ``context`` with six contexts (Weak/Balanced/Strong x Supplier/Consumer)
-baseline               ONE model, default price-free observation (no situation features), broad ANAC worlds
+baseline               ONE model, default observation of the year (no situation features), broad ANAC worlds
 situation              ONE model, situation-aware observation, broad ANAC worlds
 situation_ctxid        as ``situation`` plus the coarse context id computed from the world
 situation_mixture      as ``situation`` but trained on a mixture of the six contexts plus broad ANAC worlds
@@ -70,7 +70,6 @@ from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.env import OneShotEnv
 from scml.oneshot.rl.observation import FlexibleObservationEncoder
 from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
-from scml.oneshot.rl.single_price import make_single_price_context
 from scml.oneshot.rl.situation import (
     AnyOneShotWorldContext,
     MixtureEnv,
@@ -110,9 +109,7 @@ def year_of(arm: str) -> int:
 
 
 def train_context(year: int, context_type=ANACOneShotContext, **kwargs):
-    """The training context: single price in 2027."""
-    if year >= 2027:
-        return make_single_price_context(context_type, **kwargs)
+    """The training context: the year's own rules (e.g. the price band of 2027 OneShot worlds)."""
     return context_type(year=year, **kwargs)
 
 
@@ -130,7 +127,7 @@ def broad_codec(year: int, deployment: bool, **kw):
     """The default (no situation) codec built on the broad context."""
     ctx = train_context(year, ANACOneShotContext, **kw)
     if deployment:
-        ctx = make_single_price_context(AnyOneShotWorldContext, year=year) if year >= 2027 else AnyOneShotWorldContext(year=year)
+        ctx = AnyOneShotWorldContext(year=year)
     if year >= 2027:
         return make_observation_encoder(ctx), make_action_decoder(ctx)
     return FlexibleObservationEncoder(ctx), FlexibleActionDecoder(ctx)
@@ -201,7 +198,7 @@ class MAVecEnv:
         kw = {"n_steps": n_steps} if n_steps else {}
         self.envs = []
         for _ in range(n_worlds):
-            ctx = make_single_price_context(ANACOneShotContext, placeholder_types=(Placeholder,) * n_agents, **kw)
+            ctx = ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * n_agents, **kw)
             o, a = make_situation_codec(2027, deployment=False)
             self.envs.append(OneShotMAEnv(action_decoders=a, observation_encoders=o, context=ctx, check_context=False))
         self.n_agents = n_agents

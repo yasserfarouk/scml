@@ -84,9 +84,11 @@ The environment
 
 ``make_marl_env`` returns a ``OneShotMAEnv`` (PettingZoo parallel API): every step takes one action per
 agent and returns dicts keyed ``agent_0``, ``agent_1``, ... It uses the fast settings (synchronous
-negotiator calls, no per-step logs) and, by default, the codec of a deployed ``OneShotRLAgent``: in
-2027 (single price) the price-free codec (quantities only), for earlier years (``year=2024``) the
-flexible price-aware codec. Options:
+negotiator calls, no per-step logs) and, by default, the codec of a deployed ``OneShotRLAgent``, chosen from
+the world rules of the context: in 2027 (a price band of ``b = 1`` around one price per negotiation) the
+price-aware codec with one price index per price of the band (``n_prices = 2b + 1``), in single-price worlds
+(e.g. ``make_single_price_context()``) the price-free codec (quantities only), for earlier years
+(``year=2024``) the flexible price-aware codec. Options:
 
 - ``context=``: any context; its ``placeholder_types`` are the controlled factories (use
   ``placeholder_levels`` to fix their levels). A context generating only placeholders controls ALL
@@ -95,7 +97,7 @@ flexible price-aware codec. Options:
   situation-aware codec of ``scml.oneshot.rl.situation``. Each agent gets its own copy. Pass
   ``check_context=False`` for a codec whose context is broader than the environment's.
 - ``reward_function=``: one for all agents or one per agent (default: the change of the agent's score).
-- ``fast=True``: use ``FastOneShotMAEnv`` (2027 single-price OneShot with built-in partners): about 25x
+- ``fast=True``: use ``FastOneShotMAEnv`` (single-price or price-band OneShot worlds such as 2027, with built-in partners): about 25x
   more simulated days per second, and the policy is asked for actions exactly when a deployed
   ``OneShotRLAgent`` is. ``fast="auto"`` uses it whenever it supports the context and ``OneShotMAEnv``
   otherwise; ``fast=True`` raises ``ValueError`` when it does not. ``"fast"``/``"standard"`` are aliases of

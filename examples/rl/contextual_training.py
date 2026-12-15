@@ -1,7 +1,7 @@
 """
-Contextual RL training for SCML OneShot (single-price, SCML 2027 worlds) and its evaluation in real worlds.
+Contextual RL training for SCML OneShot (SCML 2027 worlds) and its evaluation in real worlds.
 
-Trains PPO policies (stable-baselines3) with the fast single-price simulator (`FastOneShotEnv`) in:
+Trains PPO policies (stable-baselines3) with the fast simulator (`FastOneShotEnv`) in:
 
 - ``supplier``: `SupplierContext` (the agent is on the first level),
 - ``consumer``: `ConsumerContext` (the agent is on the last level),
@@ -54,14 +54,14 @@ from scml.oneshot.rl import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
 from scml.oneshot.rl.fastsim import FastOneShotEnv
 from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
-from scml.oneshot.rl.single_price import make_single_price_context
 
 CONTEXT_TYPES = {"supplier": SupplierContext, "consumer": ConsumerContext, "anac": ANACOneShotContext}
 
 
 def make_context(name: str, **kwargs):
-    """A single-price (2027) context: ``supplier``, ``consumer`` or ``anac``."""
-    return make_single_price_context(CONTEXT_TYPES[name], **kwargs)
+    """A 2027 context (the codec follows its world rules): ``supplier``, ``consumer`` or ``anac``."""
+    kwargs.setdefault("year", 2027)
+    return CONTEXT_TYPES[name](**kwargs)
 
 
 def codec_for(setting: str):

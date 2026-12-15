@@ -44,9 +44,13 @@ level. This is what parameter sharing in MARL needs.
 Two observation encoders append these features to the existing observation, normalized to
 ``[0, 1]``, and return a ``Box`` space:
 
-- ``SituationObservationEncoder`` for multi-price worlds (2024);
-- ``PriceFreeSituationObservationEncoder`` for single-price worlds (2027). It
+- ``SituationObservationEncoder`` for multi-price worlds (2024, and the price band of 2027, with one price
+  index per price of the band);
+- ``PriceFreeSituationObservationEncoder`` for single-price worlds (e.g. ``make_single_price_context()``). It
   drops every price part.
+
+``make_situation_codec`` picks the encoder from the world rules of the year (or of ``context``) unless
+``single_price`` or ``price_band`` is passed.
 
 ``SituationWrapper`` adds the features to any other observation encoder.
 
@@ -89,7 +93,7 @@ codec's slots, partners share slots and a ``GroupingWarning`` is issued). A
 ``OneShotRLAgent`` with this codec therefore always runs its model.
 
 For 2024 worlds, use ``make_situation_codec(year=2024)`` and train with
-``OneShotEnv``. The fast simulator supports single-price worlds only.
+``OneShotEnv``. The fast simulator supports single-price and price-band worlds only.
 
 Combining situations and contexts
 ---------------------------------

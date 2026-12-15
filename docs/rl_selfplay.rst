@@ -113,7 +113,8 @@ controls every placeholder of the context:
     mixed = make_rl_env(make_marl_context(3, 2027, n_steps=20), opponents="self")
 
 The context's world type sets the track. ``year`` still selects the default codec, and it must agree with the
-context on single prices, so pass ``year=2024`` for a 2024 context. Set the world size and the number of days in the
+context on the prices per negotiation (single price or price band), so pass ``year=2024`` for a 2024 context. Set the
+world size and the number of days in the
 context: ``agents_per_level``, ``pad``, ``n_steps``, ``n_processes`` and ``tournament_kwargs`` are rejected with a
 context. The default ``check_context=True`` samples worlds from the context and checks that the codec accepts them
 (same rules, number of levels and lines). Worlds with more partners per side than the codec has slots are accepted

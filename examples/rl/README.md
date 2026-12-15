@@ -1,14 +1,17 @@
 # Contextual RL training for SCML OneShot
 
-`contextual_training.py` trains PPO policies (stable-baselines3) for single-price (SCML 2027) OneShot
+`contextual_training.py` trains PPO policies (stable-baselines3) for SCML 2027 OneShot
 worlds with the fast simulator (`FastOneShotEnv`) and evaluates them in real `SCML2027OneShotWorld`
 worlds against the built-in agents. The run is self-contained.
 
 | setting    | training worlds                                  | codec (spaces)                                    |
 |------------|--------------------------------------------------|------------------------------------------------------|
-| `supplier` | `SupplierContext` (agent on the first level)     | price-free codec of `SupplierContext`             |
-| `consumer` | `ConsumerContext` (agent on the last level)      | price-free codec of `ConsumerContext`             |
-| `mixture`  | half the environments supplier, half consumer    | price-free codec of `ANACOneShotContext` (both)   |
+| `supplier` | `SupplierContext` (agent on the first level)     | default codec of `SupplierContext`                |
+| `consumer` | `ConsumerContext` (agent on the last level)      | default codec of `ConsumerContext`                |
+| `mixture`  | half the environments supplier, half consumer    | default codec of `ANACOneShotContext` (both)      |
+
+The default codec is the one `make_observation_encoder` / `make_action_decoder` choose for the context's world
+rules: price-aware with one price index per price of the band in 2027 worlds (`price_band = 1`).
 
 `--setting all` trains the three settings and then evaluates in real worlds:
 
@@ -54,7 +57,7 @@ runs.
 ## Expected runtime
 
 Measured on an Apple-silicon laptop with 4 parallel environments (`--n-envs 4`), single-price
-worlds with the fast simulator: about 2,300 training steps/s (400k steps in under 3 minutes).
+worlds (the 2027 rules before the price band) with the fast simulator: about 2,300 training steps/s (400k steps in under 3 minutes).
 Training scales roughly with the number of environment processes (one per core) until the PPO
 update dominates.
 

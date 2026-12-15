@@ -125,12 +125,14 @@ kind of factory:
 The trained model is used exactly as when training with a single environment
 (e.g. with ``OneShotRLAgent`` and the same codec).
 
-A fast simulator for single-price (SCML 2027) worlds
-----------------------------------------------------
+A fast simulator for single-price and price-band (SCML 2027) worlds
+-------------------------------------------------------------------
 
-In SCML 2027 OneShot every negotiation has a single price, and RL observations
-and actions ignore it (``PriceFreeObservationEncoder`` and
-``PriceFreeActionDecoder``). For these worlds ``scml.oneshot.rl.fastsim``
+In SCML 2027 OneShot every negotiation has the unit prices ``max(1, v - 1) .. v + 1`` around one price ``v``
+(the product's trading price, rounded): a price band ``b = 1``. RL observations and actions have one price
+index per price of the band (``FlexibleObservationEncoder`` and ``FlexibleActionDecoder`` with
+``n_prices = 2b + 1``). In single-price worlds (``make_single_price_context()``) they ignore the price
+(``PriceFreeObservationEncoder`` and ``PriceFreeActionDecoder``). For both, ``scml.oneshot.rl.fastsim``
 provides ``FastOneShotEnv``. It is a gymnasium environment backed by a
 simulator that keeps only the game rules: the days, the negotiation schedule,
 profits, bankruptcy and trading prices, written in plain python with no negmas
@@ -146,9 +148,10 @@ environment as above:
     env = FastOneShotEnv(context=ANACOneShotContext(year=2027))
     # train, e.g. PPO("MlpPolicy", env).learn(...)
 
-Deploy the trained model with ``OneShotRLAgent(models=[model])``. In a
-single-price world, a ``OneShotRLAgent`` created without a codec uses the
-same price-free codec as the environment's defaults. The environment
+Deploy the trained model with ``OneShotRLAgent(models=[model])``. A
+``OneShotRLAgent`` created without a codec uses the same codec as the
+environment's defaults (price-aware with ``n_prices = 2b + 1`` in a price-band
+world, price-free in a single-price world). The environment
 matches what a deployed agent experiences in a competition world:
 
 - one step per negotiation round in which the agent has running

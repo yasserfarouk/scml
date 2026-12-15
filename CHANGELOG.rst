@@ -4,6 +4,32 @@ Changelog
 Unreleased
 ----------
 
+**SCML 2027 OneShot rules (provisional, may still change): price band and profit means**
+
+* ``SCML2027_ONESHOT_WORLD_RULES`` currently sets ``price_band = 1``: the unit prices of every negotiation are the integers
+  ``max(1, v - 1) .. v + 1`` around ``v``, the trading price of the product, rounded (the band overrides
+  ``single_price``). The delivery day stays fixed.
+* ``SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS`` (the profit means of two-level ``SCML2027OneShotWorld.generate`` worlds
+  and of year-2027 OneShot contexts) is currently ``[0.25, 0.25]``.
+* Earlier years and Std 2027 are unchanged.
+* RL defaults follow the world rules of the context instead of assuming a single price in 2027: ``make_marl_context``,
+  ``make_rl_env``, ``make_marl_env``, ``make_selfplay_env`` / ``selfplay_codec``, ``rl_agent_params``,
+  ``evaluate_single_factory``, ``FastOneShotEnv`` / ``FastOneShotMAEnv`` and ``make_situation_codec`` /
+  ``situation_training_context`` use the year's own context, so 2027 OneShot gets the price-aware codec with
+  ``n_prices = 2b + 1`` (as ``default_price_band_codec``) and the fast simulator simulates the band. A deployed
+  ``OneShotRLAgent`` without a codec already picked its codec from the world.
+* ``make_single_price_context`` and ``make_price_band_context`` use a rule variant of the year's world type
+  (new ``scml.oneshot.rl.single_price.price_band_world_type``, picklable) when that type forces another band, so
+  ``make_single_price_context()`` still gives single-price 2027 worlds. OneShot year contexts keep a rule variant of
+  their year passed as ``world_type`` (also through ``attrs.evolve``).
+* ``situation_training_context`` / ``make_situation_codec`` default to ``price_band=None`` (the band of the year's
+  worlds) and choose the codec from the context's world rules. ``is_single_price_context`` reads ``single_price``
+  from the world type's ``world_rules`` when it sets it.
+* The deployment codec of ``rl_agent_params`` / ``make_marl_env`` rejects worlds with another price band (or several
+  prices for a single-price codec), and ``make_selfplay_env`` / ``selfplay_codec`` / ``rl_competitor`` raise
+  ``ValueError`` for ``world_params`` that the world type's ``world_rules`` would override. ``RULESET`` is
+  ``oneshot-2027 v0.4``.
+
 **Renamed: RL observation managers and action managers are now observation encoders and action decoders**
 
 The pair of an observation encoder and an action decoder is called the *codec*. The old names keep working (the same

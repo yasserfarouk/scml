@@ -16,10 +16,9 @@ from scml.oneshot.rl.marl import deployment_context, make_marl_context, make_mar
 from scml.oneshot.rl.multi_env import OneShotMAEnv
 from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.selfplay import SelfPlayMAEnv, make_selfplay_env
-from scml.oneshot.rl.single_price import make_single_price_context
 
 YEAR = 2027
-"""The competition year (2027: one price per negotiation, so the policy only decides quantities)."""
+"""The competition year (its world rules decide the codec: in 2027 a band of unit prices around one price per negotiation)."""
 
 N_AGENTS = 4
 """How many factories of each training world the policy controls at once (self-play)."""
@@ -31,8 +30,8 @@ ALGORITHM = "PPO"
 """Any stable-baselines3 algorithm that supports MultiDiscrete actions (PPO, A2C)."""
 
 SIMULATOR = "auto"  # "fast", "standard" or "auto"
-"""Training simulator for both modes (self-play and single): "fast" (2027 OneShot only, many times faster),
-"standard" (real worlds of any year or track) or "auto" (fast whenever it supports the training worlds)."""
+"""Training simulator for both modes (self-play and single): "fast" (single-price or price-band OneShot worlds such as
+2027, many times faster), "standard" (real worlds of any year or track) or "auto" (fast whenever it supports the training worlds)."""
 
 SELFPLAY_REWARD = "own"
 """Reward in ``selfplay-all`` mode (every factory controlled): "own" (own score change), "mean" (mean score change
@@ -102,7 +101,7 @@ def make_all_env(
 
 def deployment_codec():
     """Codec for the deployed agent: same spaces as in training, but accepting any competition world."""
-    context = deployment_context(make_single_price_context(ANACOneShotContext, year=YEAR))
+    context = deployment_context(ANACOneShotContext(year=YEAR))
     return observation_encoder(context), action_decoder(context)
 
 
