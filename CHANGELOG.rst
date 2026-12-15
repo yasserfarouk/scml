@@ -27,6 +27,21 @@ replacement; they will be removed in a future version.
 * Methods: ``OneShotMAEnv.observation_manager(agent)`` / ``action_manager(agent)`` (and ``FastOneShotMAEnv``'s) ->
   ``observation_encoder(agent)`` / ``action_decoder(agent)``.
 
+**RL codec spaces: one slot per partner** (OneShot RL observation encoders and action decoders)
+
+* ``FlexibleObservationEncoder``, ``FlexibleActionDecoder`` and their subclasses (price-free and situation codecs)
+  default to ``reduce_space_size=False`` and ``max_group_size=1``: one slot per partner, as many slots per side as
+  the largest number of suppliers/consumers the context allows. Previously the defaults were
+  ``reduce_space_size=True`` and ``max_group_size=2`` (the smallest number of slots, two partners per slot).
+  **The default observation and action spaces change**: policies trained with the old defaults load with
+  ``reduce_space_size=True, max_group_size=2`` passed to both the encoder and the decoder.
+* ``group_partners`` leaves spare slots empty (``extend=False``) instead of repeating partners in them; pass
+  ``extend=True`` for the old behaviour. A world with more partners on a side than slots raises ``ValueError``
+  (unless ``max_group_size`` allows grouping).
+* ``SituationWrapper`` sizes its default features from the wrapped encoder and raises ``ValueError`` for features
+  with other slot counts. ``AnyOneShotWorldContext.max_agents_per_level`` defaults to the largest number of
+  factories per level of the context's ranges (``partner_limit()``) and checks both sides.
+
 **Self-play evaluation** (``scml.selfplay``, see ``docs/selfplay.rst``)
 
 * ``selfplay_evaluation(competitors, track="oneshot"|"std", year=2027, n_configs=20, ...)``: every factory runs its own,

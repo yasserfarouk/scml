@@ -28,9 +28,10 @@ Dynamic features (change during the episode)
    running fill rates per side.
 Per-slot features
    Partners occupy a fixed number of slots, the same slots the action decoder
-   uses: 4 supplier and 4 consumer slots of up to two partners each. Each slot
-   has a mask (it holds a real partner), its group size, and running summaries
-   of the quantities agreed with and offered by its partners.
+   uses: one slot per partner, as many supplier and consumer slots as the
+   largest number of partners per side the context allows (spare slots stay
+   empty). Each slot has a mask (it holds a real partner), its group size, and
+   running summaries of the quantities agreed with and offered by its partners.
 Coarse context id (optional)
    A one-hot code of position × market power, computed from the world itself
    (``coarse_context_id``). Deployment therefore needs no context.
