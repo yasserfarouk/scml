@@ -9,6 +9,7 @@ from scml.oneshot.context import (
     N_CONSUMERS,
     N_SUPPLIERS,
     BaseContext,
+    BilateralContext,
     ConsumerContext,
     FixedPartnerNumbersContext,
     GeneralContext,
@@ -34,6 +35,7 @@ from scml.std.world import (
 
 __all__ = [
     "DefaultAgentsStd2027",
+    "BilateralStdContext",
     "BaseStdContext",
     "GeneralStdContext",
     "FixedPartnerNumbersStdContext",
@@ -350,3 +352,16 @@ class RepeatingStdContext(RepeatingContext):
     world_type: type[SCMLBaseWorld] = SCML2024StdWorld
     non_competitors: tuple[str | type[OneShotAgent], ...] = DefaultAgentsStd
     configs: tuple[dict[str, Any], ...] = field(factory=lambda: (GeneralStdContext().make_config(),))
+
+
+@define
+class BilateralStdContext(BilateralContext):
+    """
+    Generates std worlds with exactly two factories: one supplier (level 0) and one consumer (level 1).
+
+    The std counterpart of `scml.oneshot.context.BilateralContext` (same arguments): the worlds follow the rules of the
+    std world type of `year` and the partners are drawn from the year's std background agents by default.
+    """
+
+    _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = STD_YEAR_WORLDS
+    _oneshot: ClassVar[bool] = False

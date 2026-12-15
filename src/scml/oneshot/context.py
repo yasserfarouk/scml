@@ -62,6 +62,8 @@ __all__ = [
     "EutopiaContext",
     "EutopiaConsumerContext",
     "EutopiaSupplierContext",
+    "BilateralContext",
+    "BILATERAL_SIDES",
 ]
 
 
@@ -2581,3 +2583,292 @@ class RepeatingContext(BaseContext):
         if isinstance(context, RepeatingContext):
             return self.contains_repeating_context(context, raise_on_failure, warn_on_failure)
         return super().contains_context(context, raise_on_failure, warn_on_failure, n_tests)
+
+
+BILATERAL_SIDES = ("supplier", "consumer", "either", "both")
+"""Where a `BilateralContext` puts its placeholders: the supplier (level 0), the consumer (level 1), either one (drawn
+for every world) or both."""
+
+
+def _generate_default(world_type: type[SCMLBaseWorld], name: str, default: Any = None) -> Any:
+    """The value `world_type.generate` uses for the parameter `name` when it is not passed (its ``generate_rules``
+    entry, otherwise the default in the signature of the first `generate` in the MRO that declares it)."""
+    import inspect
+
+    rules = getattr(world_type, "generate_rules", None) or {}
+    if name in rules:
+        return rules[name]
+    for cls in world_type.__mro__:
+        method = cls.__dict__.get("generate")
+        if method is None:
+            continue
+        func = getattr(method, "__func__", method)
+        param = inspect.signature(func).parameters.get(name)
+        if param is not None and param.default is not inspect.Parameter.empty:
+            return param.default
+    return default
+
+
+@define
+class BilateralContext(BaseContext):
+    """
+    Generates worlds with exactly two factories: one supplier (level 0) and one consumer (level 1).
+
+    Args:
+        side: Where the placeholders (the controlled factories) are: ``"supplier"``, ``"consumer"``, ``"either"`` (one
+              placeholder on a side drawn for every world) or ``"both"`` (two placeholders: the supplier then the
+              consumer).
+        year: Competition year. The worlds follow its rules (its world type and generation defaults).
+        non_competitors: The agent types that may run the factory without a placeholder (one is drawn for every
+                         world). Default: the background agents of the year (`scml.utils.default_non_competitors`).
+                         A single type fixes the partner. Not used with ``side="both"`` (empty by default).
+        non_competitor_params: Constructor parameters of each type in `non_competitors` (optional).
+        n_steps: Days per world (an int or a range). ``None``: the default of the year's ``generate``.
+        generate_kwargs: Other parameters passed to the world type's ``generate`` (e.g. ``n_lines``).
+        world_params: Parameters passed to the world's constructor.
+        world_type: A rule variant of the year's world type (see `scml.oneshot.world.make_candidate_world`).
+        placeholder_types: The types of the controlled factories (default: `Placeholder`, one per placeholder).
+
+    Remarks:
+        - Codecs built on this context have one partner slot per side the controlled factory can be on: one slot for
+          ``"supplier"`` / ``"consumer"`` and two (one supplier, one consumer) for ``"either"`` / ``"both"``.
+        - ``config["info"]["placeholder_indices"]`` gives the factory (0: supplier, 1: consumer) of every
+          placeholder, so `generate` returns the agents in placeholder order.
+    """
+
+    side: str = "either"
+    year: int = 2027
+    non_competitor_params: tuple[dict[str, Any], ...] | None = None
+    n_steps: int | tuple[int, int] | None = None
+    generate_kwargs: dict[str, Any] = field(factory=dict)
+    _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = ONESHOT_YEAR_WORLDS
+    _oneshot: ClassVar[bool] = True
+    codec_from_context: ClassVar[bool] = True
+    """Self-play environments over this context (`scml.oneshot.rl.selfplay.make_selfplay_env`) build their default codec
+    on it (instead of on the year's tournament context)."""
+
+    def __attrs_post_init__(self):
+        if self.side not in BILATERAL_SIDES:
+            raise ValueError(f"Unknown side {self.side!r}: use one of {BILATERAL_SIDES}")
+        if self.year not in type(self)._year_worlds:
+            raise ValueError(f"No world type for {self.year=}: use one of {sorted(type(self)._year_worlds)}")
+        explicit = _explicit_fields(self)
+        object.__setattr__(self, "world_type", _year_world_type(self, type(self)._year_worlds[self.year]))
+        n = 2 if self.side == "both" else 1
+        if "placeholder_types" not in explicit:
+            from scml.placement import _default_placeholder
+
+            types: tuple = (_default_placeholder(self.world_type),) * n
+        else:
+            types = tuple(self.placeholder_types)
+            if len(types) == 1 and n == 2:
+                types = types * 2
+        if len(types) != n:
+            raise ValueError(f"side={self.side!r} needs {n} placeholder type(s) but got {len(types)}")
+        object.__setattr__(self, "placeholder_types", types)
+        if self.placeholder_params is not None and len(self.placeholder_params) != n:
+            raise ValueError(f"Got {len(self.placeholder_params)} placeholder params for {n} placeholder(s)")
+        levels = self._placeholder_levels()
+        if "placeholder_levels" in explicit and self.placeholder_levels is not None and tuple(self.placeholder_levels) != levels:
+            raise ValueError(f"placeholder_levels must be {levels} for side={self.side!r} (got {self.placeholder_levels})")
+        object.__setattr__(self, "placeholder_levels", levels)
+        if "non_competitors" not in explicit:
+            if self.side == "both":
+                pool: tuple = ()
+            else:
+                from scml.utils import default_non_competitors
+
+                pool = tuple(default_non_competitors(self.year, type(self)._oneshot))
+            object.__setattr__(self, "non_competitors", pool)
+        if isinstance(self.non_competitors, (type, str)):
+            object.__setattr__(self, "non_competitors", (self.non_competitors,))
+        object.__setattr__(self, "non_competitors", tuple(self.non_competitors))
+        if self.side != "both" and not self.non_competitors:
+            raise ValueError(f"side={self.side!r} needs at least one type in non_competitors to run the other factory")
+        if self.non_competitor_params is not None and len(self.non_competitor_params) != len(self.non_competitors):
+            raise ValueError(f"Got {len(self.non_competitor_params)} non_competitor_params for {len(self.non_competitors)} types")
+        bad = [
+            k
+            for k in ("agent_types", "agent_params", "agent_processes", "n_processes", "n_agents_per_process")
+            if k in self.generate_kwargs
+        ]
+        if bad:
+            raise ValueError(f"Cannot pass {bad} in generate_kwargs: the worlds always have one supplier and one consumer")
+
+    def _placeholder_levels(self) -> tuple[int, ...] | None:
+        return {"supplier": (0,), "consumer": (1,), "either": None, "both": (0, 1)}[self.side]
+
+    @property
+    def n_processes(self) -> int:
+        """Number of levels of the generated worlds (always 2)."""
+        return 2
+
+    @property
+    def n_agents_per_process(self) -> int:
+        """Number of factories per level of the generated worlds (always 1)."""
+        return 1
+
+    @property
+    def n_lines(self) -> int | tuple[int, int]:
+        """Production lines per factory of the generated worlds."""
+        return self.generate_kwargs.get("n_lines", _generate_default(self.world_type, "n_lines", 10))
+
+    @property
+    def allowed_levels(self) -> tuple[int, ...]:
+        """The levels a placeholder can be on."""
+        return {"supplier": (0,), "consumer": (1,)}.get(self.side, (0, 1))
+
+    def extract_context_params(self, min_values: bool, level: int | None = None) -> ContextParams:
+        """Parameters used by RL codecs to size their spaces: one partner on every side a placeholder can face."""
+        from scml.std.world import StdWorld
+
+        n_lines = self.n_lines
+        if isinstance(n_lines, Iterable):
+            n_lines = min(n_lines) if min_values else max(n_lines)  # type: ignore[type-var]
+        perishable = not issubclass(self.world_type, StdWorld)
+        levels = self.allowed_levels if level is None else (level % 2,)
+        n_suppliers = 1 if 1 in levels else 0
+        n_consumers = 1 if 0 in levels else 0
+        return ContextParams(perishable, int(n_lines), n_suppliers, n_consumers)  # type: ignore[arg-type]
+
+    def make_config(self) -> dict[str, Any]:
+        """A config with one supplier and one consumer, the placeholders on their sides and partners from `non_competitors`."""
+        levels = self.placeholder_levels if self.placeholder_levels is not None else (random.randint(0, 1),)
+        types: list[Any] = [None, None]
+        params: list[dict[str, Any]] = [{}, {}]
+        for k, level in enumerate(levels):
+            types[level] = self.placeholder_types[k]
+            p = self.placeholder_params[k] if self.placeholder_params else None
+            params[level] = {"controller_params": dict(p)} if p else {}
+        for level in (0, 1):
+            if types[level] is not None:
+                continue
+            i = random.randrange(len(self.non_competitors))
+            types[level] = self.non_competitors[i]
+            p = self.non_competitor_params[i] if self.non_competitor_params else None
+            params[level] = {"controller_params": dict(p)} if p else {}
+        kwargs = dict(self.generate_kwargs)
+        if self.n_steps is not None:
+            kwargs["n_steps"] = self.n_steps
+        config = self.world_type.generate(types, agent_params=params, agent_processes=[0, 1], **kwargs)
+        config.setdefault("info", {})["placeholder_indices"] = [int(_) for _ in levels]
+        if self.name:
+            config["name"] = unique_name(self.name, add_time=False, rand_digits=4, sep=".")
+        return config
+
+    def is_valid_world(  # type: ignore
+        self,
+        world: SCMLBaseWorld,
+        raise_on_failure: bool = False,
+        warn_on_failure: bool = False,
+        types: tuple[str | type[OneShotAgent], ...] | None = None,
+        agent_ids: Sequence[str] | None = None,
+    ) -> bool:
+        """Checks that `world` could have been generated by this context (see `BaseContext.is_valid_world`).
+
+        Remarks:
+            - The world must follow the rules of the context's year and have exactly one factory on each of two levels.
+            - Every checked agent (`agent_ids`, otherwise those of `types` or of the placeholder types) must be on a
+              side allowed by `side`; with ``side="both"`` each side must have one.
+            - If `types` is given, every other factory must run one of `non_competitors`.
+        """
+        from negmas.helpers import get_class
+
+        if _not(
+            world_type_matches(self.world_type, type(world), same_year_rules=True),
+            raise_on_failure,
+            warn_on_failure,
+            f"{type(world).__name__} worlds do not follow the rules of {self.world_type.__name__} worlds",
+        ):
+            return False
+        ids = [aid for aid in world.agents if not is_system_agent(aid)]
+        levels = {aid: int(world.agent_profiles[aid].input_product) for aid in ids}
+        if _not(
+            world.n_processes == 2 and sorted(levels.values()) == [0, 1],
+            raise_on_failure,
+            warn_on_failure,
+            f"Expected one supplier and one consumer but the world has {world.n_processes} levels and factories on levels {sorted(levels.values())}",
+        ):
+            return False
+        if self.n_steps is not None and _not(
+            isin(world.n_steps, self.n_steps),
+            raise_on_failure,
+            warn_on_failure,
+            f"The world has {world.n_steps} days but the context generates {self.n_steps}",
+        ):
+            return False
+        checked_types = tuple(get_class(t) if isinstance(t, str) else t for t in (types if types is not None else self.placeholder_types))
+        if agent_ids is None:
+            agent_ids = [aid for aid in ids if isinstance(world.agents[aid]._obj, checked_types)]  # type: ignore[attr-defined]
+            if _not(bool(agent_ids), raise_on_failure, warn_on_failure, f"Found no agents of types {checked_types} to check"):
+                return False
+        for aid in agent_ids:
+            if _not(
+                aid in levels and levels[aid] in self.allowed_levels,
+                raise_on_failure,
+                warn_on_failure,
+                f"Agent {aid} is on level {levels.get(aid)} but side={self.side!r} allows levels {self.allowed_levels}",
+            ):
+                return False
+        if types is not None:
+            allowed = checked_types + tuple(get_class(t) if isinstance(t, str) else t for t in self.non_competitors)
+            for aid in ids:
+                if _not(
+                    isinstance(world.agents[aid]._obj, allowed),  # type: ignore[attr-defined]
+                    raise_on_failure,
+                    warn_on_failure,
+                    f"Agent {aid} of type {type(world.agents[aid]._obj).__name__} is not of {allowed}",  # type: ignore[attr-defined]
+                ):
+                    return False
+            if self.side == "both" and _not(
+                len([aid for aid in ids if isinstance(world.agents[aid]._obj, checked_types)]) == 2,  # type: ignore[attr-defined]
+                raise_on_failure,
+                warn_on_failure,
+                "side='both' but the two factories do not both run the controlled types",
+            ):
+                return False
+        return True
+
+    def is_valid_awi(
+        self,
+        awi: OneShotAWI,
+        raise_on_failure: bool = False,
+        warn_on_failure: bool = False,
+        types: tuple[str | type[OneShotAgent], ...] | None = None,
+    ) -> bool:  # type: ignore
+        """Checks that the agent owning `awi` is on a side allowed by `side`, then its world (see `BaseContext.is_valid_awi`).
+
+        Remarks:
+            - The side is checked first, also for deployment copies (`scml.oneshot.rl.marl.deployment_context`) whose
+              world check is only structural: a codec made for one side is not used on the other side.
+        """
+        if _not(
+            awi.level in self.allowed_levels,
+            raise_on_failure,
+            warn_on_failure,
+            f"Agent {awi.agent.id} is on level {awi.level} but side={self.side!r} allows levels {self.allowed_levels}",
+        ):
+            return False
+        return super().is_valid_awi(awi, raise_on_failure=raise_on_failure, warn_on_failure=warn_on_failure, types=types)
+
+    def contains_context(
+        self,
+        context: Context,
+        raise_on_failure: bool = False,
+        warn_on_failure: bool = False,
+        n_tests: int = NTESTS,
+    ) -> bool:
+        """Checks that every world of `context` is valid for this context (field by field for another `BilateralContext`)."""
+        if not isinstance(context, BilateralContext):
+            return super().contains_context(context, raise_on_failure, warn_on_failure, n_tests)
+        checks = (
+            (world_type_matches(self.world_type, context.world_type, same_year_rules=True), "the world types follow other rules"),
+            (set(context.allowed_levels) <= set(self.allowed_levels), f"side {context.side!r} is not within side {self.side!r}"),
+            (self.n_steps is None or (context.n_steps is not None and isin(context.n_steps, self.n_steps)), "n_steps is outside the range"),
+            (_max_lines(context.n_lines) <= _max_lines(self.n_lines), "more lines than this context generates"),
+        )
+        return all(not _not(ok, raise_on_failure, warn_on_failure, message) for ok, message in checks)
+
+
+def _max_lines(x: Any) -> int:
+    return int(max(x)) if isinstance(x, Iterable) else int(x)

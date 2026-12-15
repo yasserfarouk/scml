@@ -3,6 +3,7 @@ from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from .agent import *
 from .agents import *
 from .awi import *
+from .bilateral import *
 from .common import *
 from .context import *
 from .policy import *
@@ -41,6 +42,7 @@ __all__ = (
     + agents.__all__
     + context.__all__
     + awi.__all__
+    + bilateral.__all__
     + rl.__all__
     + ["builtin_agent_types"]
 )

@@ -657,6 +657,8 @@ def make_selfplay_env(
                  context's built-in agents run the other factories. Its world type sets the track (`track` is
                  ignored); `year` still chooses the default codec, which must agree with it on the prices per
                  negotiation (single price, price band).
+                 A context whose ``codec_from_context`` attribute is true (e.g. `scml.oneshot.context.BilateralContext`)
+                 gives the default codec instead (built on ``deployment_context(context)``; `year` is then not used).
                  Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes`,
                  `tournament_kwargs`, `world_params` or `world_type` (set those in the context). The world size is `context_size(context)`.
         check_context: With `context` only: check that the codec accepts worlds sampled from the context (same
@@ -691,8 +693,10 @@ def make_selfplay_env(
             raise ValueError(f"{clash} cannot be used with an explicit context: the context generates the worlds")
         track = "std" if is_std_context(context) else "oneshot"
     track = _check_track(track)
-    codec_context = _codec_context(track, year, world_params, world_type)
-    if context is not None:
+    # contexts that size their own codec (e.g. a BilateralContext) give the default codec instead of the tournament
+    own_codec = context is not None and getattr(context, "codec_from_context", False)
+    codec_context = deployment_context(context) if own_codec else _codec_context(track, year, world_params, world_type)
+    if context is not None and not own_codec:
         from scml.oneshot.rl.single_price import context_price_band, is_single_price_context
 
         def _prices(c: BaseContext) -> str:
@@ -707,7 +711,12 @@ def make_selfplay_env(
     min_factories_per_level, max_factories_per_level, n_processes_range = _year_size(
         track, year, min_factories_per_level, max_factories_per_level, n_processes
     )
-    default_obs, default_action = selfplay_codec(track, year, observation_encoder_params, action_decoder_params, world_params, world_type)
+    if own_codec:
+        default_obs, default_action = _default_codec(codec_context, observation_encoder_params or {}, action_decoder_params or {})
+    else:
+        default_obs, default_action = selfplay_codec(
+            track, year, observation_encoder_params, action_decoder_params, world_params, world_type
+        )
     obs = _make_encoder_or_decoder(observation_encoder, codec_context, ObservationEncoder) or default_obs
     act = _make_encoder_or_decoder(action_decoder, codec_context, ActionDecoder) or default_action
     if context is not None:
