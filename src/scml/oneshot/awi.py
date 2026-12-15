@@ -226,7 +226,11 @@ class OneShotAWI(AgentWorldInterface):
 
     @property
     def price_range(self) -> int:
-        """The maximum number of different unit prices in any negotiation agenda (1 when the world uses `single_price`)"""
+        """The maximum number of different unit prices in any negotiation agenda (1 when the world uses `single_price`,
+        ``2 * price_band + 1`` when it uses a `price_band`)"""
+        band = getattr(self._world, "price_band", 0)
+        if band > 0:
+            return 2 * band + 1
         return 1 if getattr(self._world, "single_price", False) else 2
 
     @property

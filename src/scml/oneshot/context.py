@@ -231,6 +231,7 @@ def year_generate_defaults(world_type: type[SCMLBaseWorld], n_processes: Any = 2
           worlds, the per-level `SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS` (what ``SCML2027OneShotWorld.generate``
           uses by default, i.e. the competition's worlds).
         - For SCML 2027 std worlds these are `SCML2027_STD_GENERATE_RULES`.
+        - For world types made by `make_candidate_world` these are their `generate_rules`.
         - Empty for other world types.
     """
     # checked by name first: importing scml.std here while scml.oneshot is being imported would be circular
@@ -238,12 +239,12 @@ def year_generate_defaults(world_type: type[SCMLBaseWorld], n_processes: Any = 2
         from scml.std.world import SCML2027_STD_GENERATE_RULES, SCML2027StdWorld
 
         if issubclass(world_type, SCML2027StdWorld):
-            return dict(SCML2027_STD_GENERATE_RULES)
+            return dict(getattr(world_type, "generate_rules", SCML2027_STD_GENERATE_RULES))
     if not issubclass(world_type, SCML2027OneShotWorld):
         return {}
-    defaults: dict[str, Any] = dict(SCML2027_ONESHOT_GENERATE_RULES)
+    defaults: dict[str, Any] = dict(getattr(world_type, "generate_rules", SCML2027_ONESHOT_GENERATE_RULES))
     if n_processes == 2 or (isinstance(n_processes, tuple) and tuple(n_processes) == (2, 2)):
-        defaults["profit_means"] = list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS)
+        defaults.setdefault("profit_means", list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS))
     return defaults
 
 
@@ -1225,6 +1226,9 @@ class GeneralContext(BaseContext):
             assert not issubclass(self.world_type, StdWorld)
         else:
             assert issubclass(self.world_type, StdWorld)
+        if getattr(self.world_type, "is_candidate", False):
+            # rule variants (see `make_candidate_world`) reach the worlds of general contexts given their type
+            _apply_year_generate_defaults(self)
 
     def extract_context_params(self, min_values: bool, level: int | None = None) -> ContextParams:
         nlines = safemin(self.n_lines) if min_values else safemax(self.n_lines)

@@ -10,7 +10,7 @@ import types
 import warnings
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import networkx as nx
 import numpy as np
@@ -75,6 +75,7 @@ Implements the one shot version of SCML
 
 __all__ = [
     "SCMLBaseWorld",
+    "make_candidate_world",
     "OneShotWorld",
     "SCML2020OneShotWorld",
     "SCML2021OneShotWorld",
@@ -309,6 +310,11 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                       product rounded to an integer), so negotiations are only about quantity. Overrides
                       `price_multiplier` and `price_range_fraction`. If False (default), the price ranges
                       of past competitions are used.
+        price_band: Half-width of a band of integer unit prices around the single price: every negotiation gets
+                    the unit-price range ``(max(1, v - price_band), v + price_band)`` with
+                    ``v = max(1, round(trading price))`` (the single price). Overrides `single_price` (the world is
+                    no longer single-price), `price_multiplier` and `price_range_fraction` when positive. Zero
+                    (default) changes nothing, so a zero band with `single_price` is exactly the single price.
         **kwargs: Other parameters that are passed directly to `SCML2020World` constructor.
 
     """
@@ -383,11 +389,16 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         private_scoring_ufun: bool = False,
         single_price: bool = False,
         isolate_agent_exceptions: bool = False,
+        price_band: int = 0,
         **kwargs,
     ):
         self._verbose = verbose
         self.private_scoring_ufun = private_scoring_ufun
-        self.single_price = single_price
+        if price_band < 0 or int(price_band) != price_band:
+            raise ValueError(f"price_band must be a non-negative integer (got {price_band})")
+        self.price_band = int(price_band)
+        # a positive band replaces the single price by a band around it
+        self.single_price = single_price and self.price_band == 0
         self._scoring_ufuns: dict[str, OneShotUFun] = {}
         self.invalid_offers: dict[str, list[tuple[int, str, int, str, Outcome]]] = defaultdict(list)
         if fast:
@@ -522,6 +533,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         )
         self.bulletin_board.record("settings", self.nullify_bankrupt_contracts, "nullify_bankrupt_contracts")
         self.bulletin_board.record("settings", self.price_range_fraction, "price_range_fraction")
+        self.bulletin_board.record("settings", self.single_price, "single_price")
+        self.bulletin_board.record("settings", self.price_band, "price_band")
         self.bulletin_board.record("settings", publish_trading_prices, "public_trading_prices")
         self.bulletin_board.record("settings", publish_exogenous_summary, "public_exogenous_summary")
         self.bulletin_board.record("settings", financial_report_period, "financial_report_period")
@@ -577,6 +590,8 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             publish_production_capacity=publish_production_capacity,
             bankruptcy_limit=bankruptcy_limit,
             price_range_fraction=self.price_range_fraction,
+            single_price=self.single_price,
+            price_band=self.price_band,
             financial_report_period=financial_report_period,
             exogenous_force_max=exogenous_force_max,
             compact=compact,
@@ -2645,7 +2660,10 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                 p = 0
         else:
             p = price_of_product
-        if self.single_price:
+        if self.price_band > 0:
+            v = max(1, int(round(price_of_product)))
+            unit_price = (max(1, v - self.price_band), v + self.price_band)
+        elif self.single_price:
             v = max(1, int(round(price_of_product)))
             unit_price = (v, v)
         elif self.price_range_fraction > 1e-6:
@@ -3359,13 +3377,18 @@ class SCML2027OneShotWorld(SCML2026OneShotWorld):
         - Everything else is as in SCML 2026 (= 2024).
     """
 
+    world_rules: ClassVar[dict[str, Any]] = SCML2027_ONESHOT_WORLD_RULES
+    """World parameters always applied (overriding anything passed). Rule variants replace it in a subclass."""
+    generate_rules: ClassVar[dict[str, Any]] = SCML2027_ONESHOT_GENERATE_RULES
+    """Defaults of `generate` (overridable by passing the parameter). Rule variants replace it in a subclass."""
+
     def __init__(self, *args, **kwargs):
-        kwargs |= SCML2027_ONESHOT_WORLD_RULES
+        kwargs |= type(self).world_rules
         super().__init__(*args, **kwargs)
 
     @classmethod
     def generate(cls, *args, **kwargs) -> dict[str, Any]:
-        for k, v in SCML2027_ONESHOT_GENERATE_RULES.items():
+        for k, v in cls.generate_rules.items():
             kwargs.setdefault(k, v)
         n = kwargs.get("n_processes")
         # explicit placement (agent_processes, the third positional argument) defines the number of levels
@@ -3379,3 +3402,45 @@ class SCML2027OneShotWorld(SCML2026OneShotWorld):
         if n == 2:
             kwargs.setdefault("profit_means", list(SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS))
         return super().generate(*args, **kwargs)
+
+
+def make_candidate_world(
+    base: type[SCMLBaseWorld],
+    name: str,
+    world_rules: dict[str, Any] | None = None,
+    generate_rules: dict[str, Any] | None = None,
+    doc: str | None = None,
+) -> type[SCMLBaseWorld]:
+    """
+    Creates a world type that applies rule variants on top of those of a year world type (for experiments).
+
+    Args:
+        base: A world type with `world_rules` / `generate_rules` class attributes (e.g. `SCML2027OneShotWorld` or
+              `SCML2027StdWorld`).
+        name: The name of the new type.
+        world_rules: World parameters always applied on top of ``base.world_rules`` (overriding anything passed).
+        generate_rules: Defaults of `generate` used on top of ``base.generate_rules`` (overridable by passing the
+                        parameter to `generate`).
+        doc: Docstring of the new type.
+
+    Remarks:
+        - The base type is not changed: worlds of the base type keep their rules.
+        - The new type is a subclass of `base`, so everything that recognizes the base year (contexts, agents)
+          recognizes it too. General contexts given the new type as `world_type` (e.g.
+          ``GeneralStdContext(world_type=T)``) generate worlds with its generation rules (fields left at their
+          defaults are replaced, see `year_generate_defaults`); year-based contexts (``ANAC*Context(year=...)``)
+          always use the year's own world type and so never use rule variants.
+    """
+    if not hasattr(base, "world_rules") or not hasattr(base, "generate_rules"):
+        raise ValueError(f"{base.__name__} has no world_rules/generate_rules: cannot apply rule variants to it")
+    return type(
+        name,
+        (base,),
+        {
+            "world_rules": dict(base.world_rules) | dict(world_rules or {}),  # type: ignore[attr-defined]
+            "generate_rules": dict(base.generate_rules) | dict(generate_rules or {}),  # type: ignore[attr-defined]
+            "__doc__": doc or f"{base.__name__} with rule variants (world: {world_rules}, generate: {generate_rules})",
+            "__module__": base.__module__,
+            "is_candidate": True,
+        },
+    )

@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, ClassVar
 
 from scml.oneshot.world import PLACEHOLDER_AGENT_PREFIX, SCMLBaseWorld
 
@@ -114,7 +114,11 @@ class StdWorld(SCMLBaseWorld):
 
     def _make_issues(self, product):
         unit_price, time, quantity = super()._make_issues(product)
-        if getattr(self, "price_range_anchor", "trading") == "catalog" and self.price_range_fraction > 1e-6:
+        if (
+            getattr(self, "price_range_anchor", "trading") == "catalog"
+            and self.price_range_fraction > 1e-6
+            and getattr(self, "price_band", 0) <= 0
+        ):
             p = float(self.catalog_prices[product])
             unit_price = (
                 max(1, int(round(p * (1.0 - self.price_range_fraction)))),
@@ -232,12 +236,17 @@ class SCML2027StdWorld(SCML2026StdWorld):
         - Everything else is as in SCML 2026 (= 2024).
     """
 
+    world_rules: ClassVar[dict[str, Any]] = SCML2027_STD_WORLD_RULES
+    """World parameters always applied (overriding anything passed). Rule variants replace it in a subclass."""
+    generate_rules: ClassVar[dict[str, Any]] = SCML2027_STD_GENERATE_RULES
+    """Defaults of `generate` (overridable by passing the parameter). Rule variants replace it in a subclass."""
+
     def __init__(self, *args, **kwargs):
-        kwargs |= SCML2027_STD_WORLD_RULES
+        kwargs |= type(self).world_rules
         super().__init__(*args, **kwargs)
 
     @classmethod
     def generate(cls, *args, **kwargs) -> dict[str, Any]:
-        for k, v in SCML2027_STD_GENERATE_RULES.items():
+        for k, v in cls.generate_rules.items():
             kwargs.setdefault(k, v)
         return super().generate(*args, **kwargs)

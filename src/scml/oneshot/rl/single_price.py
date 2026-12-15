@@ -65,10 +65,15 @@ def is_single_price_context(context: BaseContext) -> bool:
     Remarks:
         - Decided from the world type and the context's ``world_params`` only (no world is generated):
           SCML 2027 OneShot worlds always do; other worlds do if ``world_params["single_price"]`` is true.
+          A positive ``price_band`` (in ``world_params`` or in the world type's rules) means they do not.
     """
     world_type = getattr(context, "world_type", None)
     if world_type is None:
         return False
+    params = getattr(context, "world_params", None) or {}
+    rules = getattr(world_type, "world_rules", None) or {}
+    if params.get("price_band", rules.get("price_band", 0)) > 0:
+        return False
     if issubclass(world_type, SCML2027OneShotWorld):
         return True
-    return bool((getattr(context, "world_params", None) or {}).get("single_price", False))
+    return bool(params.get("single_price", False))
