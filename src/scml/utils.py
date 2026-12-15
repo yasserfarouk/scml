@@ -313,12 +313,9 @@ def anac_config_generator(
     compact: bool = False,
     *,
     n_steps: int | tuple[int, int] = (50, 200),
-    n_processes: tuple[int, int] = (
-        2,
-        4,
-    ),  # minimum is strictly guarantee but maximum is only guaranteed if select_n_levels_first
-    min_factories_per_level: int = 2,  # strictly guaranteed
-    max_factories_per_level: int = 6,  # not strictly guaranteed except if select_n_levels_first is False or it equals the minimum
+    n_processes: int | tuple[int, int] | None = None,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     n_lines: int = 10,
     select_n_levels_first=True,
     oneshot_world: bool = False,
@@ -326,6 +323,32 @@ def anac_config_generator(
     context=None,
     **kwargs,
 ) -> list[dict[str, Any]]:
+    """
+    Generates the configuration of one world of an ANAC tournament of the given `year`.
+
+    Remarks:
+        - ``n_processes`` (levels), ``min_factories_per_level`` and ``max_factories_per_level`` left at ``None`` take
+          the year's tournament world size (`scml.oneshot.context.year_world_size` of the year's world class) when
+          the year defines one (2027 and later), and ``(2, 4)``, ``2`` and ``6`` otherwise. The minimum number of
+          levels and of factories per level is guaranteed; the maximum number of factories per level is guaranteed
+          when ``select_n_levels_first`` is ``False`` or it equals the minimum.
+    """
+    if oneshot_world:
+        cls = get_class(f"scml.oneshot.world.SCML{int(year)}OneShotWorld")
+    elif std_world:
+        cls = get_class(f"scml.std.world.SCML{int(year)}StdWorld")
+    else:
+        cls = get_class(f"scml.scml2020.world.SCML{int(year)}World")
+    if year_world_size(cls) is not None:
+        year_levels, min_factories_per_level, max_factories_per_level = _year_size(cls, min_factories_per_level, max_factories_per_level)
+        if n_processes is None:
+            n_processes = year_levels
+    if n_processes is None:
+        n_processes = (2, 4)
+    if min_factories_per_level is None:
+        min_factories_per_level = 2
+    if max_factories_per_level is None:
+        max_factories_per_level = 6
     if non_competitors is None:
         non_competitors = DefaultAgents
         non_competitor_params = tuple({} for _ in non_competitors)
@@ -474,12 +497,6 @@ def anac_config_generator(
     world_params.update(kwargs)
     # _agent_types = copy.deepcopy(world_params.pop("agent_types"))
     # _agent_params = copy.deepcopy(world_params.pop("agent_params"))
-    if oneshot_world:
-        cls = get_class(f"scml.oneshot.world.SCML{int(year)}OneShotWorld")
-    elif std_world:
-        cls = get_class(f"scml.std.world.SCML{int(year)}StdWorld")
-    else:
-        cls = get_class(f"scml.scml2020.world.SCML{int(year)}World")
     if context is None:
         generated_world_params = cls.generate(**world_params)  # type: ignore
     else:

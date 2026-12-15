@@ -201,6 +201,10 @@ replacement; they will be removed in a future version.
 
 **Bug fixes**
 
+* ``anac_config_generator`` (and ``anac<year>_config_generator_oneshot`` / ``_std``) uses the year's tournament world
+  size (``year_world_size``) when ``n_processes``, ``min_factories_per_level`` or ``max_factories_per_level`` is not
+  passed, so calling a 2027 config generator directly generates worlds of the 2027 size. Earlier years keep
+  ``(2, 4)`` levels and 2 to 6 factories per level.
 * Year contexts (e.g. ``ANACOneShotContext(year=2027)``, ``make_marl_context(..., year=2027)``) keep the fields passed
   explicitly to their constructor, also when the value equals the field's 2024 default, and copies made with
   ``attrs.evolve`` (``deployment_context``) keep every field. Explicit world sizes were silently replaced by the year's.
