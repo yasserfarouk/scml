@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import itertools
 import logging
 import math
@@ -315,6 +316,13 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                     ``v = max(1, round(trading price))`` (the single price). Overrides `single_price` (the world is
                     no longer single-price), `price_multiplier` and `price_range_fraction` when positive. Zero
                     (default) changes nothing, so a zero band with `single_price` is exactly the single price.
+        negotiation_initiator: Which side of every negotiation is placed first in the negotiation (and so makes the
+                               first offer in the SAO protocol): "buyer" (default, the original behaviour), "seller",
+                               or "random" (for each negotiation independently, buyer or seller with probability 1/2,
+                               drawn from a dedicated generator seeded from the state of the global generators when
+                               the world is created, so it does not affect any other random stream). Only the order
+                               of the partners in the negotiation changes: the agent that requests the negotiation
+                               (the `caller` in the annotation) and `is_buy` are unchanged.
         **kwargs: Other parameters that are passed directly to `SCML2020World` constructor.
 
     """
@@ -390,9 +398,20 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         single_price: bool = False,
         isolate_agent_exceptions: bool = False,
         price_band: int = 0,
+        negotiation_initiator: str = "buyer",
         **kwargs,
     ):
         self._verbose = verbose
+        if negotiation_initiator not in ("buyer", "seller", "random"):
+            raise ValueError(f"negotiation_initiator must be 'buyer', 'seller' or 'random' (got {negotiation_initiator!r})")
+        self.negotiation_initiator = negotiation_initiator
+        # Dedicated generator for the "random" setting. It is seeded from a digest of the global generators' current
+        # state (which does not advance them), so runs seeded globally are reproducible and drawing from it leaves
+        # every other random stream of the world untouched.
+        self._initiator_rng: random.Random | None = None
+        if negotiation_initiator == "random":
+            digest = hashlib.sha256(repr((random.getstate(), np.random.get_state()[1].tolist())).encode()).digest()
+            self._initiator_rng = random.Random(int.from_bytes(digest[:8], "big"))
         self.private_scoring_ufun = private_scoring_ufun
         if price_band < 0 or int(price_band) != price_band:
             raise ValueError(f"price_band must be a non-negative integer (got {price_band})")
@@ -535,6 +554,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self.bulletin_board.record("settings", self.price_range_fraction, "price_range_fraction")
         self.bulletin_board.record("settings", self.single_price, "single_price")
         self.bulletin_board.record("settings", self.price_band, "price_band")
+        self.bulletin_board.record("settings", self.negotiation_initiator, "negotiation_initiator")
         self.bulletin_board.record("settings", publish_trading_prices, "public_trading_prices")
         self.bulletin_board.record("settings", publish_exogenous_summary, "public_exogenous_summary")
         self.bulletin_board.record("settings", financial_report_period, "financial_report_period")
@@ -592,6 +612,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             price_range_fraction=self.price_range_fraction,
             single_price=self.single_price,
             price_band=self.price_band,
+            negotiation_initiator=self.negotiation_initiator,
             financial_report_period=financial_report_period,
             exogenous_force_max=exogenous_force_max,
             compact=compact,
@@ -2594,7 +2615,17 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             "sim_step": self.current_step,
         }
         issues = self._current_issues[product]
-        partners = [agent_id, partner]
+        # The first partner in the list is the first negotiator added to the mechanism and so makes the first offer.
+        if self.negotiation_initiator == "buyer":
+            first_is_buyer = is_buy
+        elif self.negotiation_initiator == "seller":
+            first_is_buyer = not is_buy
+        else:
+            assert self._initiator_rng is not None
+            # decided by the negotiation (not by who requests it) through a draw that is independent of the other streams
+            first_is_buyer = self._initiator_rng.random() < 0.5
+        caller_first = first_is_buyer == is_buy
+        partners = [agent_id, partner] if caller_first else [partner, agent_id]
         extra["negotiator_id"] = negotiator.id
         req_id = agent.create_negotiation_request(
             issues=issues,  # type: ignore
