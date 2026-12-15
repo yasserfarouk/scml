@@ -168,6 +168,11 @@ class FlexibleActionDecoder(ActionDecoder):
                 responses[k] = SAOResponse(ResponseType.END_NEGOTIATION, None)
                 continue
             qissue = nmi.outcome_space.issues[QUANTITY]  # type: ignore
+            if v[QUANTITY] < qissue.min_value:
+                # no quantity to offer (e.g. quantity 0, or a zero share of a partner group's quantity): ends the
+                # negotiation, as the world does with such an offer, without an invalid offer
+                responses[k] = SAOResponse(ResponseType.END_NEGOTIATION, None)
+                continue
             if v[QUANTITY] > qissue.max_value:  # the world's quantity issue may be smaller than the codec's
                 v = (int(qissue.max_value), *v[1:])
             partner_offer = nmi.state.current_offer  # type: ignore

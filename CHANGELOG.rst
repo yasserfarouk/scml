@@ -205,6 +205,9 @@ replacement; they will be removed in a future version.
   size (``year_world_size``) when ``n_processes``, ``min_factories_per_level`` or ``max_factories_per_level`` is not
   passed, so calling a 2027 config generator directly generates worlds of the 2027 size. Earlier years keep
   ``(2, 4)`` levels and 2 to 6 factories per level.
+* ``FlexibleActionDecoder`` (and the decoders built on it) ends a negotiation when the action gives the partner a
+  quantity below the quantity issue's minimum (quantity 0 with a non-zero price, or a zero share of a partner group's
+  quantity) instead of sending that offer, which the world recorded as an invalid offer and also ended.
 * Year contexts (e.g. ``ANACOneShotContext(year=2027)``, ``make_marl_context(..., year=2027)``) keep the fields passed
   explicitly to their constructor, also when the value equals the field's 2024 default, and copies made with
   ``attrs.evolve`` (``deployment_context``) keep every field. Explicit world sizes were silently replaced by the year's.
