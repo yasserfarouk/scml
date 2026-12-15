@@ -1,10 +1,11 @@
 """
-`FastOneShotEnv`: a gymnasium environment for single-price (SCML 2027) or price-band OneShot worlds backed by `FastSim`.
+`FastOneShotEnv`: a gymnasium environment for single-price or price-band (e.g. SCML 2027) OneShot worlds backed by `FastSim`.
 
 One environment step is one decision of the RL agent, made at the same points a deployed `OneShotRLAgent` makes
 it in a competition world (one per negotiation round while it has running negotiations), with the same
 codec. A policy trained here is deployed unchanged with `OneShotRLAgent` and the same
-codec (the defaults of `default_single_price_codec` when none are given).
+codec (``make_observation_encoder(context)`` / ``make_action_decoder(context)`` when none are given: those of
+`default_price_band_codec` in price-band worlds and of `default_single_price_codec` in single-price worlds).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from scml.oneshot.rl.price_free import make_action_decoder, make_observation_enc
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
-from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context, make_single_price_context
+from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context
 
 from .engine import FastSim
 from .market import FastMarket
@@ -34,13 +35,14 @@ __all__ = ["FastOneShotEnv"]
 
 class FastOneShotEnv(gym.Env):
     """
-    A fast gymnasium environment for single-price OneShot worlds (see the module docstring).
+    A fast gymnasium environment for single-price or price-band OneShot worlds (see the module docstring).
 
     Args:
-        action_decoder: Decodes actions (default: `make_action_decoder(context)`, the price-free decoder).
+        action_decoder: Decodes actions (default: `make_action_decoder(context)`: price-free in single-price worlds,
+                        price-aware in price-band worlds).
         observation_encoder: Encodes observations (default: `make_observation_encoder(context)`).
         reward_function: The reward (default: the change of the agent's score, as `OneShotEnv`).
-        context: A single-price or price-band context generating the worlds (default: ``make_single_price_context(ANACOneShotContext)``).
+        context: A single-price or price-band context generating the worlds (default: ``ANACOneShotContext(year=2027)``).
                  With a price-band context the default codec is price-aware (``n_prices = 2b + 1``).
         max_regenerations: How many worlds to generate at `reset` to find one in which the RL agent has to
                            decide at least once.
@@ -70,7 +72,7 @@ class FastOneShotEnv(gym.Env):
         render_mode=None,
     ):
         if context is None:
-            context = make_single_price_context(ANACOneShotContext)
+            context = ANACOneShotContext(year=2027)
         if not (is_single_price_context(context) or is_price_band_context(context)):
             raise ValueError(
                 "FastOneShotEnv simulates single-price or price-band worlds only: use make_single_price_context() or make_price_band_context()"

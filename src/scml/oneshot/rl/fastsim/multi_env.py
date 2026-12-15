@@ -1,6 +1,6 @@
 """
-`FastOneShotMAEnv`: a PettingZoo-parallel-style environment controlling several agents of a single-price (SCML 2027)
-OneShot world, backed by `FastSim`.
+`FastOneShotMAEnv`: a PettingZoo-parallel-style environment controlling several agents of a single-price or price-band
+(e.g. SCML 2027) OneShot world, backed by `FastSim`.
 
 It mirrors `OneShotMAEnv` (agent keys ``agent_0, agent_1, ...`` in the order of the context's placeholders, dicts of
 observations, rewards, terminations, truncations and infos, inactive agents) with the fast simulator's schedule: one
@@ -31,7 +31,7 @@ from scml.oneshot.rl.price_free import make_action_decoder, make_observation_enc
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
-from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context, make_single_price_context
+from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context
 
 from .engine import FastSim
 from .market import FastMarket
@@ -49,14 +49,14 @@ def _per_agent(x: Any, n: int, name: str) -> list:
 
 class FastOneShotMAEnv:
     """
-    A fast multi-agent environment for single-price OneShot worlds (see the module docstring).
+    A fast multi-agent environment for single-price or price-band OneShot worlds (see the module docstring).
 
     Args:
         action_decoders: One action decoder for all agents or one per agent (default: `make_action_decoder(context)`).
         observation_encoders: One observation encoder for all agents or one per agent (default:
                               `make_observation_encoder(context)`). Every agent gets its own copy, renewed at `reset`.
         reward_functions: One reward function for all agents or one per agent (default: the score change).
-        context: A single-price context with one placeholder per controlled agent (default:
+        context: A single-price or price-band context with one placeholder per controlled agent (default:
                  ``ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * n_agents)``).
         n_agents: Number of controlled agents. Only used if `context` is `None`.
         max_regenerations: How many worlds to generate at `reset` to find one in which an agent has to act.
@@ -87,9 +87,12 @@ class FastOneShotMAEnv:
         render_mode=None,
     ):
         if context is None:
-            context = make_single_price_context(ANACOneShotContext, placeholder_types=(Placeholder,) * n_agents)
+            context = ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * n_agents)
         if not (is_single_price_context(context) or is_price_band_context(context)):
-            raise ValueError("FastOneShotMAEnv simulates single-price or price-band worlds only: use a 2027 context")
+            raise ValueError(
+                "FastOneShotMAEnv simulates single-price or price-band worlds only: use make_single_price_context() or"
+                " make_price_band_context()"
+            )
         n = len(context.placeholder_types)
         if n < 1:
             raise ValueError("The context has no placeholder types: nothing to control")

@@ -254,7 +254,7 @@ class FastMarket:
         Generates a market from ``context.make_config()`` (same distribution of worlds as the context).
 
         Args:
-            context: A single-price context (see `make_single_price_context`).
+            context: A single-price or price-band context (see `make_single_price_context` / `make_price_band_context`).
             rl_index: A single agent the RL policy controls (shortcut for ``rl_indices=(rl_index,)``).
             rng: Random generator for the per-day penalty noise (the world uses numpy's global generator).
             placeholder_type: If given, the context's placeholder agents become agents of this type and

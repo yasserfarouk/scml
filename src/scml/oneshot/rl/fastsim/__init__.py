@@ -1,5 +1,5 @@
 """
-A fast simulator of single-price (SCML 2027) and price-band OneShot worlds for RL training.
+A fast simulator of single-price and price-band (e.g. SCML 2027) OneShot worlds for RL training.
 
 See `engine` for the rules it implements and `tests/rl/test_fastsim.py` for its validation against real worlds.
 """
