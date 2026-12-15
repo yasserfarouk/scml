@@ -222,6 +222,9 @@ replacement; they will be removed in a future version.
 
 **Bug fixes**
 
+* ``SyncRandomOneShotAgent`` and the agents built on it (``RandDistOneShotAgent``, ``EqualDistOneShotAgent``) cap
+  each partner's share of the distributed quantity at the negotiation's largest quantity; with one partner left on a
+  side, a share above it was an invalid offer. The fast simulator's port does the same.
 * ``anac_config_generator`` (and ``anac<year>_config_generator_oneshot`` / ``_std``) uses the year's tournament world
   size (``year_world_size``) when ``n_processes``, ``min_factories_per_level`` or ``max_factories_per_level`` is not
   passed, so calling a 2027 config generator directly generates worlds of the 2027 size. Earlier years keep
