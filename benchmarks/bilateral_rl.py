@@ -5,7 +5,7 @@ partner drawn from the year's background agents, for the supplier side and the c
 then evaluated in real worlds (standard simulator) and compared on the SAME seeded worlds with:
 
 - the built-in agents of the year's background set in the learner's seat,
-- a random policy (same codec),
+- a random policy (the default codec),
 - a reference: an agent that always offers exactly its remaining exogenous need at one fixed price of the band and
   accepts offers not above that need (at that price or better, or at any price). The best of these fixed strategies
   (brute force over every price of the band and both acceptance rules, chosen on the evaluation worlds themselves)
@@ -15,9 +15,11 @@ Usage:
     python benchmarks/bilateral_rl.py                               # defaults (PPO and SAC, both sides, both partners)
     python benchmarks/bilateral_rl.py --algorithms ppo --timesteps 50000 --eval-worlds 20
     python benchmarks/bilateral_rl.py --out results.json            # also save the numbers
+    python benchmarks/bilateral_rl.py --partners repeat --codecs default,onesided --plot curves.png
 
 Remarks:
     - Scores are those of `world.scores()` (1.0 = no profit), as mean +- standard error over the evaluation worlds.
+    - The invalid offers (`world.invalid_offers`) of every evaluated agent are counted; RL agents must make none.
     - Training uses the fast simulator whenever it supports the context (``fast="auto"``).
     - Runs the configurations in parallel processes (``--jobs``), one torch thread each.
 """
@@ -39,8 +41,10 @@ from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.common import QUANTITY, TIME, UNIT_PRICE
 from scml.oneshot.context import BilateralContext
 from scml.oneshot.rl import make_rl_env
+from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
-from scml.oneshot.rl.marl import _default_codec, deployment_context, evaluate_single_factory
+from scml.oneshot.rl.marl import _default_codec, _evaluated_type, _seed_all, deployment_context
+from scml.oneshot.rl.onesided import make_onesided_codec
 from scml.oneshot.rl.single_price import context_price_band
 from scml.utils import default_non_competitors
 
@@ -111,13 +115,24 @@ def _context(side: str, partner: str, year: int, n_steps: int, seed: int = 0) ->
     return BilateralContext(side=side, year=year, non_competitors=partners, n_steps=n_steps)
 
 
-def _codec_params(continuous: bool) -> dict[str, Any]:
-    return {"continuous": True} if continuous else {}
+CODECS = ("default", "onesided")
+"""``default``: the default codec of the context (`make_observation_encoder` / `make_action_decoder`); ``onesided``: the
+one-sided codec (`scml.oneshot.rl.onesided.make_onesided_codec`, supplier and consumer sides only)."""
 
 
-def _rl_params(model: Any, context: BilateralContext, continuous: bool) -> dict[str, Any]:
+def _codec(context: Any, codec: str, continuous: bool) -> tuple[Any, Any]:
+    """A fresh (observation encoder, action decoder) pair of the named codec on `context`."""
+    if codec == "onesided":
+        return make_onesided_codec(context, continuous_actions=continuous)
+    if codec != "default":
+        raise ValueError(f"Unknown codec {codec!r}: use one of {CODECS}")
+    params = {"continuous": True} if continuous else {}
+    return _default_codec(context, params, dict(params))
+
+
+def _rl_params(model: Any, context: BilateralContext, codec: str, continuous: bool) -> dict[str, Any]:
     """`OneShotRLAgent` parameters with the training codec, on the deployment copy of the context."""
-    obs, act = _default_codec(deployment_context(context), _codec_params(continuous), _codec_params(continuous))
+    obs, act = _codec(deployment_context(context), codec, continuous)
     policy = model_wrapper(model, deterministic=True) if hasattr(model, "predict") else model
     return {"models": [policy], "observation_encoders": [obs], "action_decoders": [act]}
 
@@ -143,13 +158,12 @@ def _curve_callback(curve: list[tuple[int, float]], every: int):
     return _Curve()
 
 
-def _train(algorithm: str, context: BilateralContext, timesteps: int, seed: int) -> tuple[Any, float, list[tuple[int, float]]]:
+def _train(algorithm: str, codec: str, context: BilateralContext, timesteps: int, seed: int) -> tuple[Any, float, list[tuple[int, float]]]:
     from stable_baselines3 import PPO, SAC
 
     continuous = algorithm == "sac"
-    env = make_rl_env(
-        context, fast="auto", observation_encoder_params=_codec_params(continuous), action_decoder_params=_codec_params(continuous)
-    )
+    obs, act = _codec(context, codec, continuous)
+    env = make_rl_env(context, fast="auto", observation_encoder=obs, action_decoder=act)
     start = time.perf_counter()
     model = (SAC if continuous else PPO)("MlpPolicy", env, seed=seed, verbose=0)
     curve: list[tuple[int, float]] = []
@@ -157,15 +171,46 @@ def _train(algorithm: str, context: BilateralContext, timesteps: int, seed: int)
     return model, time.perf_counter() - start, curve
 
 
+def evaluate(candidates: dict[str, Any], context: BilateralContext, n_worlds: int, seed: int) -> dict[str, dict[str, Any]]:
+    """Each candidate in the controlled factory of the same seeded real worlds (as
+    `scml.oneshot.rl.marl.evaluate_single_factory`), also counting fallbacks and the invalid offers of the candidate."""
+    results: dict[str, dict[str, Any]] = {}
+    for name, candidate in candidates.items():
+        if isinstance(candidate, dict):
+            atype, params = OneShotRLAgent, candidate
+        elif isinstance(candidate, tuple):
+            atype, params = candidate
+        else:
+            atype, params = candidate, {}
+        if not issubclass(atype, OneShotRLAgent):
+            atype = _evaluated_type(atype)  # marks the evaluated factory when the partner has the same type
+        scores, fallbacks, invalid = [], 0, 0
+        for i in range(n_worlds):
+            _seed_all(seed + i)
+            world, (agent,) = context.generate(types=(atype,), params=(params,))
+            world.run()
+            if isinstance(agent, OneShotRLAgent) and agent.has_no_valid_model():
+                fallbacks += 1
+            invalid += len(world.invalid_offers.get(agent.id, []))
+            scores.append(float(world.scores()[agent.id]))
+        results[name] = {"scores": scores, "mean": float(np.mean(scores)), "std": float(np.std(scores)), "fallbacks": fallbacks,
+                         "invalid_offers": invalid}  # fmt: skip
+    return results
+
+
+def _name(algorithm: str, codec: str) -> str:
+    return algorithm.upper() if codec == "default" else f"{algorithm.upper()}-{codec}"
+
+
 def run_configuration(side: str, partner: str, algorithms: list[str], timesteps: int, sac_timesteps: int, n_steps: int,
-                      eval_worlds: int, year: int, seed: int) -> dict[str, Any]:  # fmt: skip
+                      eval_worlds: int, year: int, seed: int, codecs: tuple[str, ...] = ("default",)) -> dict[str, Any]:  # fmt: skip
     import torch
 
     torch.set_num_threads(1)
     warnings.filterwarnings("ignore")
     context = _context(side, partner, year, n_steps, seed)
     candidates: dict[str, Any] = {t.__name__: t for t in default_non_competitors(year, True)}
-    candidates["random-policy"] = _rl_params(_RandomPolicy(make_rl_env(context).action_space), context, False)
+    candidates["random-policy"] = _rl_params(_RandomPolicy(make_rl_env(context).action_space), context, "default", False)
     n_prices = 2 * context_price_band(context) + 1
     references = {
         f"matched(price={i},any={a})": (MatchedOfferAgent, {"price_index": i, "any_price": a})
@@ -173,34 +218,37 @@ def run_configuration(side: str, partner: str, algorithms: list[str], timesteps:
     }
     train_seconds: dict[str, float] = {}
     curves: dict[str, list[tuple[int, float]]] = {}
-    for algorithm in algorithms:
-        model, seconds, curve = _train(algorithm, context, sac_timesteps if algorithm == "sac" else timesteps, seed)
-        candidates[algorithm.upper()] = _rl_params(model, context, algorithm == "sac")
-        train_seconds[algorithm.upper()] = seconds
-        curves[algorithm.upper()] = curve
-    results = evaluate_single_factory(candidates | references, n_worlds=eval_worlds, context=context, seed=seed + 1000)
+    for algorithm, codec in itertools.product(algorithms, codecs):
+        name = _name(algorithm, codec)
+        model, seconds, curve = _train(algorithm, codec, context, sac_timesteps if algorithm == "sac" else timesteps, seed)
+        candidates[name] = _rl_params(model, context, codec, algorithm == "sac")
+        train_seconds[name] = seconds
+        curves[name] = curve
+    results = evaluate(candidates | references, context, eval_worlds, seed + 1000)
     best = max(references, key=lambda k: results[k]["mean"])
     summary = {
         name: {
             "mean": r["mean"],
             "se": r["std"] / np.sqrt(max(1, len(r["scores"]) - 1)),
             "fallbacks": r["fallbacks"],
+            "invalid_offers": r["invalid_offers"],
             "scores": r["scores"],
         }
         for name, r in results.items()
     }
     return {"side": side, "partner": partner, "results": summary, "best_reference": best, "train_seconds": train_seconds,
-            "curves": curves}  # fmt: skip
+            "curves": curves, "rl": list(curves)}  # fmt: skip
 
 
-def _print(report: dict[str, Any], algorithms: list[str], year: int) -> None:
+def _print(report: dict[str, Any], year: int) -> None:
     builtins = [t.__name__ for t in default_non_competitors(year, True)]
     print(f"\n=== {report['side']} vs {report['partner']} partner ===")
-    rows = [(a.upper(), a.upper()) for a in algorithms] + [("random-policy", "random-policy")]
+    rows = [(n, n) for n in report["rl"]] + [("random-policy", "random-policy")]
     rows += [(b, b) for b in builtins] + [(f"reference: {report['best_reference']}", report["best_reference"])]
     for label, key in rows:
         r = report["results"][key]
         extra = f"  (fallbacks: {r['fallbacks']})" if r["fallbacks"] else ""
+        extra += f"  (INVALID OFFERS: {r['invalid_offers']})" if r["invalid_offers"] else ""
         t = report["train_seconds"].get(key)
         extra += f"  [trained {t:.0f}s]" if t else ""
         print(f"  {label:42s} {r['mean']:.4f} +- {r['se']:.4f}{extra}")
@@ -209,6 +257,8 @@ def _print(report: dict[str, Any], algorithms: list[str], year: int) -> None:
             k = max(1, len(curve) // 5)
             points = ", ".join(f"{t // 1000}k:{v:+.3f}" for t, v in curve[::k] + [curve[-1]])
             print(f"  learning curve {name} (mean episode return): {points}")
+    invalid = sum(report["results"][n]["invalid_offers"] for n in report["rl"])
+    print(f"  invalid offers of the RL agents: {invalid}")
 
 
 def plot_curves(reports: list[dict[str, Any]], path: str) -> None:
@@ -250,15 +300,17 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--out", default=None, help="save the results as JSON")
+    parser.add_argument("--codecs", default="default", help=f"comma-separated, of {CODECS} (see CODECS)")
     parser.add_argument("--plot", default=None, help="save the learning curves as an image (e.g. curves.png)")
     args = parser.parse_args()
     algorithms = [a.strip().lower() for a in args.algorithms.split(",") if a.strip()]
     configurations = list(itertools.product(args.sides.split(","), args.partners.split(",")))
-    common = (algorithms, args.timesteps, args.sac_timesteps, args.n_steps, args.eval_worlds, args.year, args.seed)
+    codecs = tuple(c.strip() for c in args.codecs.split(",") if c.strip())
+    common = (algorithms, args.timesteps, args.sac_timesteps, args.n_steps, args.eval_worlds, args.year, args.seed, codecs)
     with ProcessPoolExecutor(max_workers=min(args.jobs, len(configurations))) as pool:
         reports = list(pool.map(run_configuration, *zip(*[(s, p, *common) for s, p in configurations], strict=True)))
     for report in reports:
-        _print(report, algorithms, args.year)
+        _print(report, args.year)
     if args.out:
         with open(args.out, "w") as f:
             json.dump({"args": vars(args), "reports": reports}, f, indent=2)

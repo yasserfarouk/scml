@@ -91,5 +91,7 @@ Training a policy
 
 ``benchmarks/bilateral_rl.py`` trains PPO and SAC (with the continuous codec) for both sides against a fixed partner,
 a random partner from the pool and a repeated world. It compares them on the same real worlds with the built-in
-agents, a random policy and a fixed-offer reference. It also records the learning curves (``--plot``).
+agents, a random policy and a fixed-offer reference. It also records the learning curves (``--plot``) and counts
+the invalid offers of every evaluated agent. ``--codecs default,onesided`` also trains with the one-sided codec
+(``scml.oneshot.rl.onesided.make_onesided_codec``) on the supplier and consumer sides.
 ``examples/rl/bilateral.py`` shows the one-line creation, a self-play run and an RL run.
