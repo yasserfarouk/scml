@@ -221,7 +221,17 @@ SCML2027_STD_WORLD_RULES: dict[str, Any] = {
 }
 """World parameters that `SCML2027StdWorld` always uses (they override anything passed)."""
 
+SCML2027_STD_TOURNAMENT_SIZE: dict[str, Any] = {
+    "n_processes": (2, 4),
+    "n_agents_per_process": (3, 5),
+}
+"""Ranges (inclusive) of the number of levels and of factories per level of SCML 2027 Std tournament worlds: the
+defaults of `SCML2027StdWorld.generate` (through `SCML2027_STD_GENERATE_RULES`) and used by `scml.utils.anac2027_std`,
+the year-2027 Std contexts and Std self-play (see `scml.oneshot.context.year_world_size`)."""
+
 SCML2027_STD_GENERATE_RULES: dict[str, Any] = {
+    # the tournament world size: SCML2027_STD_TOURNAMENT_SIZE levels and factories per level
+    **SCML2027_STD_TOURNAMENT_SIZE,
     # no factory gets more exogenous supply or demand in a day than it has production lines
     "cap_exogenous_quantities": True,
     # production cost per factory drawn from this range (scaled by the level as in 2024; 2024: (1, 4))
@@ -234,14 +244,6 @@ SCML2027_STD_GENERATE_RULES: dict[str, Any] = {
 """Defaults that `SCML2027StdWorld.generate` uses unless the caller passes the parameter.
 
 A tuple (a, b) is a range drawn per factory (``production_costs``) or per level (``profit_means``)."""
-
-SCML2027_STD_TOURNAMENT_SIZE: dict[str, Any] = {
-    "n_processes": (2, 4),
-    "n_agents_per_process": (3, 5),
-}
-"""Ranges (inclusive) of the number of levels and of factories per level of SCML 2027 Std tournament worlds: used by
-`scml.utils.anac2027_std`, the year-2027 Std contexts and Std self-play (see `scml.oneshot.context.year_world_size`).
-`SCML2027StdWorld.generate` keeps its own defaults."""
 
 
 class SCML2027StdWorld(SCML2026StdWorld):
