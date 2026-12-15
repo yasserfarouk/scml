@@ -186,6 +186,7 @@ class FastMarket:
     params: dict[str, Any] = field(factory=dict)
     price_band: int = 0
     negotiation_initiator: str = "buyer"
+    financial_report_period: int = 5
 
     @property
     def rl_index(self) -> int | None:
@@ -338,6 +339,7 @@ class FastMarket:
         ):
             params[k] = getattr(world, k)
         params["neg_n_steps"] = world.neg_n_steps
+        params["financial_report_period"] = world.financial_reports_period
         params["bankruptcy_limit_abs"] = world.bankruptcy_limit
         params["initial_balance"] = [world.initial_balances[aid] for aid in agent_ids]
         params["catalog_prices"] = np.asarray(world.catalog_prices)
@@ -458,6 +460,7 @@ class FastMarket:
             params=params,
             price_band=int(params.get(PRICE_BAND_PARAM, 0) or 0),
             negotiation_initiator=str(params.get(NEGOTIATION_INITIATOR_PARAM, "buyer")),
+            financial_report_period=_report_period(params.get("financial_report_period", 5), n_steps),
         )
 
     def penalty_scales(self, i: int, trading_prices: np.ndarray) -> tuple[float | None, float | None]:
@@ -508,3 +511,8 @@ def _abbreviation(t: type | None) -> str:
     s2 = t.__name__.replace("Agent", "").replace("OneShot", "")
     s = "".join(c for c in s2 if c.isupper())[:3]
     return s if len(s) >= 2 else s2[:2]
+
+
+def _report_period(period: float, n_steps: int) -> int:
+    """The days between financial reports, as the world computes it (a value below 1 is a fraction of the days)."""
+    return max(1, int(period) if period >= 1 else int(0.5 + period * n_steps))

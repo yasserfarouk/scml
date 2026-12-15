@@ -98,6 +98,13 @@ Unreleased
   runner ``SetPolicy`` (``export_set_policy``).
 * ``scml.oneshot.agents.PretrainedRLOneShotAgent``: runs such a policy file, falling back to another agent in worlds its
   codec does not support. No policy is shipped yet, so it is not among the built-in agents.
+* One-sided encoder options (off by default, so the original observation and policies trained on it are unchanged):
+  ``market`` adds the balance of today's exogenous supply and demand of the market and the trading-price trend of the
+  agent's product to the general block; ``others`` adds, to every partner slot, today's negotiations with the agent's
+  other partners (share still negotiating, quantities agreed, offered and asked, mean and best offered price);
+  ``financial`` adds the partner's latest financial report (cash trend, breach rate, bankruptcy).
+* The fast simulator publishes financial reports as the world does (every ``financial_report_period`` days, after the
+  day; ``FastAWI.reports_of_agent``), with the world's per-day breaches.
 * Observation encoders can keep any history they need: ``on_negotiation_end(awi, partner, agreement)`` (a no-op by
   default) is called by ``OneShotRLAgent`` from its ``on_negotiation_success`` / ``on_negotiation_failure`` callbacks
   and, the same way, by the real and fast training environments (``FastSim.end_listener``).

@@ -95,7 +95,7 @@ def test_memory_learns_partner_statistics_across_days():
         assert rate > 0.5, f"accepting every offer gave an agreement rate of {rate} with {partner}"
 
 
-def _record(context_type, seed: int, n_steps: int, monkeypatch):
+def _record(context_type, seed: int, n_steps: int, monkeypatch, **codec):
     random.seed(seed)
     np.random.seed(seed)
     mechanisms: list[SAOMechanism] = []
@@ -107,7 +107,7 @@ def _record(context_type, seed: int, n_steps: int, monkeypatch):
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
     context = _ctx(context_type, n_steps=n_steps)
-    enc, dec = make_onesided_codec(context)
+    enc, dec = make_onesided_codec(context, **codec)
     nvec = dec.make_space().nvec
     rng = np.random.default_rng(seed)
     log: list = []
@@ -130,16 +130,20 @@ def _record(context_type, seed: int, n_steps: int, monkeypatch):
     return world, agent, log, mechanisms, context
 
 
+ALL_OPTIONS = {"market": True, "others": True, "financial": True}
+
+
+@pytest.mark.parametrize("options", [{}, ALL_OPTIONS], ids=["original", "all-options"])
 @pytest.mark.parametrize("context_type", ROLES)
 @pytest.mark.parametrize("seed", [0, 1])
-def test_fast_and_real_world_observations_and_responses_are_identical(context_type, seed, monkeypatch):
-    """Replays a real world in the fast simulator: every one-sided observation (including the memory over past days)
-    and every decoded response is identical."""
-    world, agent, log, mechanisms, context = _record(context_type, seed, 15, monkeypatch)
+def test_fast_and_real_world_observations_and_responses_are_identical(context_type, seed, options, monkeypatch):
+    """Replays a real world in the fast simulator: every one-sided observation (including the memory over past days,
+    the other negotiations, the market and the partners' financial reports) and every decoded response is identical."""
+    world, agent, log, mechanisms, context = _record(context_type, seed, 15, monkeypatch, **options)
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_id=agent.id)
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    om, am = make_onesided_codec(context)
+    om, am = make_onesided_codec(context, **options)
     sim.end_listener = lambda i, partner, agreement: notify_negotiation_end(om, sim.awis[i], partner, agreement)
     sim.reset()
     call, agreements = 0, 0
@@ -241,3 +245,54 @@ def test_onesided_actions_never_make_invalid_offers(context_type, fast):
             _, _, terminated, truncated, _ = env.step(env.action_space.sample() if sample else lowest)
             done = terminated or truncated
         assert _invalid_offers(env, fast) == 0
+
+
+def test_options_off_give_the_original_observation_and_on_add_their_features():
+    from scml.oneshot.rl.onesided import FINANCIAL_FEATURES, MARKET_FEATURES, OTHERS_FEATURES, PARTNER_FEATURES
+
+    ctx = _ctx(SupplierContext)
+    base, _ = make_onesided_codec(ctx)
+    off, _ = make_onesided_codec(ctx, market=False, others=False, financial=False)
+    assert base.n_features == off.n_features == len(GENERAL_FEATURES) + base.n_partners * len(PARTNER_FEATURES)
+    assert base.partner_features == PARTNER_FEATURES and base.general_features == GENERAL_FEATURES
+    on, _ = make_onesided_codec(ctx, **ALL_OPTIONS)
+    assert on.general_features == GENERAL_FEATURES + MARKET_FEATURES
+    assert on.partner_features == PARTNER_FEATURES + OTHERS_FEATURES + FINANCIAL_FEATURES
+    assert on.n_features == len(on.general_features) + on.n_partners * len(on.partner_features)
+    # the same world gives the same original features with and without the options
+    for fast in (True, False):
+        values = {}
+        for name, options in (("off", {}), ("on", ALL_OPTIONS)):
+            enc, dec = make_onesided_codec(ctx, continuous_actions=True, **options)
+            env = make_rl_env(context=ctx, fast=fast, observation_encoder=enc, action_decoder=dec)
+            obs, _ = env.reset(seed=4)
+            rows = [obs]
+            for _ in range(30):
+                obs, _, te, tr, _ = env.step(np.full(9, 0.8, dtype=np.float32))
+                rows.append(obs)
+                if te or tr:
+                    break
+            values[name] = (np.asarray(rows), enc)
+        (a, ea), (b, eb) = values["off"], values["on"]
+        g, k = len(GENERAL_FEATURES), len(PARTNER_FEATURES)
+        assert np.array_equal(a[:, :g], b[:, :g])
+        for slot in range(ea.n_partners):
+            start = eb.n_general + slot * len(eb.partner_features)
+            assert np.array_equal(a[:, g + slot * k : g + (slot + 1) * k], b[:, start : start + k])
+
+
+def test_fast_simulator_publishes_financial_reports_on_the_world_schedule():
+    ctx = _ctx(ConsumerContext, n_steps=12)
+    enc, dec = make_onesided_codec(ctx, continuous_actions=True, financial=True)
+    env = make_rl_env(context=ctx, fast=True, observation_encoder=enc, action_decoder=dec)
+    env.reset(seed=0)
+    done = False
+    while not done:
+        _, _, te, tr, _ = env.step(np.full(9, 0.8, dtype=np.float32))
+        done = te or tr
+    sim = env._sim if hasattr(env, "_sim") else env.sim
+    period = sim.market.financial_report_period
+    assert period == 5
+    for i, reports in enumerate(sim.reports):
+        assert sorted(reports) == [d for d in range(12) if d % period == 0], i
+        assert all(r.agent_id == sim.market.agent_ids[i] for r in reports.values())

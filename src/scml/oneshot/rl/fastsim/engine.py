@@ -29,6 +29,8 @@ from typing import Any
 import numpy as np
 from negmas import ResponseType, SAOResponse, make_issue, make_os
 
+from scml.oneshot.common import FinancialReport
+
 from .awi import FastAWI, FastNMI, FastState
 from .market import FastMarket, day_utility
 from .partners import FastPartner, make_fast_partner
@@ -108,6 +110,8 @@ class FastSim:
         self.balances = m.initial_balances.astype(float)
         self.profits: list[list[float]] = [[] for _ in range(n)]
         self.is_bankrupt = np.zeros(n, dtype=bool)
+        self.breaches: list[list[bool]] = [[] for _ in range(n)]
+        self.reports: list[dict[int, FinancialReport]] = [{} for _ in range(n)]
         self.trading_prices = m.catalog_prices.astype(float).copy()
         self._betas_sum = m.catalog_quantities.astype(float).copy()
         self.sold = np.zeros(n, dtype=np.int64)
@@ -455,15 +459,35 @@ class FastSim:
             self.balances[i] += u
             if self.balances[i] < m.bankruptcy_limit:
                 self.is_bankrupt[i] = True
+            self.breaches[i].append(_is_breach(m, i, d, inputs, outputs))
             # negotiated sales (the buyer side counts each contract once)
             for q, p, is_out in self._contracts[i]:
                 if is_out and q > 0:
                     sold_q[self._product] += q
                     sold_p[self._product] += q * p
+        if d % m.financial_report_period == 0:
+            self._publish_reports()
         # exogenous contracts are executed too
         sold_q += m.exogenous_summary[d, :, 0]
         sold_p += m.exogenous_summary[d, :, 1]
         self._update_trading_prices(sold_q, sold_p)
+
+    def _publish_reports(self) -> None:
+        """Financial reports of every agent, as the real world publishes them at the end of every report day (the
+        assets are not published in OneShot worlds)."""
+        m, d = self.market, self.day
+        for i in range(m.n_agents):
+            b = self.breaches[i]
+            self.reports[i][d] = FinancialReport(
+                agent_id=m.agent_ids[i],
+                step=d,
+                cash=self.balances[i],
+                assets=0,
+                breach_prob=sum(b) / len(b) if b else 0.0,
+                breach_level=0.0,
+                is_bankrupt=bool(self.is_bankrupt[i]),
+                agent_name=m.agent_ids[i],
+            )
 
     def _update_trading_prices(self, sold_q: np.ndarray, sold_p: np.ndarray) -> None:
         m = self.market
@@ -476,3 +500,12 @@ class FastSim:
         new_bs[has_trade] = bs[has_trade] * disc + sold_q[has_trade]
         new_tp[has_trade] /= new_bs[has_trade]
         self.trading_prices, self._betas_sum = new_tp, new_bs
+
+
+def _is_breach(m: FastMarket, i: int, d: int, inputs: list, outputs: list) -> bool:
+    """Whether agent `i` breached on day `d`, as the real world counts it (`OneShotUFun.is_breach` applied to the day's
+    executed quantities, exogenous contracts included, so their quantities count twice: kept for fidelity)."""
+    ex_in, ex_out = int(m.ex_qin[i, d]), int(m.ex_qout[i, d])
+    qin = sum(q for q, _ in inputs) + 2 * ex_in
+    qout = sum(q for q, _ in outputs) + 2 * ex_out
+    return qout > min(qin, int(m.n_lines[i]))

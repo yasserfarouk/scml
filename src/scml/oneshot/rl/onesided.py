@@ -50,6 +50,9 @@ __all__ = [
     "make_onesided_codec",
     "GENERAL_FEATURES",
     "PARTNER_FEATURES",
+    "MARKET_FEATURES",
+    "OTHERS_FEATURES",
+    "FINANCIAL_FEATURES",
 ]
 
 END, ACCEPT, COUNTER = 0, 1, 2
@@ -72,7 +75,23 @@ GENERAL_FEATURES = (
     "past_secured_vs_exogenous",
     "past_agreement_time",
 )
-"""Names of the general features (in order)."""
+"""Names of the general features (in order) without optional blocks."""
+
+MARKET_FEATURES = ("market_balance", "price_trend")
+"""General features added with ``market=True`` (in order)."""
+
+OTHERS_FEATURES = (
+    "others_running",
+    "others_agreed_quantity",
+    "others_offer_quantity",
+    "others_offer_price",
+    "others_best_offer",
+    "others_my_offer_quantity",
+)
+"""Per-partner features added with ``others=True``: what happens today in the agent's negotiations with its OTHER partners."""
+
+FINANCIAL_FEATURES = ("balance_trend", "breach_rate", "bankrupt")
+"""Per-partner features added with ``financial=True``: the partner's latest published financial report."""
 
 _STATS = (
     "history_weight",
@@ -86,11 +105,12 @@ _STATS = (
 )
 
 
-def _partner_feature_names(n_history: int) -> tuple[str, ...]:
+def _partner_feature_names(n_history: int, others: bool = False, financial: bool = False) -> tuple[str, ...]:
     current = ("present", "running", "agreed_today", "agreed_quantity_today", "has_offer", "offer_quantity", "offer_price")
     history = tuple(f"previous_offer_{i}_{x}" for i in range(1, n_history + 1) for x in ("quantity", "price"))
     mine = ("has_my_offer", "my_offer_quantity", "my_offer_price")
-    return current + history + mine + tuple(f"past_{s}" for s in _STATS)
+    optional = (OTHERS_FEATURES if others else ()) + (FINANCIAL_FEATURES if financial else ())
+    return current + history + mine + tuple(f"past_{s}" for s in _STATS) + optional
 
 
 PARTNER_FEATURES = _partner_feature_names(3)
@@ -286,6 +306,11 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
         n_history: The number of the partner's previous offers in today's negotiation kept per partner.
         decay: The weight of the past in the running averages over days (``0.8``: about the last five days).
         memory: Shared with the action decoder (see `make_onesided_codec`).
+        market: Add `MARKET_FEATURES` to the general block: the balance of today's exogenous supply and demand of the
+                whole market and the trend of the trading price of the agent's product.
+        others: Add `OTHERS_FEATURES` to every partner slot: today's negotiations with the agent's other partners
+                (those not in the slot), so each slot sees the alternatives to its partner.
+        financial: Add `FINANCIAL_FEATURES` to every partner slot: the partner's latest published financial report.
         extra_checks: Check every observation against the space.
 
     Remarks:
@@ -311,12 +336,28 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
           ``L``); the partner's current and ``n_history`` previous offers today (quantity over the largest quantity,
           price position in the price range); the agent's own last offer; running averages over past days
           (``past_history_weight`` is the weight of the days seen so far).
+        - Optional general features (``market``): ``market_balance`` is ``0.5 + 0.5 tanh(2 (S - D) / (S + D))`` for
+          today's exogenous supply ``S`` (raw material) and demand ``D`` (final product) of the market (``0.5`` when not
+          published; above ``0.5`` sellers compete for buyers); ``price_trend`` is ``0.5 + 0.5 tanh(4 (t - c) / c)`` for
+          the trading price ``t`` and the catalog price ``c`` of the product the agent negotiates.
+        - Optional per-partner features (``others``), over the agent's partners outside the slot: the share still
+          negotiating; ``tanh(1.5 q / L)`` of the quantity they agreed today, they offer now and the agent offers them;
+          the quantity-weighted mean price position of their offers and the best of them for the agent (the highest
+          price position when selling, one minus the lowest when buying; ``0`` without offers).
+        - Optional per-partner features (``financial``), from the partner's latest financial report (published every
+          few days; neutral values ``0.5, 0, 0`` before the first): ``0.5 + 0.5 tanh(5 (cash / first_cash - 1))``, its
+          breach rate and whether it is bankrupt.
         - Nothing is clipped in practice: values that can exceed their range are squashed smoothly.
+        - With every option off (the default) the observation is the original one (policies trained on it keep
+          working).
     """
 
     n_history: int = 3
     decay: float = 0.8
     memory: NegotiationMemory | None = None
+    market: bool = False
+    others: bool = False
+    financial: bool = False
     extra_checks: bool = False
     max_quantity: int = field(init=False, default=10)
     partner_features: tuple[str, ...] = field(init=False, default=PARTNER_FEATURES)
@@ -324,14 +365,23 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
     def __attrs_post_init__(self):
         object.__setattr__(self, "n_partners", _slots_of(self.context))
         object.__setattr__(self, "max_quantity", _max_quantity(self.context))
-        object.__setattr__(self, "partner_features", _partner_feature_names(self.n_history))
+        object.__setattr__(self, "partner_features", _partner_feature_names(self.n_history, self.others, self.financial))
         if self.memory is None:
             object.__setattr__(self, "memory", NegotiationMemory(self.n_history, self.decay))
         object.__setattr__(self, "continuous", True)
 
     @property
+    def general_features(self) -> tuple[str, ...]:
+        """Names of the general features (in order)."""
+        return GENERAL_FEATURES + (MARKET_FEATURES if self.market else ())
+
+    @property
+    def n_general(self) -> int:
+        return len(self.general_features)
+
+    @property
     def n_features(self) -> int:
-        return len(GENERAL_FEATURES) + self.n_partners * len(self.partner_features)
+        return self.n_general + self.n_partners * len(self.partner_features)
 
     def make_space(self) -> spaces.Box:
         return spaces.Box(0.0, 1.0, shape=(self.n_features,), dtype=np.float32)
@@ -387,10 +437,84 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
         memory.day_exogenous = float(exogenous)
         need = awi.needed_sales if selling else awi.needed_supplies
         general = self._general(awi, selling, partners, need, exogenous, secured, neg_time, n_lines, states)
-        blocks = [general]
-        for group in self.groups(awi):
-            blocks.append(self._partner(group, states, agreements, n_lines))
+        blocks = [general] + ([self._market(awi, selling)] if self.market else [])
+        groups = self.groups(awi)
+        live = self._live(awi, partners, states, agreements) if self.others else {}
+        for group in groups:
+            block = [self._partner(group, states, agreements, n_lines)]
+            if self.others:
+                block.append(self._others(group, live, selling, n_lines))
+            if self.financial:
+                block.append(self._financial(awi, group))
+            blocks.extend(block)
         return np.concatenate(blocks).astype(np.float32)
+
+    def _market(self, awi: OneShotAWI, selling: bool) -> np.ndarray:
+        summary = awi.exogenous_contract_summary
+        if summary:
+            supply, demand = float(summary[0][0]), float(summary[-1][0])
+            balance = 0.5 + 0.5 * float(np.tanh(2 * (supply - demand) / (supply + demand))) if supply + demand > 0 else 0.5
+        else:
+            balance = 0.5
+        product = awi.my_output_product if selling else awi.my_input_product
+        t, c = float(awi.trading_prices[product]), float(awi.catalog_prices[product])
+        trend = 0.5 + 0.5 * float(np.tanh(4 * (t - c) / c)) if c > 0 else 0.5
+        return np.asarray([balance, trend], dtype=np.float32)
+
+    def _live(self, awi: OneShotAWI, partners: list[str], states, agreements) -> dict[str, tuple]:
+        """partner -> (negotiating, agreed quantity today, its current offer (quantity, price position) or None, my offer quantity)."""
+        memory = self.memory
+        assert memory is not None
+        nmis = awi.current_nmis
+        result = {}
+        for p in partners:
+            state, offer = states.get(p), None
+            if state is not None and state.current_offer is not None and p in nmis:
+                o = state.current_offer
+                offer = (float(o[QUANTITY]), _price_position(o[UNIT_PRICE], nmis[p].outcome_space.issues))
+            mine = memory.mine.get(p)
+            result[p] = (
+                state is not None,
+                float(agreements.get(p, 0)),
+                offer,
+                float(mine[0]) if mine is not None and state is not None else 0.0,
+            )
+        return result
+
+    def _others(self, group: list[str], live: dict[str, tuple], selling: bool, n_lines: int) -> np.ndarray:
+        if not group:
+            return np.zeros(len(OTHERS_FEATURES), dtype=np.float32)
+        rest = [v for p, v in live.items() if p not in group]
+        if not rest:
+            return np.zeros(len(OTHERS_FEATURES), dtype=np.float32)
+        offers = [v[2] for v in rest if v[2] is not None]
+        offered = sum(o[0] for o in offers)
+        mean_p = sum(o[0] * o[1] for o in offers) / offered if offered > 0 else 0.0
+        best = (max(o[1] for o in offers) if selling else 1.0 - min(o[1] for o in offers)) if offers else 0.0
+        squash = lambda q: float(np.tanh(1.5 * q / n_lines))  # noqa: E731
+        return np.asarray(
+            [
+                sum(v[0] for v in rest) / len(rest),
+                squash(sum(v[1] for v in rest)),
+                squash(offered),
+                mean_p,
+                best,
+                squash(sum(v[3] for v in rest)),
+            ],
+            dtype=np.float32,
+        )
+
+    def _financial(self, awi: OneShotAWI, group: list[str]) -> np.ndarray:
+        neutral = np.asarray([0.5, 0.0, 0.0], dtype=np.float32)
+        if not group:
+            return np.zeros(len(FINANCIAL_FEATURES), dtype=np.float32)
+        reports = awi.reports_of_agent(group[0])
+        if not reports:
+            return neutral
+        steps = sorted(reports)
+        first, last = reports[steps[0]], reports[steps[-1]]
+        trend = 0.5 + 0.5 * float(np.tanh(5 * (last.cash / first.cash - 1))) if first.cash > 0 else (0.0 if last.cash <= 0 else 0.5)
+        return np.asarray([trend, float(last.breach_prob), float(last.is_bankrupt)], dtype=np.float32)
 
     def _general(self, awi, selling, partners, need, exogenous, secured, neg_time, n_lines, states) -> np.ndarray:
         c = self.context

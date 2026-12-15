@@ -187,6 +187,16 @@ class FastAWI:
     def exogenous_contract_summary(self) -> list[tuple[int, int]]:
         return self._sim.exogenous_summary
 
+    # ------------------------------------------------------------------ other agents' information
+    def reports_of_agent(self, aid: str) -> dict[int, Any] | None:
+        """The financial reports of agent `aid` published so far (step -> `FinancialReport`), None if there is none."""
+        sim = self._sim
+        try:
+            i = sim.market.agent_ids.index(aid)
+        except ValueError:
+            return None
+        return dict(sim.reports[i]) or None
+
     @property
     def current_exogenous_input_quantity(self) -> int:
         return int(self._sim.market.ex_qin[self._i, self._sim.day])
