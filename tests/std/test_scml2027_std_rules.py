@@ -13,6 +13,7 @@ from scml.std.agents import GreedyStdAgent, StdDoNothingAgent
 from scml.std.context import ANACStdContext
 from scml.std.world import (
     SCML2027_STD_GENERATE_RULES,
+    SCML2027_STD_TOURNAMENT_SIZE,
     SCML2027_STD_WORLD_RULES,
     STD_DEFAULT_PARAMS,
     SCML2024StdWorld,
@@ -49,7 +50,9 @@ def test_2027_rule_keys():
     }
     assert SCML2027_STD_WORLD_RULES["price_range_anchor"] == "catalog"
     assert 0 < SCML2027_STD_WORLD_RULES["price_range_fraction"] < 1
-    assert set(SCML2027_STD_GENERATE_RULES) == {"cap_exogenous_quantities", *PROFILE_RULES}
+    assert set(SCML2027_STD_GENERATE_RULES) == {"cap_exogenous_quantities", *PROFILE_RULES, *SCML2027_STD_TOURNAMENT_SIZE}
+    for k, v in SCML2027_STD_TOURNAMENT_SIZE.items():
+        assert SCML2027_STD_GENERATE_RULES[k] == v, k
     assert SCML2027_STD_GENERATE_RULES["cap_exogenous_quantities"] is True
     for k in PROFILE_RULES:
         assert SCML2027_STD_GENERATE_RULES[k] != _generate_default(k), k
@@ -328,3 +331,32 @@ def test_2026_std_generates_the_2024_worlds(seed):
         assert repr(a[k]) == repr(b[k]), k
     w = SCML2026StdWorld(**b)
     assert w.price_range_fraction == pytest.approx(STD_DEFAULT_PARAMS["price_range_fraction"])
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_2027_generate_without_size_arguments_gives_tournament_size_worlds(seed):
+    from collections import Counter
+
+    (min_levels, max_levels), (lo, hi) = _std_size()
+    _seed(seed)
+    world = SCML2027StdWorld(**SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5))
+    per_level = Counter(p.input_product for p in world.agent_profiles.values())
+    assert min_levels <= world.n_processes <= max_levels
+    assert len(per_level) == world.n_processes
+    assert all(lo <= n <= hi for n in per_level.values()), per_level
+
+
+def test_2027_generate_explicit_size_arguments_win():
+    from collections import Counter
+
+    (_, max_levels), (_, hi) = _std_size()
+    n_levels, n_per_level = max_levels + 1, hi + 1
+    _seed()
+    cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5, n_processes=n_levels, n_agents_per_process=n_per_level)
+    world = SCML2027StdWorld(**cfg)
+    per_level = Counter(p.input_product for p in world.agent_profiles.values())
+    assert world.n_processes == n_levels
+    assert set(per_level.values()) == {n_per_level}
+    _seed()
+    cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent] * 4, agent_processes=[0, 0, 1, 1], n_steps=5)
+    assert SCML2027StdWorld(**cfg).n_processes == 2

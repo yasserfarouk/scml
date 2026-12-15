@@ -38,7 +38,9 @@ Unreleased
   ``production_costs=(2, 3)`` (scaled by the level as before), ``profit_means=(0.45, 0.55)`` and
   ``profit_stddevs=0.02``. Year-2027 Std contexts use them too. Passing a parameter to ``generate`` still wins.
 * ``SCML2027_STD_TOURNAMENT_SIZE``: 2-4 levels of 3-5 factories (was 4-6), used by ``anac2027_std``, the year-2027
-  Std contexts (and their partner ranges), Std self-play sizes and the default Std RL codecs.
+  Std contexts (and their partner ranges), Std self-play sizes and the default Std RL codecs. It is also part of
+  ``SCML2027_STD_GENERATE_RULES``: ``SCML2027StdWorld.generate`` without ``n_processes`` / ``n_agents_per_process``
+  generates worlds of this size (it used to draw 2-3 levels of 4-8 factories).
 * Earlier years are unchanged.
 
 **Renamed: RL observation managers and action managers are now observation encoders and action decoders**
