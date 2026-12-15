@@ -268,8 +268,7 @@ straight forward:
 2. Create codecs that are compatible with the
    contexts you decided (if ones are not already available in the scml
    package).
-3. Train one model per context using the corresponding observation and
-   action decoder.
+3. Train one model per context using the corresponding codec.
 4. Test your models offline until you are satisfied of their
    performance.
 5. Design a fallback agent that can be used whenever the world

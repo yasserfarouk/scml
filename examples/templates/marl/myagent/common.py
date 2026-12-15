@@ -1,8 +1,8 @@
 """
 Settings shared by training (train.py), evaluation (evaluate.py) and the agent (myagent.py).
 
-Most of your work happens here: change the number of factories trained together, the observation and
-action decoders (what the policy sees and decides), the reward or the training algorithm.
+Most of your work happens here: change the number of factories trained together, the codec
+(observation encoder and action decoder: what the policy sees and decides), the reward or the training algorithm.
 """
 
 from __future__ import annotations
