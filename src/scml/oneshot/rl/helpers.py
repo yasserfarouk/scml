@@ -12,6 +12,8 @@ from scml.oneshot.common import QUANTITY, TIME, UNIT_PRICE, OneShotState
 from scml.oneshot.rl.common import group_partners
 
 __all__ = [
+    "index_to_price",
+    "price_to_index",
     "recover_offers",
     "read_offers",
     "encode_offers_with_time",
@@ -79,7 +81,7 @@ def encode_given_offers(
     min_oprice = state.current_output_outcome_space.issues[UNIT_PRICE].min_value
     max_oprice = state.current_output_outcome_space.issues[UNIT_PRICE].max_value
     max_oquantity = state.current_output_outcome_space.issues[QUANTITY].max_value
-    ooffers = encoder(offers, consumers, min_oprice, max_iprice)
+    ooffers = encoder(offers, consumers, min_oprice, max_oprice)
     if continuous:
         ooffers = normalizer(ooffers, min_oprice, max_oprice, 0, max_oquantity, subtract_min_price=False)
     return ioffers + ooffers
@@ -195,6 +197,34 @@ def encode_offers_no_time(
     return offer_list
 
 
+def index_to_price(index: float, n_prices: int, min_price: int, max_price: int) -> int:
+    """
+    The price of price index `index` in ``[0, n_prices - 1]`` spread linearly over ``[min_price, max_price]``.
+
+    Remarks:
+        - Index 0 is `min_price` and index ``n_prices - 1`` is `max_price`; the result is rounded and clipped
+          to the range. With exactly ``max_price - min_price + 1`` indices, index ``i`` is ``min_price + i``.
+    """
+    min_price, max_price = int(min_price), int(max_price)
+    if max_price <= min_price:
+        return min_price
+    scale = (max_price - min_price) / (n_prices - 1) if n_prices > 1 else 0
+    return min(max_price, max(min_price, int(round(min_price + float(index) * scale))))
+
+
+def price_to_index(offset: float, n_prices: int, min_price: int, max_price: int) -> float:
+    """
+    Inverts `index_to_price` for a price given as an offset above `min_price` (as `encode_offers_no_time` gives it).
+
+    Remarks:
+        - With exactly ``max_price - min_price + 1`` indices (or a single price) the offset is returned unchanged.
+    """
+    n_values = int(max_price) - int(min_price) + 1
+    if n_prices <= 1 or n_values <= 1 or n_values == n_prices:
+        return offset
+    return round(float(offset) * (n_prices - 1) / (n_values - 1))
+
+
 def decode_offers_no_time(
     encoded: np.ndarray | list[tuple[int, int]] | list[tuple[float, float]],
     n_suppliers: int,
@@ -250,15 +280,16 @@ def decode_offers_no_time(
             responses[p] = None
             return
 
-        if n_prices and not continuous and n_prices < maxprice - minprice + 1:
-            # fewer price indices than prices (e.g. the std track's wide price ranges): w[1] is an index in
-            # [0, n_prices - 1], spread over the issue's range (scaling the price itself gave prices below the range)
-            scale = (maxprice - minprice) / (n_prices - 1) if n_prices > 1 else 0
-            price = min(maxprice, max(minprice, int(round(minprice + w[1] * scale))))
+        if n_prices and not continuous and n_prices != maxprice - minprice + 1:
+            # a different number of price indices than prices: w[1] is an index in [0, n_prices - 1] spread
+            # linearly over the issue's range. With fewer indices (the std track's wide ranges), scaling the price
+            # itself gave prices below the range; with more (a price band clipped at 1, a single price) it gave
+            # non-integer prices above the range.
+            price = index_to_price(w[1], n_prices, minprice, maxprice)
         else:
+            # an offset above the minimum (as encoded; may be fractional: the mean price of a partner group). The
+            # former scaling by n_prices / (number of prices) is 1 here, and wrong for continuous actions.
             price = w[1] + minprice
-            if n_prices:
-                price *= n_prices / (maxprice - minprice + 1)
         outcome = (int(w[0] + 0.5), step, price)
         r = responses[p]
         if r is None:

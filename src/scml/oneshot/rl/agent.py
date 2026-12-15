@@ -45,7 +45,10 @@ class OneShotRLAgent(OneShotPolicy):
           ``make_single_price_context(ANACOneShotContext)``), and `observation_encoders` may also be
           omitted (one `PriceFreeObservationEncoder` per model). A default action decoder paired with a
           given price-aware observation encoder stays a `FlexibleActionDecoder`.
-        - With a `PriceFreeObservationEncoder`, the model is called once per negotiation round: the
+        - In a price-band world (world parameter ``price_band = b > 0``) the defaults are the price-aware
+          codec of `default_price_band_codec` (``n_prices = 2b + 1``). The price-free codec is never used
+          outside single-price worlds: their model is skipped (see `context_switch`).
+        - With a `PriceFreeObservationEncoder` (or any encoder in a price-band world), the model is called once per negotiation round: the
           first-proposals call that negmas makes when the agent responds first (its partners already
           offered) is skipped, because negmas replaces its result by the responses to those offers.
           The observation history then holds one entry per round, as in training.
@@ -105,6 +108,8 @@ class OneShotRLAgent(OneShotPolicy):
             shuffle(aolist)
         self._valid_index = -1
         for a, o, i in aolist:
+            if not self._handles_prices(a, o):
+                continue
             # only this agent's position is checked: the other agents can be of any type (e.g. other competitors' agents)
             if a.context.is_valid_awi(self.awi, raise_on_failure=False) and o.context.is_valid_awi(self.awi, raise_on_failure=False):
                 self._valid_index = i
@@ -124,16 +129,48 @@ class OneShotRLAgent(OneShotPolicy):
                 reset()
         self.context_switch()
 
-    def _set_single_price_defaults(self):
-        """Uses the price-free default codec in single-price worlds (see the class remarks)."""
-        if not (self._default_action_decoders or self._default_obs_encoders):
-            return
-        from scml.oneshot.rl.price_free import PriceFreeObservationEncoder, default_single_price_codec
+    def _handles_prices(self, action_decoder: ActionDecoder, obs_encoder: ObservationEncoder) -> bool:
+        """
+        Whether the codec can encode this world's prices.
+
+        Remarks:
+            - The price-free codec (`PriceFreeObservationEncoder`/`PriceFreeActionDecoder`) only work in single-price
+              worlds; in any other world (e.g. a price-band world) their model is skipped (the agent falls back
+              instead of raising in every negotiation). Contexts do not check prices, so this is checked here.
+        """
+        from scml.oneshot.rl.price_free import PriceFreeActionDecoder, PriceFreeObservationEncoder
         from scml.oneshot.rl.single_price import is_single_price_world
 
-        if not is_single_price_world(self.awi._world):  # type: ignore[attr-defined]
+        if not isinstance(obs_encoder, PriceFreeObservationEncoder) and not isinstance(action_decoder, PriceFreeActionDecoder):
+            return True
+        return is_single_price_world(self.awi._world)  # type: ignore[attr-defined]
+
+    def _set_single_price_defaults(self):
+        """Uses price-free default codec in single-price worlds and the band codec in price-band worlds (see the class remarks)."""
+        if not (self._default_action_decoders or self._default_obs_encoders):
             return
+        from scml.oneshot.rl.price_free import (
+            PriceFreeObservationEncoder,
+            default_price_band_codec,
+            default_single_price_codec,
+        )
+        from scml.oneshot.rl.single_price import is_price_band_world, is_single_price_world, world_price_band
+
+        world = self.awi._world  # type: ignore[attr-defined]
         n = len(self._models)
+        if is_price_band_world(world):
+            band_obs, band_action = default_price_band_codec(world_price_band(world))
+            if self._default_obs_encoders:
+                self._obs_encoders = [band_obs() for _ in range(n)]
+            if self._default_action_decoders:
+                # sized like the paired observation encoder's context (a given encoder keeps its own context)
+                self._action_decoders = [
+                    band_action() if self._default_obs_encoders else FlexibleActionDecoder(o.context, n_prices=getattr(o, "n_prices", 2))
+                    for o in self._obs_encoders
+                ]
+            return
+        if not is_single_price_world(world):
+            return
         default_obs, default_action = default_single_price_codec()
         if self._default_obs_encoders:
             self._obs_encoders = [default_obs() for _ in range(n)]
@@ -175,8 +212,13 @@ class OneShotRLAgent(OneShotPolicy):
         if self.has_no_valid_model():
             return False
         from scml.oneshot.rl.price_free import PriceFreeObservationEncoder
+        from scml.oneshot.rl.single_price import is_price_band_world
 
-        if not isinstance(self._obs_encoders[self._valid_index], PriceFreeObservationEncoder):
+        # the price-free codec (single price) and any codec in a price-band world: the worlds the fast simulator
+        # trains in, which asks for one decision per round
+        if not isinstance(self._obs_encoders[self._valid_index], PriceFreeObservationEncoder) and not is_price_band_world(
+            self.awi._world  # type: ignore[attr-defined]
+        ):
             return False
         # partners' offers exist only if negmas asks for first proposals while the agent responds
         return any(offer is not None for offer in self.awi.current_offers.values())

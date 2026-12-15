@@ -17,10 +17,12 @@ from negmas.outcomes import Outcome
 
 from scml.common import deprecated_names as _deprecated_names
 from scml.oneshot.awi import OneShotAWI
+from scml.oneshot.common import UNIT_PRICE
 from scml.oneshot.context import BaseContext
 from scml.oneshot.rl.helpers import (
     clip,
     discretize_and_clip,
+    price_to_index,
     read_offers,
     recover_offers,
 )
@@ -193,6 +195,8 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
             self.continuous,
         )
 
+        if not self.continuous:
+            offers = self._price_indices(awi, offers)  # type: ignore[arg-type]
         current_offers = np.asarray(offers).flatten().tolist()
 
         if self.extra_checks:
@@ -252,6 +256,25 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
                 )  # type: ignore
 
         return v
+
+    def _price_indices(self, awi: OneShotAWI, offers: list[tuple[int, int]]) -> list[tuple[float, float]]:
+        """
+        Maps the price offsets of the encoded offers to price indices in ``[0, n_prices - 1]``.
+
+        Remarks:
+            - The inverse of the action decoders' decoding (`index_to_price`): with as many indices as prices the
+              offsets are unchanged; otherwise they are spread linearly over the indices instead of saturating at
+              ``n_prices - 1`` (e.g. the std track's wide ranges, or a price band clipped at 1).
+        """
+        ranges = []
+        for os_ in (awi.current_input_outcome_space, awi.current_output_outcome_space):
+            issue = os_.issues[UNIT_PRICE] if os_ is not None else None
+            ranges.append((int(issue.min_value), int(issue.max_value)) if issue is not None else (0, 0))
+        result = []
+        for i, (q, offset) in enumerate(offers):
+            lo, hi = ranges[0] if i < self.n_suppliers else ranges[1]
+            result.append((q, price_to_index(offset, self.n_prices, lo, hi)))
+        return result
 
     def extra_obs(self, awi: OneShotAWI) -> list[tuple[float, int] | float]:
         """

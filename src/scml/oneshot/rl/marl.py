@@ -172,7 +172,7 @@ def make_marl_env(
                context is read from its world type; std worlds use `StdMAEnv` and the std flexible codec.
         fast: Use the fast simulator (`scml.oneshot.rl.fastsim.FastOneShotMAEnv`, ~25x more simulated days per
               second, and the policy is queried exactly when a deployed `OneShotRLAgent` is). It supports
-              single-price (2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it
+              single-price (2027) and price-band OneShot contexts with built-in partners. ``"auto"`` uses it when it
               supports the context, and `OneShotMAEnv` otherwise. ``True`` raises `ValueError` if it cannot.
               ``"fast"``/``"standard"`` are aliases of ``True``/``False``. See `scml.oneshot.rl.make_rl_env` for
               the single-agent counterpart.

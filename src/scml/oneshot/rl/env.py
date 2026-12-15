@@ -279,7 +279,13 @@ class OneShotEnv(gym.Env):
             self._driver = WorldDriver(self._world, [agent.id])
             request = self._driver.next_request()
             if agent.has_no_valid_model():  # type: ignore[attr-defined]
+                handles_prices = agent._handles_prices(self._action_decoder, self._obs_encoder)  # type: ignore[attr-defined]
                 self.close()
+                if not handles_prices:
+                    raise ValueError(
+                        "The price-free codec needs a single-price world but the context generates worlds with more than one "
+                        "price per negotiation (e.g. 2024 rules or a price band): use make_observation_encoder/make_action_decoder"
+                    )
                 raise RuntimeError(f"The environment's codec does not accept a world its context generated ({self._world.name})")
             if request is not None:
                 break
@@ -472,15 +478,15 @@ def fast_simulator_unsupported(context: BaseContext) -> str | None:
     Why the fast simulator (`scml.oneshot.rl.fastsim`) cannot simulate the worlds of `context` (`None` if it can).
 
     Remarks:
-        The fast simulator supports single-price (SCML 2027) OneShot contexts whose non-controlled agents
+        The fast simulator supports single-price (SCML 2027) or price-band OneShot contexts whose non-controlled agents
         (``non_competitors``) all have a fast port (`scml.oneshot.rl.fastsim.FAST_PARTNERS`).
     """
-    from scml.oneshot.rl.single_price import is_single_price_context
+    from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context
 
     if is_std_context(context):
         return "the fast simulator does not support standard-track (std) worlds"
-    if not is_single_price_context(context):
-        return "the fast simulator supports single-price (2027) OneShot contexts only"
+    if not (is_single_price_context(context) or is_price_band_context(context)):
+        return "the fast simulator supports single-price (2027) or price-band OneShot contexts only"
     partners = getattr(context, "non_competitors", None)
     if partners:
         from negmas.helpers import get_class
@@ -535,7 +541,7 @@ def make_rl_env(
         context: The context generating the worlds, with ONE placeholder (the controlled factory). If `None`,
                  ``make_marl_context(1, year, track=track, **context_params)``: competition-like worlds.
         fast: The simulator. ``True`` (or ``"fast"``): `scml.oneshot.rl.fastsim.FastOneShotEnv` (single-price
-              2027 OneShot worlds with built-in partners; many times faster); raises `ValueError` for other
+              or price-band 2027 OneShot worlds with built-in partners; many times faster); raises `ValueError` for other
               contexts. ``False`` (or ``"standard"``): `OneShotEnv` (`StdEnv` for std contexts), which runs
               real worlds of any year. ``"auto"``: the fast simulator whenever it supports the context.
         observation_encoder: Any observation encoder, or a callable creating one from the context. Default: that

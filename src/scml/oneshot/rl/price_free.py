@@ -12,7 +12,9 @@ encode offers and actions as quantities only:
   offer of that quantity at the single price (accepting the partner's offer if it is the same).
 
 Use `make_observation_encoder` / `make_action_decoder` to get this codec for single-price
-contexts and the original price-aware codec for every other context (earlier years).
+contexts and the original price-aware codec for every other context (earlier years). For a price-band
+context (``world_params["price_band"] = b > 0``) they are the price-aware codec with
+one price index per price of the band (``n_prices = 2b + 1``) unless ``n_prices`` is given.
 """
 
 from __future__ import annotations
@@ -39,7 +41,14 @@ from scml.oneshot.rl.common import group_partners
 from scml.oneshot.rl.helpers import clip, discretize_and_clip
 from scml.oneshot.rl.observation import FlexibleObservationEncoder
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
-from scml.oneshot.rl.single_price import is_single_price_context, make_single_price_context
+from scml.oneshot.rl.single_price import (
+    context_price_band,
+    is_price_band_context,
+    is_single_price_context,
+    make_price_band_context,
+    make_single_price_context,
+    price_band_n_prices,
+)
 
 __all__ = [
     "PriceFreeObservationEncoder",
@@ -48,6 +57,7 @@ __all__ = [
     "make_action_decoder",
     "single_prices",
     "default_single_price_codec",
+    "default_price_band_codec",
 ]
 
 
@@ -276,18 +286,35 @@ class PriceFreeActionDecoder(FlexibleActionDecoder):
         return np.asarray(encoded, dtype=np.float32 if self.continuous else np.int64)
 
 
+def _price_aware_kwargs(context: BaseContext, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """`kwargs` with ``n_prices`` set to one index per price of the band in a price-band context (if not given)."""
+    if is_price_band_context(context) and "n_prices" not in kwargs:
+        return kwargs | {"n_prices": price_band_n_prices(context_price_band(context))}
+    return kwargs
+
+
 def make_observation_encoder(context: BaseContext, **kwargs: Any) -> FlexibleObservationEncoder:
-    """The observation encoder for the context: price-free in single-price worlds, `FlexibleObservationEncoder` otherwise."""
+    """
+    The observation encoder for the context: price-free in single-price worlds, `FlexibleObservationEncoder` otherwise.
+
+    Remarks:
+        - In a price-band context, ``n_prices`` defaults to ``2b + 1`` (every price of the band is observable).
+    """
     if is_single_price_context(context):
         return PriceFreeObservationEncoder(context=context, **kwargs)
-    return FlexibleObservationEncoder(context=context, **kwargs)
+    return FlexibleObservationEncoder(context=context, **_price_aware_kwargs(context, kwargs))
 
 
 def make_action_decoder(context: BaseContext, **kwargs: Any) -> FlexibleActionDecoder:
-    """The action decoder for the context: price-free in single-price worlds, `FlexibleActionDecoder` otherwise."""
+    """
+    The action decoder for the context: price-free in single-price worlds, `FlexibleActionDecoder` otherwise.
+
+    Remarks:
+        - In a price-band context, ``n_prices`` defaults to ``2b + 1`` (every price of the band can be offered).
+    """
     if is_single_price_context(context):
         return PriceFreeActionDecoder(context=context, **kwargs)
-    return FlexibleActionDecoder(context=context, **kwargs)
+    return FlexibleActionDecoder(context=context, **_price_aware_kwargs(context, kwargs))
 
 
 def default_single_price_codec() -> tuple[Callable[[], PriceFreeObservationEncoder], Callable[[], PriceFreeActionDecoder]]:
@@ -316,6 +343,33 @@ def default_single_price_codec() -> tuple[Callable[[], PriceFreeObservationEncod
     return (
         lambda: PriceFreeObservationEncoder(context=context),
         lambda: PriceFreeActionDecoder(context=context),
+    )
+
+
+def default_price_band_codec(
+    price_band: int = 1,
+) -> tuple[Callable[[], FlexibleObservationEncoder], Callable[[], FlexibleActionDecoder]]:
+    """
+    Factories for the default observation encoder and action decoder of price-band worlds.
+
+    Args:
+        price_band: The band ``b`` (prices ``max(1, v - b) .. v + b``).
+
+    Remarks:
+        - This is the codec a deployed `OneShotRLAgent` uses when it is not given any, in a world with
+          ``price_band = b``: ``make_observation_encoder(ctx)`` / ``make_action_decoder(ctx)`` for
+          ``ctx = make_price_band_context(ANACOneShotContext, price_band=b)`` (price-aware, ``n_prices = 2b + 1``).
+          Train with those to deploy without passing a codec.
+        - As for `default_single_price_codec`, their context accepts worlds with agents of any `OneShotAgent`
+          type and of any length.
+    """
+    base = ANACOneShotContext()
+    context = make_price_band_context(
+        ANACOneShotContext, price_band=price_band, non_competitors=tuple(base.non_competitors) + (OneShotAgent,), n_steps=(1, 100_000)
+    )
+    return (
+        lambda: make_observation_encoder(context),  # type: ignore[return-value]
+        lambda: make_action_decoder(context),  # type: ignore[return-value]
     )
 
 

@@ -85,7 +85,7 @@ from scml.oneshot.rl.common import group_partners
 from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder
 from scml.oneshot.rl.price_free import PriceFreeActionDecoder, PriceFreeObservationEncoder
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
-from scml.oneshot.rl.single_price import make_single_price_context
+from scml.oneshot.rl.single_price import make_price_band_context, make_single_price_context, price_band_n_prices
 
 __all__ = [
     "SituationFeatures",
@@ -675,17 +675,23 @@ def accept_any_agent_type(context: BaseContext) -> BaseContext:
     return result
 
 
-def situation_training_context(year: int = 2027, single_price: bool | None = None, **kwargs: Any) -> BaseContext:
+def situation_training_context(year: int = 2027, single_price: bool | None = None, price_band: int = 0, **kwargs: Any) -> BaseContext:
     """
     The broad context (every ANAC world of the year) used to train one situation-aware policy.
 
     Args:
         year: The competition year.
         single_price: Single price per negotiation (default: ``year >= 2027``).
+        price_band: The price band ``b`` (``> 0``: prices ``max(1, v - b) .. v + b`` around the single
+                    price; needs a single-price year).
         **kwargs: Passed to `ANACOneShotContext`.
     """
     if single_price is None:
         single_price = year >= 2027
+    if price_band:
+        if not single_price:
+            raise ValueError("A price band needs the single-price rule (year >= 2027)")
+        return make_price_band_context(ANACOneShotContext, price_band=price_band, year=year, **kwargs)
     if single_price:
         return make_single_price_context(ANACOneShotContext, year=year, **kwargs)
     return ANACOneShotContext(year=year, **kwargs)
@@ -698,6 +704,7 @@ def make_situation_codec(
     include_slots: bool = True,
     deployment: bool = True,
     context: BaseContext | None = None,
+    price_band: int = 0,
     **kwargs: Any,
 ) -> tuple[FlexibleObservationEncoder, FlexibleActionDecoder]:
     """
@@ -711,6 +718,8 @@ def make_situation_codec(
         deployment: Give the codec an `AnyOneShotWorldContext`, which accepts every OneShot world with at most
                     8 factories per level and agents of any type, so that a `OneShotRLAgent` never falls back.
                     Otherwise their context is `situation_training_context`. The spaces are the same either way.
+        price_band: The price band ``b > 0``: price-aware codec with ``n_prices = 2b + 1`` (unless
+                    ``n_prices`` is in `kwargs`) on a context with ``world_params["price_band"] = b``.
         **kwargs: Passed to the observation encoder.
 
     Returns:
@@ -720,6 +729,20 @@ def make_situation_codec(
     """
     if single_price is None:
         single_price = year >= 2027
+    if price_band:
+        if not single_price:
+            raise ValueError("A price band needs the single-price rule (year >= 2027)")
+        if context is None and deployment:
+            context = make_price_band_context(AnyOneShotWorldContext, price_band=price_band, year=year)
+        elif context is None:
+            context = situation_training_context(year, single_price, price_band=price_band)
+        n_prices = kwargs.pop("n_prices", price_band_n_prices(price_band))
+        return (
+            SituationObservationEncoder(
+                context=context, include_context_id=include_context_id, include_slots=include_slots, n_prices=n_prices, **kwargs
+            ),
+            FlexibleActionDecoder(context=context, n_prices=n_prices),
+        )
     if context is None and deployment:
         context = make_single_price_context(AnyOneShotWorldContext, year=year) if single_price else AnyOneShotWorldContext(year=year)
     elif context is None:
