@@ -215,3 +215,29 @@ def test_partner_set_policy_trains_exports_and_matches_ppo(tmp_path):
         obs, _, terminated, truncated, _ = env.step(action)
         if terminated or truncated:
             obs, _ = env.reset()
+
+
+def _invalid_offers(env, fast: bool) -> int:
+    if fast:
+        return sum(len(_) for _ in env.unwrapped._sim.invalid_offers)
+    return sum(len(_) for _ in env.unwrapped._world.invalid_offers.values())
+
+
+@pytest.mark.parametrize("context_type", ROLES)
+@pytest.mark.parametrize("fast", [False, True], ids=["standard", "fast"])
+def test_onesided_actions_never_make_invalid_offers(context_type, fast):
+    """The lowest quantity index (with a non-zero price index) and random actions give only valid offers: the decoder
+    never offers a quantity below the negotiation's minimum."""
+    ctx = _ctx(context_type, n_steps=5)
+    enc, dec = make_onesided_codec(ctx)
+    env = make_rl_env(context=ctx, fast=fast, observation_encoder=enc, action_decoder=dec)
+    lowest = np.zeros(env.action_space.shape, dtype=env.action_space.dtype)
+    lowest[0::3] = 2  # counter-offer
+    lowest[2::3] = 1  # quantity index 0 and a non-zero price index
+    for seed, sample in ((1, False), (2, True)):
+        env.reset(seed=seed)
+        done = False
+        while not done:
+            _, _, terminated, truncated, _ = env.step(env.action_space.sample() if sample else lowest)
+            done = terminated or truncated
+        assert _invalid_offers(env, fast) == 0
