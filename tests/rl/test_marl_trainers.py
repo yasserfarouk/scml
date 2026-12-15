@@ -294,9 +294,14 @@ def test_make_marl_env_controls_all_factories():
     parallel_api_test(as_pettingzoo(make_marl_env(context)), num_cycles=100)
 
 
-def _competition_world(rl_params, n_steps=10):
+def _competition_world(rl_params, n_steps=10, seed=0):
+    import random
+
     from scml.oneshot.world import SCML2027OneShotWorld
 
+    # seeded: for a few seeds the generator places no agent of the second type
+    random.seed(seed)
+    np.random.seed(seed)
     config = SCML2027OneShotWorld.generate(
         agent_types=[GreedyOneShotAgent, OneShotRLAgent],
         agent_params=[{}, {"controller_params": rl_params}],

@@ -219,21 +219,25 @@ def test_marl_env_accepts_situation_managers():
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
-def test_fast_and_real_world_observations_are_identical(context_type, seed, monkeypatch):
+@pytest.mark.parametrize("price_band", [0, 1])
+def test_fast_and_real_world_observations_are_identical(context_type, seed, price_band, monkeypatch):
     """Replays a real world in the fast simulator: every situation-aware observation is identical."""
 
-    def codec():
-        o, a = make_situation_codec(2027, price_band=0)
+    def codec(*args, **kwargs):
+        o, a = make_situation_codec(2027, price_band=price_band)
         return (lambda: o), (lambda: a)
 
     import scml.oneshot.rl.price_free as price_free
 
-    monkeypatch.setattr(price_free, "default_single_price_codec", codec)
-    monkeypatch.setattr(fs, "default_single_price_codec", codec)
-    world, agent, log, mechanisms = fs._record(context_type, seed, 15, monkeypatch)
-    monkeypatch.setattr(fs, "default_single_price_codec", codec)
-    assert isinstance(agent._obs_encoders[0], PriceFreeSituationObservationEncoder)
-    fs._replay(world, agent, log, mechanisms)
+    name = "default_price_band_codec" if price_band else "default_single_price_codec"
+    monkeypatch.setattr(price_free, name, codec)
+    monkeypatch.setattr(fs, name, codec)
+    world, agent, log, mechanisms = fs._record(context_type, seed, 15, monkeypatch, price_band=price_band)
+    monkeypatch.setattr(fs, name, codec)
+    expected = PriceFreeSituationObservationEncoder if not price_band else SituationObservationEncoder
+    assert isinstance(agent._obs_encoders[0], expected)
+    assert isinstance(agent._obs_encoders[0], PriceFreeObservationEncoder) == (not price_band)
+    fs._replay(world, agent, log, mechanisms, price_band=price_band)
 
 
 def test_module_docstring_example():

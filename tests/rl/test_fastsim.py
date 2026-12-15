@@ -678,8 +678,13 @@ def _record_many(n_agents: int, seed: int, monkeypatch, context=None):
 
 @pytest.mark.parametrize("n_agents", [2, 3])
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_replay_parity_several_controlled_agents(n_agents, seed, monkeypatch):
-    world, agents, mechanisms = _record_many(n_agents, seed, monkeypatch)
+@pytest.mark.parametrize("year_rules", [False, True])
+def test_replay_parity_several_controlled_agents(n_agents, seed, year_rules, monkeypatch):
+    from scml.oneshot.agents import Placeholder
+
+    # year_rules: the 2027 worlds themselves (price band); otherwise their single-price variant
+    context = ANACOneShotContext(year=2027, n_steps=20, placeholder_types=(Placeholder,) * n_agents) if year_rules else None
+    world, agents, mechanisms = _record_many(n_agents, seed, monkeypatch, context=context)
     _check_replay_parity(world, agents, mechanisms)
 
 
@@ -923,7 +928,8 @@ def test_from_context_matches_the_world(context_type, price_band, quantity_multi
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("penalize", [True, False])
-def test_replay_parity_with_bankruptcies(context_type, penalize, monkeypatch):
+@pytest.mark.parametrize("price_band", [0, 1])
+def test_replay_parity_with_bankruptcies(context_type, penalize, price_band, monkeypatch):
     """Worlds with low balances: most agents go bankrupt and the replay stays exact.
 
     The only possible difference is the profit of an agent that cannot pay for all its inputs on a day when several
@@ -949,7 +955,7 @@ def test_replay_parity_with_bankruptcies(context_type, penalize, monkeypatch):
         return context
 
     monkeypatch.setattr(f"{__name__}._context", low_balances)
-    world, agent, log, mechanisms = _record(context_type, 1, 10, monkeypatch)
+    world, agent, log, mechanisms = _record(context_type, 1, 10, monkeypatch, price_band=price_band)
     monkeypatch.setattr(f"{__name__}._context", make)
     assert sum(bool(v) for v in world.is_bankrupt.values()) > 2
     calls: list = []
@@ -960,7 +966,7 @@ def test_replay_parity_with_bankruptcies(context_type, penalize, monkeypatch):
         return original(*args)
 
     monkeypatch.setattr(engine, "day_utility", recording)
-    sim, market = _replay(world, agent, log, mechanisms)
+    sim, market = _replay(world, agent, log, mechanisms, price_band=price_band)
     assert np.allclose(sim.trading_prices, world.trading_prices)
     k = 0
     for d in range(market.n_steps):
