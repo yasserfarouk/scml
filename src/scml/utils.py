@@ -23,7 +23,7 @@ from scml.oneshot.agents import (  # noqa: F401 (kept importable from scml.utils
     SingleAgreementAspirationAgent,
     SyncRandomOneShotAgent,
 )
-from scml.oneshot.context import DefaultAgentsOneShot
+from scml.oneshot.context import DefaultAgentsOneShot, year_world_size
 from scml.oneshot.sysagents import _StdSystemAgent as OneShotSysAgent
 from scml.oneshot.world import (
     OneShotWorld,
@@ -279,6 +279,30 @@ def _intin(rng: tuple[int, int] | int) -> int:
     return randint(rng[0], rng[1])
 
 
+def _year_size(world_type, min_factories_per_level: int | None, max_factories_per_level: int | None):
+    """(levels, min factories per level, max factories per level) of the year's tournament worlds (see
+    `scml.oneshot.context.year_world_size`); explicit values win. Levels is an int if fixed, else a (min, max) range."""
+    size = year_world_size(world_type)
+    assert size is not None, f"{world_type.__name__} defines no tournament world size"
+    levels = size["n_processes"]
+    lo, hi = size["n_agents_per_process"]
+    mn = lo if min_factories_per_level is None else int(min_factories_per_level)
+    mx = max(hi, mn) if max_factories_per_level is None else int(max_factories_per_level)
+    if mx < mn:
+        raise ValueError(f"max_factories_per_level ({mx}) is less than min_factories_per_level ({mn})")
+    return (levels[0] if levels[0] == levels[1] else levels), mn, mx
+
+
+def _check_competitors_fit(n_competitors_per_world: int, n_levels: int | tuple[int, int], max_factories_per_level: int) -> None:
+    """Raises a `ValueError` if `n_competitors_per_world` competitors (one factory each) cannot fit in the smallest world."""
+    fewest_levels = min(n_levels) if isinstance(n_levels, tuple) else n_levels
+    if n_competitors_per_world > fewest_levels * max_factories_per_level:
+        raise ValueError(
+            f"{n_competitors_per_world} competitors per world do not fit in {fewest_levels} levels of at most "
+            f"{max_factories_per_level} factories: pass fewer n_competitors_per_world"
+        )
+
+
 def anac_config_generator(
     year: int,
     n_competitors: int,
@@ -294,7 +318,7 @@ def anac_config_generator(
         4,
     ),  # minimum is strictly guarantee but maximum is only guaranteed if select_n_levels_first
     min_factories_per_level: int = 2,  # strictly guaranteed
-    max_factories_per_level: int = 6,  # not strictly guaranteed except if select_n_levels_first is False
+    max_factories_per_level: int = 6,  # not strictly guaranteed except if select_n_levels_first is False or it equals the minimum
     n_lines: int = 10,
     select_n_levels_first=True,
     oneshot_world: bool = False,
@@ -318,7 +342,18 @@ def anac_config_generator(
 
     n_steps = _intin(n_steps)
 
-    if select_n_levels_first:
+    if min_factories_per_level == max_factories_per_level:
+        # exactly min_factories_per_level factories at every level: competitors first, built-in agents fill the rest
+        np = randint(*n_processes)
+        n_agents = n_agents_per_competitor * n_competitors
+        if n_agents > np * max_factories_per_level:
+            raise ValueError(
+                f"Cannot place {n_agents} competitor agents in a world with {np} levels of exactly {max_factories_per_level} factories"
+            )
+        n_a_list = integer_cut(n_agents, np, 0, max_factories_per_level)
+        n_defaults = [max_factories_per_level - _ for _ in n_a_list]
+        n_f_list = [max_factories_per_level] * np
+    elif select_n_levels_first:
         np = randint(*n_processes)
         n_agents = n_agents_per_competitor * n_competitors
         n_default_managers = max(0, np * min_factories_per_level)
@@ -3934,7 +3969,8 @@ def anac2027_oneshot(
     n_configs: int = 20,
     max_worlds_per_config: int | None = None,
     n_runs_per_world: int = 1,
-    min_factories_per_level: int = 4,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     tournament_path: str | Path | Path | None = None,
     total_timeout: int | None = None,
     parallelism="parallel",
@@ -3974,7 +4010,12 @@ def anac2027_oneshot(
                              of competitors within each config will be tried (all permutations).
         n_runs_per_world: Number of runs per world. All of these world runs will have identical competitor assignment
                           and identical world configuration.
-        min_factories_per_level: Minimum number of factories for each production level
+        min_factories_per_level: Minimum number of factories for each production level. ``None``: the year's
+                                 (`scml.oneshot.context.year_world_size` of `SCML2027OneShotWorld`, i.e.
+                                 ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL``).
+        max_factories_per_level: Maximum number of factories for each production level. ``None``: the year's (equal
+                                 to the minimum: every level has exactly that many factories, competitors first and
+                                 built-in agents for the rest).
         total_timeout: Total timeout for the complete process
         tournament_path: Path at which to store all results. A scores.csv file will keep the scores and logs folder will
                          keep detailed logs
@@ -3997,7 +4038,9 @@ def anac2027_oneshot(
         configs_only: If true, a config file for each
         compact: If true, compact logs will be created and effort will be made to reduce the memory footprint
         n_competitors_per_world: Number of competitors in every simulation. If not given it will be a random number
-                                 between 2 and min(2, n), where n is the number of competitors
+                                 between 2 and min(4, n), where n is the number of competitors. It cannot exceed the
+                                 number of factories of a world (2 levels x `max_factories_per_level`): a
+                                 `ValueError` is raised otherwise.
         forced_logs_fraction: Fraction of simulations for which logs are always saved (including negotiations)
         kwargs: Arguments to pass to the `world_generator` function
 
@@ -4016,15 +4059,19 @@ def anac2027_oneshot(
     # for t, p in zip(competitors, competitor_params):
     #     p["controller_type"] = get_full_type_name(t)
     # competitors = ["scml.oneshot.world.DefaultOneShotAdapter"] * len(competitors)
+    n_levels, min_factories_per_level, max_factories_per_level = _year_size(
+        SCML2027OneShotWorld, min_factories_per_level, max_factories_per_level
+    )
     if n_competitors_per_world is None:
         n_competitors_per_world = kwargs.get("n_competitors_per_world", randint(2, min(4, len(competitors))))
     kwargs.pop("n_competitors_per_world", None)
+    _check_competitors_fit(n_competitors_per_world, n_levels, max_factories_per_level)
     if non_competitors is None:
         non_competitors = default_non_competitors(2027, oneshot=True)
         non_competitor_params = [{} for _ in non_competitors]
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["oneshot_world"] = True
-    kwargs["n_processes"] = 2
+    kwargs["n_processes"] = n_levels
     if context:
         kwargs["context"] = context
     return tournament(
@@ -4052,6 +4099,7 @@ def anac2027_oneshot(
         config_assigner=anac_assigner_oneshot,
         score_calculator=balance_calculator_oneshot,
         min_factories_per_level=min_factories_per_level,
+        max_factories_per_level=max_factories_per_level,
         compact=compact,
         metric=truncated_mean,
         n_competitors_per_world=n_competitors_per_world,
@@ -4073,7 +4121,8 @@ def anac2027_std(
     n_configs: int = 20,
     max_worlds_per_config: int | None = None,
     n_runs_per_world: int = 1,
-    min_factories_per_level: int = 4,
+    min_factories_per_level: int | None = None,
+    max_factories_per_level: int | None = None,
     tournament_path: str | Path | Path | None = None,
     total_timeout: int | None = None,
     parallelism="parallel",
@@ -4114,7 +4163,10 @@ def anac2027_std(
                              of competitors within each config will be tried (all permutations).
         n_runs_per_world: Number of runs per world. All of these world runs will have identical competitor assignment
                           and identical world configuration.
-        min_factories_per_level: Minimum number of factories for each production level
+        min_factories_per_level: Minimum number of factories for each production level. ``None``: the year's
+                                 (`scml.oneshot.context.year_world_size` of `SCML2027StdWorld`, i.e.
+                                 `SCML2027_STD_TOURNAMENT_SIZE`).
+        max_factories_per_level: Maximum number of factories for each production level. ``None``: the year's.
         total_timeout: Total timeout for the complete process
         tournament_path: Path at which to store all results. A scores.csv file will keep the scores and logs folder will
                          keep detailed logs
@@ -4162,6 +4214,10 @@ def anac2027_std(
     if non_competitors is None:
         non_competitors = default_non_competitors(2027, oneshot=False)
         non_competitor_params = [{} for _ in non_competitors]
+    n_levels, min_factories_per_level, max_factories_per_level = _year_size(
+        SCML2027StdWorld, min_factories_per_level, max_factories_per_level
+    )
+    kwargs.setdefault("n_processes", n_levels)
     kwargs["round_robin"] = kwargs.get("round_robin", ROUND_ROBIN)
     kwargs["std_world"] = True
     if context:
@@ -4192,6 +4248,7 @@ def anac2027_std(
         config_assigner=anac_assigner_std,
         score_calculator=balance_calculator_std,
         min_factories_per_level=min_factories_per_level,
+        max_factories_per_level=max_factories_per_level,
         compact=compact,
         metric=truncated_mean,
         n_competitors_per_world=n_competitors_per_world,
