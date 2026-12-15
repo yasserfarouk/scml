@@ -10,13 +10,13 @@ Unreleased
   negotiation still running after each round ends without agreement. No year's world rules set it. The AWI exposes
   the value to agents.
 
-**SCML 2027 OneShot rules (provisional, may still change): price band and profit means**
+**SCML 2027 OneShot rules: price band and profit means**
 
-* ``SCML2027_ONESHOT_WORLD_RULES`` currently sets ``price_band = 1``: the unit prices of every negotiation are the integers
+* ``SCML2027_ONESHOT_WORLD_RULES`` sets ``price_band = 1``: the unit prices of every negotiation are the integers
   ``max(1, v - 1) .. v + 1`` around ``v``, the trading price of the product, rounded (the band overrides
   ``single_price``). The delivery day stays fixed.
 * ``SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS`` (the profit means of two-level ``SCML2027OneShotWorld.generate`` worlds
-  and of year-2027 OneShot contexts) is currently ``[0.25, 0.25]``.
+  and of year-2027 OneShot contexts) is ``[0.25, 0.25]``.
 * Earlier years and Std 2027 are unchanged.
 * RL defaults follow the world rules of the context instead of assuming a single price in 2027: ``make_marl_context``,
   ``make_rl_env``, ``make_marl_env``, ``make_selfplay_env`` / ``selfplay_codec``, ``rl_agent_params``,

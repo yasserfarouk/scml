@@ -16,7 +16,7 @@ So the template:
 3. **evaluates** it as the competition does: one factory in normal 2027 worlds, against built-in agents,
    against past winners, and by its exploitability (how much a best response trained against it gains).
 
-In 2027 OneShot (current rules, which may still change), the delivery day is always the current day and the unit
+In 2027 OneShot, the delivery day is always the current day and the unit
 price is one of the integers `max(1, v - 1) .. v + 1` around `v`, the product's trading price rounded when the negotiation is created
 (`price_band = 1` in `SCML2027_ONESHOT_WORLD_RULES`). So the policy decides a quantity and one of these prices
 (the price-aware codec that `make_observation_encoder` / `make_action_decoder` of `scml.oneshot.rl.price_free`
