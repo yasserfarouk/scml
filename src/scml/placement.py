@@ -355,8 +355,10 @@ class AllFactoriesContext(BaseContext):
         types: tuple[type[OneShotAgent], ...] | None = None,
         params: tuple[dict[str, Any], ...] | None = None,
         name: str | None = None,
+        one_offer_per_step: bool | None = None,
     ) -> tuple[SCMLBaseWorld, tuple[OneShotAgent, ...]]:
-        """Generates a world with `types[i]` (and `params[i]`) in factory `i` and returns it with those agents in order."""
+        """Generates a world with `types[i]` (and `params[i]`) in factory `i` and returns it with those agents in order
+        (``one_offer_per_step``: see `ANACOneShotContext.make_world`; tournament schedule by default)."""
         if types is None:
             types = self.placeholder_types
             params = self.placeholder_params
@@ -365,7 +367,7 @@ class AllFactoriesContext(BaseContext):
         types = tuple(types)
         if len(types) != self.n_factories:
             raise ValueError(f"Got {len(types)} types for {self.n_factories} factories")
-        world = self.make_world(types, params, name=name or self.name)
+        world = self.make_world(types, params, name=name or self.name, one_offer_per_step=one_offer_per_step)
         ids = world.non_system_agent_ids
         agents = tuple(world.agents[aid]._obj for aid in ids)  # type: ignore
         return world, agents  # type: ignore

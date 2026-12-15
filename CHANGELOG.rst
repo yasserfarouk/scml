@@ -205,6 +205,11 @@ replacement; they will be removed in a future version.
   size (``year_world_size``) when ``n_processes``, ``min_factories_per_level`` or ``max_factories_per_level`` is not
   passed, so calling a 2027 config generator directly generates worlds of the 2027 size. Earlier years keep
   ``(2, 4)`` levels and 2 to 6 factories per level.
+* Contexts generate worlds on the tournament's negotiation schedule (a full round per mechanism step, the world's
+  default): ``generate``, ``make`` and ``make_world`` used to force ``one_offer_per_step=True`` (a step is half a
+  round and each negotiation has twice the steps), so worlds used for RL training in real environments, self-play,
+  MARL and evaluations differed from tournament and fast-simulator worlds. Pass ``one_offer_per_step=True`` to get
+  half-round steps; the real environments' per-round ``step_with`` mode (``deployment_timing=False``) does.
 * RL observation encoders (``FlexibleObservationEncoder``, the situation and one-sided encoders) count negotiation
   time in rounds (``negotiation_time``, ``negotiation_rounds``, ``earliest_negotiation_time`` in
   ``scml.oneshot.rl.observation``): worlds created with ``one_offer_per_step=True`` (a mechanism step is half a round)

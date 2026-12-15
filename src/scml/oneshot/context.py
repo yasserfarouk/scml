@@ -445,6 +445,7 @@ class Context(ABC):
         types: tuple[type[OneShotAgent], ...] | None = None,
         params: tuple[dict[str, Any], ...] | None = None,
         name: str | None = None,
+        one_offer_per_step: bool | None = None,
     ) -> tuple[SCMLBaseWorld, tuple[OneShotAgent]]:
         """
         Generates a world with one or more agents to be controlled externally and returns both
@@ -453,6 +454,9 @@ class Context(ABC):
             agent_types: The types of a list of agents to be guaranteed to exist in the world
             agent_params: The parameters to pass to the constructors of these agents. None means no parameters for any agents
             name: The name of the worlds to generate. Uses a random name if not given
+            one_offer_per_step: Whether each negotiation step is a single offer (half a round), as
+                                `SCMLBaseWorld.step_with` needs. ``None`` (default): the world type's default, the
+                                schedule of tournament worlds (a full round per step).
 
         Returns:
             The constructed world and a tuple of the agents created corresponding (in order) to the given agent types/params
@@ -1183,12 +1187,14 @@ class BaseContext(Context, ABC):
         types: tuple[type[OneShotAgent], ...] | None = None,
         params: tuple[dict[str, Any], ...] | None = None,
         name: str | None = None,
+        one_offer_per_step: bool | None = None,
     ) -> SCMLBaseWorld:
-        """Generates the oneshot world and assigns an agent of type `agent_type` to it"""
+        """Generates the oneshot world and assigns an agent of type `agent_type` to it (see `make_world` for
+        `one_offer_per_step`)"""
         if types is None:
             types = self.placeholder_types
             params = self.placeholder_params
-        return self.make_world(types, params, name=name)
+        return self.make_world(types, params, name=name, one_offer_per_step=one_offer_per_step)
 
     def make_world(
         self,
@@ -1196,8 +1202,16 @@ class BaseContext(Context, ABC):
         params: tuple[dict[str, Any], ...] | None = None,
         config: dict[str, Any] | None = None,
         name: str | None = None,
+        one_offer_per_step: bool | None = None,
     ) -> SCMLBaseWorld:
-        """Generates a world"""
+        """
+        Generates a world
+
+        Args:
+            one_offer_per_step: Whether each negotiation step is a single offer (half a round), as
+                                `SCMLBaseWorld.step_with` needs. ``None`` (default): the world type's default, the
+                                schedule of tournament worlds (a full round per step).
+        """
         if types is None:
             types = self.placeholder_types
             params = self.placeholder_params
@@ -1210,10 +1224,10 @@ class BaseContext(Context, ABC):
         if name is not None:
             config["name"] = name
 
-        world = self.world_type(
-            **(self.world_params | config),
-            one_offer_per_step=True,
-        )
+        kwargs = self.world_params | config
+        if one_offer_per_step is not None:
+            kwargs["one_offer_per_step"] = one_offer_per_step
+        world = self.world_type(**kwargs)
         if test_world:
             assert self.is_valid_world(world, types=types)
         return world
@@ -1223,8 +1237,10 @@ class BaseContext(Context, ABC):
         types: tuple[type[OneShotAgent], ...] | None = None,
         params: tuple[dict[str, Any], ...] | None = None,
         name: str | None = None,
+        one_offer_per_step: bool | None = None,
     ) -> tuple[SCMLBaseWorld, tuple[OneShotAgent, ...]]:
-        """Generates the world and assigns an agent to it"""
+        """Generates the world and assigns an agent to it (``one_offer_per_step``: see `make_world`; tournament
+        schedule by default)"""
         if not name:
             name = self.name
         if types is None:
@@ -1242,7 +1258,7 @@ class BaseContext(Context, ABC):
             )
         if params is not None and len(params) != len(types):
             raise ValueError(f"Got {len(types)} types but {len(params)} params")
-        world = self.make(types, params, name)
+        world = self.make(types, params, name, one_offer_per_step=one_offer_per_step)
         if not types:
             return world, ()  # type: ignore
         indices = (getattr(world, "info", None) or {}).get("placeholder_indices", None)

@@ -354,7 +354,7 @@ class OneShotMAEnv:
                 self.observation_spaces[k].seed((seed + i) % (2**32))
         if self._deployment_timing:
             return self._reset_driven()
-        self._generate()
+        self._generate(one_offer_per_step=True)  # step_with plays one offer per mechanism step
         # each encoder hears of every negotiation of its agent that ends (as a deployed OneShotRLAgent's encoders do)
         for i, k in enumerate(self.possible_agents):
             forward_negotiation_ends(self._agents[k], lambda i=i: [self._obs_encoders[i]])
@@ -365,9 +365,12 @@ class OneShotMAEnv:
         self._last_obs = dict(observations)
         return observations, self._infos()
 
-    def _generate(self) -> None:
-        """Generates the episode's world, matches its controlled agents to keys and renews the observation encoders."""
-        self._world, agents = self._context.generate(types=self._agent_types, params=self._agent_params)
+    def _generate(self, one_offer_per_step: bool | None = None) -> None:
+        """Generates the episode's world, matches its controlled agents to keys and renews the observation encoders
+        (tournament schedule unless `one_offer_per_step`, which `SCMLBaseWorld.step_with` needs)."""
+        self._world, agents = self._context.generate(
+            types=self._agent_types, params=self._agent_params, one_offer_per_step=one_offer_per_step
+        )
         if len(agents) != len(self.possible_agents):
             raise RuntimeError(f"The context generated {len(agents)} controlled agents instead of {len(self.possible_agents)}")
         world_params = getattr(self._context, "world_params", None) or {}

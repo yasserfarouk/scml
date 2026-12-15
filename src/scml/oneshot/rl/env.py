@@ -227,9 +227,11 @@ class OneShotEnv(gym.Env):
             obs_reset()
         if self._deployment_timing:
             return self._reset_driven()
+        # step_with plays one offer per mechanism step: the only path that needs half-round stepping
         self._world, agents = self._context.generate(
             types=(self._agent_type,),
             params=(self._agent_params,),
+            one_offer_per_step=True,
         )
         assert len(agents) == 1
         world_params = getattr(self._context, "world_params", None) or {}

@@ -366,7 +366,7 @@ def test_world_step_with_handles_agents_negotiating_with_each_other():
     """Documents the bug OneShotMAEnv works around: step_with drops one side's action and calls the placeholder."""
     context = _oneshot_levels()
     random.seed(1)
-    world, agents = context.generate()
+    world, agents = context.generate(one_offer_per_step=True)  # step_with needs one offer per mechanism step
     world.step_with({}, init=True)
     decoders = [FlexibleActionDecoder(context) for _ in agents]
     for k in range(200):
