@@ -35,7 +35,7 @@ from negmas.helpers import distribute_integer_randomly
 from scml.oneshot.common import QUANTITY, UNIT_PRICE
 from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.common import group_partners
-from scml.oneshot.rl.observation import BaseObservationEncoder
+from scml.oneshot.rl.observation import BaseObservationEncoder, earliest_negotiation_time, negotiation_rounds
 
 if TYPE_CHECKING:
     from negmas import Outcome
@@ -363,8 +363,9 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
         n_lines = max(1, int(awi.n_lines))
         states, nmis = awi.current_states, awi.current_nmis
         agreements = awi.sales if selling else awi.supplies
-        rounds = max((int(n.n_steps) for n in nmis.values() if n.n_steps), default=0)
-        neg_time = _time_scale(min((s.relative_time for s in states.values()), default=1.0), rounds)
+        # counted in rounds: the same with one offer per mechanism step (half rounds) as in tournament worlds
+        rounds = max((negotiation_rounds(n) for n in nmis.values()), default=0)
+        neg_time = _time_scale(earliest_negotiation_time(awi, default=1.0), rounds)
         # update today's memory
         memory.partners, memory.selling, memory.n_lines = partners, selling, n_lines
         for partner in partners:

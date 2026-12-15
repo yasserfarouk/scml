@@ -30,6 +30,9 @@ from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 
 __all__ = [
     "agreement_outcome",
+    "negotiation_rounds",
+    "negotiation_time",
+    "earliest_negotiation_time",
     "notify_negotiation_end",
     "forward_negotiation_ends",
     "ObservationEncoder",
@@ -314,7 +317,7 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
 
         """
         # adding extra components to the observation
-        neg_relative_time = min(awi.current_states.values(), key=lambda x: x.relative_time).relative_time
+        neg_relative_time = earliest_negotiation_time(awi)
         exogenous = awi.exogenous_contract_summary
         incost = awi.current_disposal_cost if awi.is_perishable else awi.current_storage_cost
 
@@ -349,6 +352,44 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
 
 DefaultObservationEncoder = FlexibleObservationEncoder
 """The default observation encoder"""
+
+
+def negotiation_rounds(nmi: Any) -> int:
+    """The number of rounds of a negotiation (0 if unknown), whether its mechanism takes one offer per step or not.
+
+    Remarks:
+        - Worlds created with ``one_offer_per_step=True`` double each negotiation's ``n_steps``: a step is half a round.
+    """
+    n = int(getattr(nmi, "n_steps", 0) or 0)
+    return n // 2 if getattr(nmi, "one_offer_per_step", False) else n
+
+
+def negotiation_time(state: Any, nmi: Any) -> float:
+    """
+    The relative time of a negotiation counted in rounds: the same value whether its mechanism takes one offer per step
+    (``one_offer_per_step=True``, half rounds) or a full round per step (tournament worlds and the fast simulator).
+
+    Remarks:
+        - Equals ``state.relative_time`` (``(step + 1) / (n_steps + 1)``) unless the mechanism takes one offer per
+          step, where it is ``(round + 1) / (rounds + 1)`` with ``round = step // 2`` (a negotiation that has not
+          started, e.g. when its initiator is asked for its first offer, keeps its time of 0 in both).
+    """
+    if nmi is None or not getattr(nmi, "one_offer_per_step", False) or not getattr(state, "started", True):
+        return float(state.relative_time)
+    rounds = negotiation_rounds(nmi)
+    if rounds <= 0:
+        return float(state.relative_time)
+    return min(1.0, (int(state.step) // 2 + 1) / (rounds + 1))
+
+
+def earliest_negotiation_time(awi: Any, default: float | None = None) -> float:
+    """The smallest `negotiation_time` of the agent's running negotiations (`default` if there is none; with `default`
+    None, there must be one)."""
+    nmis = awi.current_nmis
+    times = [negotiation_time(s, nmis.get(p)) for p, s in awi.current_states.items()]
+    if not times and default is not None:
+        return float(default)
+    return min(times)
 
 
 def agreement_outcome(agreement: Any) -> Outcome | None:

@@ -82,7 +82,7 @@ from scml.oneshot.common import QUANTITY, UNIT_PRICE, is_system_agent
 from scml.oneshot.context import ANACOneShotContext, BaseContext
 from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.common import group_partners
-from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder, notify_negotiation_end
+from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder, earliest_negotiation_time, notify_negotiation_end
 from scml.oneshot.rl.price_free import PriceFreeActionDecoder, PriceFreeObservationEncoder
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.single_price import (
@@ -374,8 +374,7 @@ class SituationFeatures:
         tp = awi.trading_prices
         pin, pout = tp[awi.my_input_product], tp[awi.my_output_product]
         cin, cout = awi.catalog_prices[awi.my_input_product], awi.catalog_prices[awi.my_output_product]
-        states = awi.current_states
-        neg_time = min((s.relative_time for s in states.values()), default=1.0)
+        neg_time = earliest_negotiation_time(awi, default=1.0)
         exo = awi.exogenous_contract_summary
         caps = awi.production_capacities
         offers = awi.current_offers
