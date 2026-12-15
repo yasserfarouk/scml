@@ -20,7 +20,7 @@ from scml.common import deprecated_names as _deprecated_names
 from scml.common import renamed_kwargs as _renamed_kwargs
 from scml.oneshot.context import ANACOneShotContext
 from scml.oneshot.rl.action import ActionDecoder
-from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.observation import ObservationEncoder, notify_negotiation_end
 from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
@@ -110,6 +110,15 @@ class FastOneShotEnv(gym.Env):
                     " (use FastOneShotMAEnv for several)"
                 )
             sim = FastSim(market)
+            # clears the encoder's history (a deployed agent starts each world without one): price-free encoders do it
+            # in make_first_observation, price-aware ones (price-band worlds) in reset. Before the simulation starts,
+            # as the encoder hears of the negotiations that end from then on.
+            reset = getattr(self._obs_encoder, "reset", None)
+            if callable(reset):
+                reset()
+            sim.end_listener = lambda i, partner, agreement, sim=sim: notify_negotiation_end(
+                self._obs_encoder, sim.awis[i], partner, agreement
+            )
             sim.reset()
             if sim.needs_action:
                 break
@@ -117,11 +126,6 @@ class FastOneShotEnv(gym.Env):
             raise RuntimeError(f"No generated world needed a decision of the RL agent in {self._max_regenerations} tries")
         self._sim = sim
         awi = sim.rl_awi
-        # clears the offer history (a deployed agent starts each world without one): price-free encoders do it in
-        # make_first_observation, price-aware ones (price-band worlds) in reset
-        reset = getattr(self._obs_encoder, "reset", None)
-        if callable(reset):
-            reset()
         obs = self._obs_encoder.make_first_observation(awi)  # type: ignore[arg-type]
         self._obs = obs
         return obs, self._info()

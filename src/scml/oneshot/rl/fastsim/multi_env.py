@@ -26,7 +26,7 @@ from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import ANACOneShotContext, BaseContext
 from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.multi_env import agent_key
-from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.observation import ObservationEncoder, notify_negotiation_end
 from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
@@ -103,11 +103,18 @@ class FastOneShotMAEnv:
             observation_encoders = make_observation_encoder(context)
         if reward_functions is None:
             reward_functions = DefaultRewardFunction()
-        self._action_decoders: list[ActionDecoder] = _per_agent(action_decoders, n, "action_decoders")
-        self._obs_templates: list[ObservationEncoder] = [
-            self._fresh(o) for o in _per_agent(observation_encoders, n, "observation_encoders")
+        # private copies so that no state is shared with the caller or between agents; an encoder and its decoder are
+        # copied together, so whatever they share (e.g. the one-sided codec's memory) stays shared
+        self._codec_templates = [
+            self._fresh_codec(o, a)
+            for o, a in zip(
+                _per_agent(observation_encoders, n, "observation_encoders"), _per_agent(action_decoders, n, "action_decoders"), strict=True
+            )
         ]
-        self._obs_encoders: list[ObservationEncoder] = [self._fresh(o) for o in self._obs_templates]
+        self._action_decoders: list[ActionDecoder] = [a for _, a in self._codec_templates]
+        self._obs_templates: list[ObservationEncoder] = [o for o, _ in self._codec_templates]
+        self._obs_encoders: list[ObservationEncoder] = list(self._obs_templates)
+        self._new_codecs()
         self._reward_functions: list[RewardFunction] = _per_agent(reward_functions, n, "reward_functions")
         self._max_regenerations = max_regenerations
         self.render_mode = render_mode
@@ -126,6 +133,18 @@ class FastOneShotMAEnv:
     @staticmethod
     def _fresh(encoder: ObservationEncoder) -> ObservationEncoder:
         return copy.deepcopy(encoder, memo={id(encoder.context): encoder.context})
+
+    @staticmethod
+    def _fresh_codec(encoder: ObservationEncoder, decoder: ActionDecoder) -> tuple[ObservationEncoder, ActionDecoder]:
+        """Copies of an encoder and its decoder (sharing their contexts) that keep whatever they share with each other."""
+        memo = {id(encoder.context): encoder.context, id(decoder.context): decoder.context}
+        return copy.deepcopy((encoder, decoder), memo)
+
+    def _new_codecs(self) -> None:
+        """Fresh encoders and decoders (copies of the templates) for a new episode."""
+        pairs = [self._fresh_codec(o, a) for o, a in self._codec_templates]
+        self._obs_encoders = [o for o, _ in pairs]
+        self._action_decoders = [a for _, a in pairs]
 
     # ------------------------------------------------------------------ PettingZoo ParallelEnv API
     @property
@@ -187,14 +206,19 @@ class FastOneShotMAEnv:
             if len(market.rl_indices) != n:
                 raise RuntimeError(f"The context generated {len(market.rl_indices)} controlled agents instead of {n}")
             sim = FastSim(market)
+            # fresh encoders before the simulation starts: they hear of their agents' negotiations that end from then on
+            self._index = dict(zip(self.possible_agents, market.rl_indices, strict=True))
+            self._new_codecs()
+            encoder_of = {idx: self._obs_encoders[i] for i, idx in enumerate(market.rl_indices)}
+            sim.end_listener = lambda idx, partner, agreement, sim=sim, encoder_of=encoder_of: notify_negotiation_end(
+                encoder_of[idx], sim.awis[idx], partner, agreement
+            )
             sim.reset()
             if sim.needs_action:
                 break
         else:
             raise RuntimeError(f"No generated world needed an action in {self._max_regenerations} tries")
         self._sim = sim
-        self._index = dict(zip(self.possible_agents, market.rl_indices, strict=True))
-        self._obs_encoders = [self._fresh(o) for o in self._obs_templates]
         self.agents = list(self.possible_agents)
         observations = {}
         for i, k in enumerate(self.possible_agents):

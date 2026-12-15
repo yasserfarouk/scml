@@ -43,7 +43,7 @@ from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import BaseContext, FixedPartnerNumbersOneShotContext
 from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.env import _disable_per_step_details, _use_sync_calls
-from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.observation import ObservationEncoder, forward_negotiation_ends
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
@@ -168,12 +168,18 @@ class OneShotMAEnv:
         self._context = context
         self._agent_types = agent_types
         self._agent_params = agent_params
-        self._action_decoders: list[ActionDecoder] = _per_agent(action_decoders, n, "action_decoders")
-        # private copies so that no state is shared with the caller or between agents
-        self._obs_templates: list[ObservationEncoder] = [
-            self._fresh(o) for o in _per_agent(observation_encoders, n, "observation_encoders")
+        # private copies so that no state is shared with the caller or between agents; an encoder and its decoder are
+        # copied together, so whatever they share (e.g. the one-sided codec's memory) stays shared
+        self._codec_templates = [
+            self._fresh_codec(o, a)
+            for o, a in zip(
+                _per_agent(observation_encoders, n, "observation_encoders"), _per_agent(action_decoders, n, "action_decoders"), strict=True
+            )
         ]
-        self._obs_encoders: list[ObservationEncoder] = [self._fresh(o) for o in self._obs_templates]
+        self._action_decoders: list[ActionDecoder] = [a for _, a in self._codec_templates]
+        self._obs_templates: list[ObservationEncoder] = [o for o, _ in self._codec_templates]
+        self._obs_encoders: list[ObservationEncoder] = list(self._obs_templates)
+        self._new_codecs()
         self._reward_functions: list[RewardFunction] = _per_agent(reward_functions, n, "reward_functions")
         if check_context:
             checked: set[int] = set()
@@ -283,6 +289,18 @@ class OneShotMAEnv:
         """A copy of the encoder (sharing its context) with its own internal state."""
         return copy.deepcopy(encoder, memo={id(encoder.context): encoder.context})
 
+    @staticmethod
+    def _fresh_codec(encoder: ObservationEncoder, decoder: ActionDecoder) -> tuple[ObservationEncoder, ActionDecoder]:
+        """Copies of an encoder and its decoder (sharing their contexts) that keep whatever they share with each other."""
+        memo = {id(encoder.context): encoder.context, id(decoder.context): decoder.context}
+        return copy.deepcopy((encoder, decoder), memo)
+
+    def _new_codecs(self) -> None:
+        """Fresh encoders and decoders (copies of the templates) for a new episode."""
+        pairs = [self._fresh_codec(o, a) for o, a in self._codec_templates]
+        self._obs_encoders = [o for o, _ in pairs]
+        self._action_decoders = [a for _, a in pairs]
+
     # ---------------------------------------------------------------------------------
     # PettingZoo ParallelEnv API
     # ---------------------------------------------------------------------------------
@@ -337,6 +355,9 @@ class OneShotMAEnv:
         if self._deployment_timing:
             return self._reset_driven()
         self._generate()
+        # each encoder hears of every negotiation of its agent that ends (as a deployed OneShotRLAgent's encoders do)
+        for i, k in enumerate(self.possible_agents):
+            forward_negotiation_ends(self._agents[k], lambda i=i: [self._obs_encoders[i]])
         self._world.step_with({}, init=True)
         observations = {}
         for k, m in zip(self.possible_agents, self._obs_encoders, strict=True):
@@ -365,7 +386,7 @@ class OneShotMAEnv:
                 )
             ordered = self._match_agents(agents)
         self._agents = dict(zip(self.possible_agents, ordered, strict=True))
-        self._obs_encoders = [self._fresh(o) for o in self._obs_templates]
+        self._new_codecs()
         for m in self._obs_encoders:  # encoders with a reset() (e.g. clearing offer history) start the episode clean
             reset_encoder = getattr(m, "reset", None)
             if callable(reset_encoder):

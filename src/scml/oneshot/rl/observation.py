@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Iterable
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 from attr import define, field
@@ -29,6 +29,9 @@ from scml.oneshot.rl.helpers import (
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 
 __all__ = [
+    "agreement_outcome",
+    "notify_negotiation_end",
+    "forward_negotiation_ends",
     "ObservationEncoder",
     "FlexibleObservationEncoder",
     "DefaultObservationEncoder",
@@ -96,6 +99,22 @@ class BaseObservationEncoder(ABC):
 
     def reset(self) -> None:
         """Clears any history kept between observations. Called at the start of every episode/world."""
+        return None
+
+    def on_negotiation_end(self, awi: OneShotAWI, partner: str, agreement: Outcome | None) -> None:
+        """
+        Called when one of the agent's negotiations ends, before the next observation is encoded.
+
+        Args:
+            awi: The agent's AWI.
+            partner: The partner of the negotiation.
+            agreement: The agreed outcome ``(quantity, time, unit_price)`` or ``None`` when it ended without one.
+
+        Remarks:
+            - Deployed agents (`OneShotRLAgent`) call it from their ``on_negotiation_success`` /
+              ``on_negotiation_failure`` callbacks and the training environments (real and fast) the same way, so an
+              encoder can keep whatever history it needs. The default ignores it.
+        """
         return None
 
 
@@ -330,5 +349,43 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
 
 DefaultObservationEncoder = FlexibleObservationEncoder
 """The default observation encoder"""
+
+
+def agreement_outcome(agreement: Any) -> Outcome | None:
+    """An agreement as an outcome ``(quantity, time, unit_price)`` (contracts give it as a dict)."""
+    if agreement is None:
+        return None
+    if isinstance(agreement, dict):
+        return (int(agreement["quantity"]), int(agreement["time"]), agreement["unit_price"])
+    return tuple(agreement)
+
+
+def notify_negotiation_end(encoder: Any, awi: OneShotAWI, partner: str, agreement: Any) -> None:
+    """Tells `encoder` that a negotiation with `partner` ended (encoders without ``on_negotiation_end`` ignore it)."""
+    hook = getattr(encoder, "on_negotiation_end", None)
+    if callable(hook):
+        hook(awi, partner, agreement_outcome(agreement))
+
+
+def forward_negotiation_ends(agent: Any, encoders: Callable[[], Sequence[Any]]) -> None:
+    """Makes `agent` (any OneShot agent, e.g. a placeholder controlled by an environment) tell the encoders returned by
+    `encoders` about every negotiation of it that ends (see `BaseObservationEncoder.on_negotiation_end`)."""
+    success, failure = agent.on_negotiation_success, agent.on_negotiation_failure
+
+    def on_negotiation_success(contract, mechanism, *args, **kwargs):
+        partner = next((p for p in contract.partners if p != agent.id), None)
+        for e in encoders():
+            notify_negotiation_end(e, agent.awi, partner, contract.agreement)
+        return success(contract, mechanism, *args, **kwargs)
+
+    def on_negotiation_failure(partners, annotation, mechanism, state, *args, **kwargs):
+        partner = next((p for p in partners if p != agent.id), None)
+        for e in encoders():
+            notify_negotiation_end(e, agent.awi, partner, None)
+        return failure(partners, annotation, mechanism, state, *args, **kwargs)
+
+    agent.on_negotiation_success = on_negotiation_success
+    agent.on_negotiation_failure = on_negotiation_failure
+
 
 __getattr__ = _deprecated_names(__name__, globals(), _CODEC_NAME_RENAMES)

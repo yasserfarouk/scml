@@ -17,7 +17,7 @@ from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from ..policy import OneShotPolicy
 from .action import ActionDecoder, FlexibleActionDecoder
 from .common import RLAction, RLModel, RLState
-from .observation import ObservationEncoder
+from .observation import ObservationEncoder, notify_negotiation_end
 
 __all__ = ["OneShotRLAgent"]
 
@@ -265,12 +265,21 @@ class OneShotRLAgent(OneShotPolicy):
 
     def on_negotiation_failure(self, *args, **kwargs) -> None:
         """Called when a negotiation the agent is a party of ends without agreement"""
+        partners = kwargs.get("partners", args[0] if args else ())
+        partner = next((p for p in partners if p != self.id), None)
+        for e in self._obs_encoders or ():
+            notify_negotiation_end(e, self.awi, partner, None)
         if not self.has_no_valid_model():
             return super().on_negotiation_failure(*args, **kwargs)
         return self._fallback_agent.on_negotiation_failure(*args, **kwargs)
 
     def on_negotiation_success(self, *args, **kwargs) -> None:
         """Called when a negotiation the agent is a party of ends with agreement"""
+        contract = kwargs.get("contract", args[0] if args else None)
+        if contract is not None:
+            partner = next((p for p in contract.partners if p != self.id), None)
+            for e in self._obs_encoders or ():
+                notify_negotiation_end(e, self.awi, partner, contract.agreement)
         if not self.has_no_valid_model():
             return super().on_negotiation_success(*args, **kwargs)
         return self._fallback_agent.on_negotiation_success(*args, **kwargs)

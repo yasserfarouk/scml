@@ -66,6 +66,9 @@ class FastSim:
         self.rl_indices: tuple[int, ...] = tuple(market.rl_indices)
         self.rl_index = market.rl_index
         self._controlled = frozenset(self.rl_indices)
+        self.end_listener: Callable[[int, str, Any], None] | None = None
+        """Called as ``end_listener(agent index, partner id, agreement or None)`` whenever a negotiation of a controlled
+        agent ends, at that moment (as the world calls the agent's ``on_negotiation_success`` / ``on_negotiation_failure``)."""
         self.awis = [FastAWI(self, i) for i in range(market.n_agents)]
         self._ids = market.agent_ids
         self._index = {aid: i for i, aid in enumerate(self._ids)}
@@ -294,7 +297,7 @@ class FastSim:
     def _agree(self, k: int, outcome: tuple) -> None:
         b, s = self._buyer[k], self._seller[k]
         q = int(outcome[0])
-        self._running[k] = False
+        self._stop(k, outcome)
         self._agreement[k] = outcome
         self.n_agreements += 1
         self.bought[b] += q
@@ -307,9 +310,20 @@ class FastSim:
         if ps is not None:
             ps.on_agreement(self._ids[b], outcome, selling=True)
 
+    def _stop(self, k: int, agreement: Any = None) -> None:
+        """Ends negotiation k (with `agreement`, or none) and tells `end_listener` about the controlled agents in it."""
+        self._running[k] = False
+        listener = self.end_listener
+        if listener is None:
+            return
+        b, s = self._buyer[k], self._seller[k]
+        for i, j in ((b, s), (s, b)):
+            if i in self._controlled:
+                listener(i, self._ids[j], agreement)
+
     def _invalid(self, i: int, k: int, outcome: Any) -> None:
         """Ends negotiation k after agent i's invalid offer (recorded as the world's `invalid_offers` does)."""
-        self._running[k] = False
+        self._stop(k)
         if outcome is not None:
             self.invalid_offers[i].append((self.day, f"fast-{self.day}-{k}", self.round, self._partner_id(i, k), outcome))
 
@@ -326,11 +340,11 @@ class FastSim:
                 self._offer[k] = tuple(outcome)
                 continue
             if r is None or r.response == END:
-                self._running[k] = False
+                self._stop(k)
                 continue
             if r.response == ACCEPT:
                 if self._offer[k] is None:
-                    self._running[k] = False
+                    self._stop(k)
                     continue
                 self._agree(k, self._offer[k])
                 continue
@@ -342,7 +356,7 @@ class FastSim:
                 self._offer[k] = tuple(outcome)
                 continue
             # any other response (e.g. NO_RESPONSE) ends the negotiation (end_on_no_response)
-            self._running[k] = False
+            self._stop(k)
 
     def _phase(self, movers: list[int], first: bool) -> Generator[frozenset[int], Any, None]:
         """One half-round: the controlled movers (all at once, if any), then the partners (world order)."""
@@ -404,7 +418,8 @@ class FastSim:
                 yield from self._phase(responders, first=False)
             self.round = m.neg_n_steps - 1
             for k in range(len(self._running)):
-                self._running[k] = False
+                if self._running[k]:
+                    self._stop(k)
             self._end_day()
             self.day += 1
 

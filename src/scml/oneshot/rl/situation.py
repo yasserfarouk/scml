@@ -82,7 +82,7 @@ from scml.oneshot.common import QUANTITY, UNIT_PRICE, is_system_agent
 from scml.oneshot.context import ANACOneShotContext, BaseContext
 from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.common import group_partners
-from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder
+from scml.oneshot.rl.observation import FlexibleObservationEncoder, ObservationEncoder, notify_negotiation_end
 from scml.oneshot.rl.price_free import PriceFreeActionDecoder, PriceFreeObservationEncoder
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.single_price import (
@@ -612,6 +612,9 @@ class SituationWrapper:
 
     def encode(self, awi: OneShotAWI) -> np.ndarray:
         return self._combine(self.base.encode(awi), awi)
+
+    def on_negotiation_end(self, awi: OneShotAWI, partner: str, agreement: Any) -> None:
+        notify_negotiation_end(self.base, awi, partner, agreement)
 
     def _combine(self, base: np.ndarray, awi: OneShotAWI) -> np.ndarray:
         low, scale = self._scale()

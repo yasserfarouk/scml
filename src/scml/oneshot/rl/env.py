@@ -14,7 +14,7 @@ from scml.oneshot.agents import Placeholder
 from scml.oneshot.context import BaseContext, FixedPartnerNumbersOneShotContext
 from scml.oneshot.rl.action import ActionDecoder
 from scml.oneshot.rl.driver import WorldDriver
-from scml.oneshot.rl.observation import ObservationEncoder
+from scml.oneshot.rl.observation import ObservationEncoder, forward_negotiation_ends
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
@@ -236,6 +236,8 @@ class OneShotEnv(gym.Env):
         _disable_per_step_details(self._world, world_params)
         _use_sync_calls(self._world, world_params, self._sync_calls)
         self._agent = agents[0]
+        # the encoder hears of every negotiation of the agent that ends (as a deployed OneShotRLAgent's encoders do)
+        forward_negotiation_ends(self._agent, lambda: [self._obs_encoder])
         if self._extra_checks:
             assert self._context.is_valid_world(self._world, agent_ids=(self._agent.id,))  # type: ignore[call-arg]
         self._agent_id = self._agent.id
