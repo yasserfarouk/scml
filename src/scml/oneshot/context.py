@@ -87,6 +87,20 @@ class Strength(Enum):
     Strong = 1
 
 
+def strength_possible(c: int | tuple[int, int], n: int | tuple[int, int], s: Strength | None) -> bool:
+    """Whether some number of competitors in `c` and of partners in `n` satisfies the strength `s` (see
+    `sample_with_strength`)."""
+    if s is None:
+        return True
+    mnc, mxc = c if isinstance(c, Iterable) else (c, c)
+    mnn, mxn = n if isinstance(n, Iterable) else (n, n)
+    if s == Strength.Strong:
+        return mxn >= mnc + 1
+    if s == Strength.Weak:
+        return mnn <= mxc - 1
+    return mnc - 1 <= mxn and mnn <= mxc + 1
+
+
 def sample_with_strength(c: int | tuple[int, int], n: int | tuple[int, int], s: Strength | None):
     """Sample (n_competitors, n_partners) satisfying the strength constraint.
 
@@ -248,6 +262,44 @@ def year_generate_defaults(world_type: type[SCMLBaseWorld], n_processes: Any = 2
     return defaults
 
 
+_SIZE_FIELDS = ("n_processes", "n_agents_per_process")
+
+
+def _as_range(x: Any) -> tuple[int, int]:
+    if isinstance(x, Iterable) and not isinstance(x, (str, bytes)):
+        values = [int(_) for _ in x]
+        return min(values), max(values)
+    return int(x), int(x)
+
+
+def year_world_size(world_type: type[SCMLBaseWorld]) -> dict[str, tuple[int, int]] | None:
+    """
+    The ranges (inclusive) of the number of levels and of factories per level of the tournament worlds of the year of
+    `world_type`.
+
+    Returns:
+        ``{"n_processes": (min, max), "n_agents_per_process": (min, max)}`` or ``None`` if the world type does not
+        define them (years before 2027).
+
+    Remarks:
+        - Read from the class attributes ``tournament_size`` and ``generate_rules`` of `world_type` (an entry of
+          ``generate_rules`` wins), e.g. ``SCML2027_ONESHOT_GENERATE_RULES["n_agents_per_process"]`` for 2027 OneShot
+          worlds (``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` at every level) and `SCML2027_STD_TOURNAMENT_SIZE` for 2027
+          Std worlds.
+        - The year's runner (``scml.utils.anac<year>_<track>``), its contexts (``ANACOneShotContext(year=...)``,
+          ``ANACStdContext(year=...)`` and the other year-based contexts) and self-play use these ranges.
+    """
+    size = dict(getattr(world_type, "tournament_size", None) or {})
+    rules = getattr(world_type, "generate_rules", None) or {}
+    for k in _SIZE_FIELDS:
+        if k in rules:
+            size[k] = rules[k]
+    if "n_agents_per_process" not in size:
+        return None
+    size.setdefault("n_processes", 2)
+    return {k: _as_range(size[k]) for k in _SIZE_FIELDS}
+
+
 def _same_value(a: Any, b: Any) -> bool:
     try:
         if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
@@ -287,6 +339,10 @@ def _apply_year_generate_defaults(context: "BaseContext") -> None:
     """
     _apply_year_non_competitors(context)
     defaults = year_generate_defaults(context.world_type, getattr(context, "n_processes", 2))
+    size = year_world_size(context.world_type)
+    if size is not None:
+        # the year's tournament world size (`year_world_size`)
+        defaults = {k: v for k, v in defaults.items() if k not in _SIZE_FIELDS} | {k: _size_value(k, v) for k, v in size.items()}
     if not defaults:
         return
     fields = attr.fields_dict(type(context))
@@ -296,6 +352,30 @@ def _apply_year_generate_defaults(context: "BaseContext") -> None:
             continue
         default = f.default.factory() if isinstance(f.default, attr.Factory) else f.default  # type: ignore[union-attr]
         if _same_value(getattr(context, name), default):
+            object.__setattr__(context, name, value)
+    if size is not None:
+        _fit_partner_ranges(context, size["n_agents_per_process"])
+
+
+def _size_value(name: str, x: tuple[int, int]) -> Any:
+    """A size range as context fields store it: an int for a fixed number of levels, a (min, max) tuple otherwise."""
+    if name == "n_processes" and x[0] == x[1]:
+        return x[0]
+    return x
+
+
+def _fit_partner_ranges(context: "BaseContext", per_level: tuple[int, int]) -> None:
+    """Replaces the partner-number ranges a context left at the 2024 defaults (`N_SUPPLIERS`, `N_CONSUMERS` and the
+    matching competitor ranges) by the ranges that the year's factories per level allow."""
+    lo, hi = per_level
+    for name, legacy, value in (
+        ("n_suppliers", N_SUPPLIERS, (lo, hi)),
+        ("n_consumers", N_CONSUMERS, (lo, hi)),
+        ("n_competitors", (N_CONSUMERS[0] - 1, N_CONSUMERS[1] - 1), (lo - 1, hi - 1)),
+        ("n_competitors", (N_SUPPLIERS[0] - 1, N_SUPPLIERS[1] - 1), (lo - 1, hi - 1)),
+    ):
+        current = getattr(context, name, None)
+        if isinstance(current, Iterable) and _same_value(tuple(current), legacy):
             object.__setattr__(context, name, value)
 
 
@@ -1389,6 +1469,10 @@ class GeneralContext(BaseContext):
         # find my levels
         if not levels:
             levels = tuple(random.randint(0, n_processes - 1) for _ in types)
+            if any(levels.count(i) > n for i, n in enumerate(n_agents_per_process)):
+                # more placeholders on a level than it has factories: put them in random distinct factories instead
+                factory_levels = [i for i, n in enumerate(n_agents_per_process) for _ in range(int(n))]
+                levels = tuple(random.sample(factory_levels, len(types)))
 
         return self._make_config_with_placeholders(n_processes, types, params, levels, n_agents_per_process)
 
@@ -2187,8 +2271,15 @@ class LimitedPartnerNumbersOneShotContext(LimitedPartnerNumbersContext):
 
     def __attrs_post_init__(self):
         object.__setattr__(self, "world_type", type(self)._year_worlds[self.year])
-        super().__attrs_post_init__()
+        # the year's sizes and partner ranges first, so that the checks of the base class see them
         _apply_year_generate_defaults(self)
+        for strength, partners in ((self.buying_strength, self.n_suppliers), (self.selling_strength, self.n_consumers)):
+            if not strength_possible(self.n_competitors, partners, strength):
+                raise ValueError(
+                    f"{type(self).__name__}(year={self.year}) cannot generate worlds with strength {strength}: "
+                    f"{self.n_competitors=}, partners={partners}, {self.n_agents_per_process=}"
+                )
+        super().__attrs_post_init__()
 
 
 @define

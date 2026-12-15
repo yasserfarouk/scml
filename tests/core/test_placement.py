@@ -314,7 +314,8 @@ def test_2027_oneshot_generate_defaults_apply_with_placement(kwargs, two_levels)
     n = len(kwargs["agent_processes"]) if "agent_processes" in kwargs else sum(kwargs["n_agents_per_process"])
     config = SCML2027OneShotWorld.generate([GreedyOneShotAgent] * n, n_steps=3, **kwargs)
     for k, v in SCML2027_ONESHOT_GENERATE_RULES.items():
-        assert config["info"][k] == v, k
+        if k not in kwargs:  # an explicit placement argument wins over the default
+            assert config["info"][k] == v, k
     assert _2027_two_level_markup(config) == two_levels
 
 
