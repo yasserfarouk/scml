@@ -21,7 +21,7 @@ import numpy as np
 from attrs import define, field
 
 from scml.oneshot.common import is_system_agent
-from scml.oneshot.rl.single_price import RULESET, single_price_value
+from scml.oneshot.rl.single_price import PRICE_BAND_PARAM, RULESET, band_price_range, single_price_value
 
 if TYPE_CHECKING:
     from scml.oneshot.context import BaseContext
@@ -140,6 +140,8 @@ class FastMarket:
         - Agents are indexed in the world's order; level-0 agents sell the intermediate product to level-1 agents.
         - `rl_indices` are the indices of the agents controlled by RL policies (empty for a market of partners
           only), in the order of the context's placeholders; `rl_index` is the first one (None if there is none).
+        - `price_band` is the price band ``b`` (world parameter ``price_band``): the price issue of a
+          day is ``(max(1, v - b), v + b)`` around the single price ``v`` (`price_ranges`). ``b = 0``: single price.
     """
 
     ruleset: str
@@ -173,6 +175,7 @@ class FastMarket:
     allow_zero_quantity: bool
     rl_indices: tuple[int, ...] = ()
     params: dict[str, Any] = field(factory=dict)
+    price_band: int = 0
 
     @property
     def rl_index(self) -> int | None:
@@ -200,6 +203,11 @@ class FastMarket:
         source = trading_prices if self.publish_trading_prices else self.catalog_prices
         return np.asarray([single_price_value(p) for p in source], dtype=int)
 
+    def price_ranges(self, trading_prices: np.ndarray) -> np.ndarray:
+        """The (min, max) unit price of each product for a day starting with these trading prices (shape: products x 2)."""
+        source = trading_prices if self.publish_trading_prices else self.catalog_prices
+        return np.asarray([band_price_range(p, self.price_band) for p in source], dtype=int).reshape(-1, 2)
+
     # ------------------------------------------------------------------ construction
 
     @classmethod
@@ -209,8 +217,10 @@ class FastMarket:
         if params.get("horizon", 0) or not params.get("one_time_per_negotiation", True):
             raise ValueError("The fast simulator supports same-day negotiations only (horizon == 0)")
         if params.get("price_multiplier", 0) or params.get("price_range_fraction", 0):
-            # the price issue is replaced by a single price anyway; nothing to check
+            # the price issue is replaced by a single price (or the band around it) anyway; nothing to check
             pass
+        if int(params.get(PRICE_BAND_PARAM, 0) or 0) < 0:
+            raise ValueError(f"The price band must not be negative (got {params.get(PRICE_BAND_PARAM)})")
 
     @classmethod
     def from_context(
@@ -240,7 +250,9 @@ class FastMarket:
                 raise ValueError("Pass rl_index or rl_indices, not both")
             rl_indices = (rl_index,)
         config = context.make_config()
-        params = world_parameters(context.world_type, getattr(context, "world_params", {}) or {}, config)
+        # the world type's class-level rules (of world types that force parameters) override everything passed, as in the world
+        rules = getattr(context.world_type, "world_rules", None) or {}
+        params = world_parameters(context.world_type, getattr(context, "world_params", {}) or {}, config, dict(rules))
         cls._check(params)
         profiles = list(config["profiles"])
         len(profiles)
@@ -299,6 +311,7 @@ class FastMarket:
         params["bankruptcy_limit_abs"] = world.bankruptcy_limit
         params["initial_balance"] = [world.initial_balances[aid] for aid in agent_ids]
         params["catalog_prices"] = np.asarray(world.catalog_prices)
+        params[PRICE_BAND_PARAM] = int(getattr(world, PRICE_BAND_PARAM, 0) or 0)
         types = [type(world.agents[aid]._obj) if aid not in rl_ids else None for aid in agent_ids]  # type: ignore[attr-defined]
         rl_indices = tuple(agent_ids.index(a) for a in rl_ids)
         index = {aid: i for i, aid in enumerate(agent_ids)}
@@ -411,6 +424,7 @@ class FastMarket:
             allow_zero_quantity=allow_zero,
             rl_indices=tuple(rl_indices),
             params=params,
+            price_band=int(params.get(PRICE_BAND_PARAM, 0) or 0),
         )
 
     def penalty_scales(self, i: int, trading_prices: np.ndarray) -> tuple[float | None, float | None]:

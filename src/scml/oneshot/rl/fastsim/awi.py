@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from negmas import make_os
 
 from scml.oneshot.common import SYSTEM_BUYER_ID, SYSTEM_SELLER_ID, OneShotProfile
 
@@ -240,6 +241,16 @@ class FastAWI:
         return self._sim.issues[self._level + 1]
 
     @property
+    def current_input_outcome_space(self):
+        """The outcome space of today's negotiations to buy (as `OneShotAWI`; used by the price-aware codec)."""
+        return make_os(self.current_input_issues)
+
+    @property
+    def current_output_outcome_space(self):
+        """The outcome space of today's negotiations to sell (as `OneShotAWI`; used by the price-aware codec)."""
+        return make_os(self.current_output_issues)
+
+    @property
     def current_offers(self) -> dict[str, Any]:
         return self._sim.offers_for(self._i)
 
@@ -292,8 +303,8 @@ class FastAWI:
 
     @property
     def price_range(self) -> int:
-        """The number of unit prices in any negotiation agenda (1: single-price worlds)."""
-        return 1
+        """The maximum number of unit prices in any negotiation agenda (1: single-price worlds, ``2b + 1`` with a price band ``b``)."""
+        return 2 * int(self._sim.market.price_band) + 1
 
     def penalty_multiplier(self, is_input: bool, unit_price: float | None) -> float:
         scale = self.penalties_scale

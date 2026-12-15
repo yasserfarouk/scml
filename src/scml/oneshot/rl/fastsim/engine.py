@@ -1,11 +1,12 @@
 """
-`FastSim`: a fast simulator of single-price, two-level OneShot worlds for RL training.
+`FastSim`: a fast simulator of single-price (or price-band), two-level OneShot worlds for RL training.
 
 It keeps only the game rules and replaces negmas' worlds and mechanisms by plain python state:
 
 - **Days** follow `SCML2024OneShotWorld.simulation_step`: exogenous contracts of the day, single price per
-  product taken from the trading prices at the start of the day, negotiations, then profits (`day_utility`,
-  identical to `OneShotUFun`), bankruptcy and the trading-price update.
+  product taken from the trading prices at the start of the day (or the band ``(max(1, v - b), v + b)`` around
+  it with ``price_band = b``), negotiations, then profits (`day_utility`, identical to
+  `OneShotUFun`, with each contract's own price), bankruptcy and the trading-price update.
 - **Negotiations** follow the schedule that `SAOMechanism` (``one_offer_per_step=False``, ``check_offers``,
   ``end_on_no_response``) produces with synchronous OneShot agents, as a deployed `OneShotRLAgent`
   experiences it in a competition world: in each round ``r`` (``0 .. neg_n_steps - 1``) every buyer moves
@@ -40,7 +41,7 @@ PartnerFactory = Callable[[type, FastAWI, int, dict[str, Any]], FastPartner]
 
 class FastSim:
     """
-    A fast single-price OneShot simulator (see the module docstring).
+    A fast single-price (or price-band) OneShot simulator (see the module docstring).
 
     Args:
         market: The episode's static data (`FastMarket.from_context` or `FastMarket.from_world`).
@@ -221,12 +222,16 @@ class FastSim:
 
     def _make_issues(self, product: int):
         m = self.market
-        v = int(m.single_prices(self.trading_prices)[product])
+        if m.price_band:
+            lo, hi = (int(_) for _ in m.price_ranges(self.trading_prices)[product])
+        else:
+            v = int(m.single_prices(self.trading_prices)[product])
+            lo = hi = v
         step = min(self.day, m.n_steps - 1)
         return [
             make_issue(m.quantity_range, name="quantity"),
             make_issue((step, step), name="time"),
-            make_issue((v, v), name="unit_price"),
+            make_issue((lo, hi), name="unit_price"),
         ]
 
     def _advance(self, moves: dict[int, dict[str, SAOResponse]] | None) -> None:
@@ -243,7 +248,7 @@ class FastSim:
         self._product = 1
         self.exogenous_summary = [(a, b) for a, b in m.exogenous_summary[self.day]] if m.publish_exogenous_summary else []
         self._os = make_os(self.issues[1])
-        self._v = int(self.issues[1][2].min_value)
+        self._pmin, self._pmax = int(self.issues[1][2].min_value), int(self.issues[1][2].max_value)
         self._qmin, self._qmax = m.quantity_range
         buyers = [i for i in range(m.n_agents) if m.levels[i] == 1 and not self.is_bankrupt[i]]
         sellers = [i for i in range(m.n_agents) if m.levels[i] == 0 and not self.is_bankrupt[i]]
@@ -278,7 +283,12 @@ class FastSim:
             q, t, p = outcome
         except (TypeError, ValueError):
             return False
-        return self._qmin <= q <= self._qmax and t == self.day and p == self._v
+        if not (self._qmin <= q <= self._qmax and t == self.day):
+            return False
+        if self._pmin == self._pmax:
+            return p == self._pmin
+        # a price band: any integer price of the issue
+        return self._pmin <= p <= self._pmax and p == int(p)
 
     def _agree(self, k: int, outcome: tuple) -> None:
         b, s = self._buyer[k], self._seller[k]
