@@ -2791,17 +2791,18 @@ class BilateralContext(BaseContext):
         params: tuple[dict[str, Any], ...] | None = None,
         config: dict[str, Any] | None = None,
         name: str | None = None,
+        one_offer_per_step: bool | None = None,
     ) -> SCMLBaseWorld:
         """Creates a world (see `BaseContext.make_world`); with `repeat_world`, from the random state of `construction_seed`."""
         if not self.repeat_world:
-            return super().make_world(types, params, config, name)
+            return super().make_world(types, params, config, name, one_offer_per_step=one_offer_per_step)
         if config is None:
             config = self.make_config()
         from scml.selfplay import preserved_random_state
 
         with preserved_random_state():
             seed_construction(self.construction_seed)  # type: ignore[arg-type]
-            return super().make_world(types, params, config, name)
+            return super().make_world(types, params, config, name, one_offer_per_step=one_offer_per_step)
 
     def _make_config(self) -> dict[str, Any]:
         levels = self.placeholder_levels if self.placeholder_levels is not None else (random.randint(0, 1),)
