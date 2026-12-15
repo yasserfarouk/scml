@@ -149,3 +149,31 @@ def test_market_from_context_matches_the_world(side):
     assert market.controller_types == expected.controller_types
     assert np.array_equal(market.catalog_prices, expected.catalog_prices)
     assert np.allclose(market.ex_qin, expected.ex_qin) and np.allclose(market.ex_qout, expected.ex_qout)
+
+
+@pytest.mark.parametrize("side", ["supplier", "consumer"])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_fast_partners_decide_as_the_real_agents_in_bilateral_worlds(side, seed):
+    """Each fast partner port runs next to the real agent (the partner of a Greedy factory) and must decide the same."""
+    from scml.oneshot.agents import EqualDistOneShotAgent, RandDistOneShotAgent
+
+    from .test_fastsim import _CHECKED, INF, _Checks
+
+    for partner in (GreedyOneShotAgent, RandDistOneShotAgent, EqualDistOneShotAgent):
+        random.seed(seed)
+        np.random.seed(seed)
+        context = BilateralContext(side=side, non_competitors=(partner,), n_steps=15)
+        config = context.make_config()
+        for p in config["agent_params"]:
+            t = p.get("controller_type", None)
+            if t is None:
+                continue
+            p["controller_type"] = _CHECKED.get(GreedyOneShotAgent if issubclass(t, Placeholder) else t, t)
+        params = context.world_params | config
+        params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
+        world = context.world_type(**params, one_offer_per_step=False)
+        _Checks.n, _Checks.failures = 0, []
+        world.run()
+        assert _Checks.n > 20, (partner.__name__, _Checks.n)
+        assert not _Checks.failures, f"{partner.__name__}: {len(_Checks.failures)} of {_Checks.n} differ, e.g. {_Checks.failures[:3]}"
+        assert not any(world.invalid_offers.values()), dict(world.invalid_offers)

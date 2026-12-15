@@ -321,24 +321,29 @@ class FastSyncRandom(FastPartner):
 
     def distribute_needs(self, t: float) -> dict[str, int]:
         dist = {}
-        for needs, all_partners in [
-            (self.awi.needed_supplies, self.awi.my_suppliers),
-            (self.awi.needed_sales, self.awi.my_consumers),
+        for needs, all_partners, issues in [
+            (self.awi.needed_supplies, self.awi.my_suppliers, self.awi.current_input_issues),
+            (self.awi.needed_sales, self.awi.my_consumers, self.awi.current_output_issues),
         ]:
             partners = [_ for _ in all_partners if _ in self.negotiators]
             n_partners = len(partners)
             if needs <= 0:
                 dist.update(dict(zip(partners, [0] * n_partners, strict=False)))
                 continue
+            qmax = int(issues[QUANTITY].max_value) if issues else int(needs)
             dist.update(
                 dict(
                     zip(
                         partners,
-                        distribute(
-                            int(needs * (1 + self._overordering_fraction(t))),
-                            n_partners,
-                            equal=self.equal_distribution,
-                            allow_zero=self.awi.allow_zero_quantity,
+                        # no partner gets more than the negotiation's largest quantity (e.g. with a single partner)
+                        (
+                            min(q, qmax)
+                            for q in distribute(
+                                int(needs * (1 + self._overordering_fraction(t))),
+                                n_partners,
+                                equal=self.equal_distribution,
+                                allow_zero=self.awi.allow_zero_quantity,
+                            )
                         ),
                         strict=False,
                     )
