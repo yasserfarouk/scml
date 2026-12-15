@@ -56,6 +56,7 @@ from scml.oneshot.rl.single_price import (
     is_single_price_context,
     is_single_price_world,
     world_price_band,
+    world_type_price_band,
 )
 
 try:  # PettingZoo is optional: the adapter only subclasses ParallelEnv when it is installed
@@ -596,7 +597,8 @@ def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
     expected = getattr(context, "world_type", None)
     if expected is not None and not world_type_matches(expected, type(world), same_year_rules=True):
         return False, f"{type(world).__name__} worlds do not follow the rules of {expected.__name__} worlds"
-    if expected is not None and not is_std_context(context):
+    if expected is not None and not is_std_context(context) and world_type_price_band(expected) is not None:
+        # world types forcing a price band (e.g. 2027 OneShot and its rule variants): the codec handles one band
         band, world_band = context_price_band(context), world_price_band(world)
         if band != world_band:
             return False, f"the world has the price band {world_band} but the codec handles the price band {band}"
