@@ -9,6 +9,7 @@ import pytest
 
 from scml.oneshot.common import is_system_agent
 from scml.oneshot.context import rule_group, world_type_matches
+from scml.oneshot.world import WorldRuleOverrideWarning
 from scml.std.agents import GreedyStdAgent, StdDoNothingAgent
 from scml.std.context import ANACStdContext
 from scml.std.world import (
@@ -153,13 +154,18 @@ def test_2027_unit_price_range_is_the_rule_fraction_around_the_catalog_price():
         assert unit_price == (max(1, int(round(p * (1 - f)))), max(1, int(round(p * (1 + f)))))
 
 
-def test_2027_world_applies_its_rules_even_when_passed_others():
+def test_2027_world_applies_its_rules_unless_passed():
     _seed()
     cfg = SCML2027StdWorld.generate(agent_types=[GreedyStdAgent], n_steps=5)
     assert cfg["info"]["cap_exogenous_quantities"] is True
-    cfg |= {"price_range_fraction": 0.1, "idle_line_cost_fraction": 0.0, "private_scoring_ufun": False}
     world = SCML2027StdWorld(**cfg)
-    for k, v in EXPECTED_WORLD_RULES.items():
+    for k, v in SCML2027_STD_WORLD_RULES.items():
+        assert getattr(world, k) == v, k
+    # passed values replace the rules, with a warning
+    passed = {"price_range_fraction": SCML2027_STD_WORLD_RULES["price_range_fraction"] + 0.05, "private_scoring_ufun": False}
+    with pytest.warns(WorldRuleOverrideWarning, match="price_range_fraction"):
+        world = SCML2027StdWorld(**(cfg | passed))
+    for k, v in passed.items():
         assert getattr(world, k) == v, k
     world.run()
 

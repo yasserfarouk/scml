@@ -1,5 +1,6 @@
 from typing import Any, ClassVar
 
+import attr
 import numpy as np
 from attr import define, field
 
@@ -16,6 +17,7 @@ from scml.oneshot.context import (
     Strength,
     SupplierContext,
     _apply_year_generate_defaults,
+    _same_value,
 )
 from scml.oneshot.world import (
     SCMLBaseWorld,
@@ -137,15 +139,20 @@ class GeneralStdContext(GeneralContext):
         Remarks:
             - The world fields of the context (`horizon`, `price_range_fraction`, `wide_price_range`,
               `one_time_per_negotiation`) are passed to the world (they were ignored before: the world
-              always used its default values). A value in ``world_params`` wins over the field. A world type that forces a
-              parameter (e.g. `SCML2027StdWorld`'s price range) still overrides it.
+              always used its default values). A value in ``world_params`` wins over the field.
+            - A field left at its default is not passed if the world type's ``world_rules`` set it (e.g.
+              `SCML2027StdWorld`'s price range): the rule applies. Another value replaces the rule's (the world warns).
         """
         config = super().make_config()
         world_params = self.world_params or {}
+        rules = getattr(self.world_type, "world_rules", None) or {}
+        fields = attr.fields_dict(type(self))
         for name in self._WORLD_FIELDS:
             if name in world_params or name in config:
                 continue
             value = getattr(self, name)
+            if name in rules and name in fields and _same_value(value, fields[name].default):
+                continue
             if name == "price_range_fraction" and isinstance(value, (tuple, list)):
                 value = float(np.random.uniform(*value))
             config[name] = value

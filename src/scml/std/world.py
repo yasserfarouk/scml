@@ -1,6 +1,6 @@
 from typing import Any, ClassVar
 
-from scml.oneshot.world import PLACEHOLDER_AGENT_PREFIX, SCMLBaseWorld
+from scml.oneshot.world import PLACEHOLDER_AGENT_PREFIX, SCMLBaseWorld, apply_world_rules
 
 __all__ = [
     "StdWorld",
@@ -219,7 +219,8 @@ SCML2027_STD_WORLD_RULES: dict[str, Any] = {
     # an exception in one agent does not abort the world (see SCMLBaseWorld)
     "isolate_agent_exceptions": True,
 }
-"""World parameters that `SCML2027StdWorld` always uses (they override anything passed)."""
+"""World parameters of `SCML2027StdWorld` (a parameter passed with another value replaces the rule's, with a
+`WorldRuleOverrideWarning`; see `scml.oneshot.world.apply_world_rules`)."""
 
 SCML2027_STD_TOURNAMENT_SIZE: dict[str, Any] = {
     "n_processes": (2, 4),
@@ -252,20 +253,22 @@ class SCML2027StdWorld(SCML2026StdWorld):
     """The SCML-standard simulation as used in SCML 2027.
 
     Remarks:
-        - World rules (always applied): `SCML2027_STD_WORLD_RULES`.
+        - World rules: `SCML2027_STD_WORLD_RULES` (a parameter passed to the world or to `generate` with another value
+          replaces the rule's, with a `WorldRuleOverrideWarning`).
         - Generated-world defaults (overridable by passing the parameter to `generate`): `SCML2027_STD_GENERATE_RULES`.
         - Everything else is as in SCML 2026 (= 2024).
     """
 
     world_rules: ClassVar[dict[str, Any]] = SCML2027_STD_WORLD_RULES
-    """World parameters always applied (overriding anything passed). Rule variants replace it in a subclass."""
+    """World parameters used unless passed (see `scml.oneshot.world.apply_world_rules`). Rule variants replace it in a
+    subclass."""
     generate_rules: ClassVar[dict[str, Any]] = SCML2027_STD_GENERATE_RULES
     """Defaults of `generate` (overridable by passing the parameter). Rule variants replace it in a subclass."""
     tournament_size: ClassVar[dict[str, Any]] = SCML2027_STD_TOURNAMENT_SIZE
     """Levels and factories per level of the year's tournament worlds (see `scml.oneshot.context.year_world_size`)."""
 
     def __init__(self, *args, **kwargs):
-        kwargs |= type(self).world_rules
+        kwargs = apply_world_rules(type(self), kwargs, warn=True, stacklevel=2)
         super().__init__(*args, **kwargs)
 
     @classmethod

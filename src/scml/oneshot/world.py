@@ -77,6 +77,9 @@ Implements the one shot version of SCML
 __all__ = [
     "SCMLBaseWorld",
     "make_candidate_world",
+    "apply_world_rules",
+    "world_rule_overrides",
+    "WorldRuleOverrideWarning",
     "OneShotWorld",
     "SCML2020OneShotWorld",
     "SCML2021OneShotWorld",
@@ -3376,6 +3379,50 @@ class SCML2026OneShotWorld(SCML2025OneShotWorld):
     pass
 
 
+class WorldRuleOverrideWarning(UserWarning):
+    """A parameter passed to a world (or to its ``generate``) replaces the value that a world rule of its type sets."""
+
+
+def _same_rule_value(a: Any, b: Any) -> bool:
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_same_rule_value(x, y) for x, y in zip(a, b, strict=True))
+    try:
+        return bool(np.all(np.asarray(a) == np.asarray(b))) if isinstance(a, np.ndarray) or isinstance(b, np.ndarray) else bool(a == b)
+    except Exception:
+        return False
+
+
+def world_rule_overrides(world_type: type, params: dict[str, Any]) -> dict[str, tuple[Any, Any]]:
+    """The world rules of `world_type` that `params` set to another value: ``{name: (rule value, passed value)}``."""
+    rules = getattr(world_type, "world_rules", None) or {}
+    return {k: (v, params[k]) for k, v in rules.items() if k in params and not _same_rule_value(params[k], v)}
+
+
+def apply_world_rules(world_type: type, params: dict[str, Any], warn: bool = False, stacklevel: int = 2) -> dict[str, Any]:
+    """
+    The parameters of a world of `world_type` built with `params`: the type's ``world_rules`` for every rule parameter
+    that `params` do not set, and `params` for everything else.
+
+    Args:
+        world_type: A world type (its ``world_rules`` class attribute, if any, gives the rules).
+        params: The parameters passed.
+        warn: Issue a `WorldRuleOverrideWarning` for every rule parameter that `params` set to another value.
+        stacklevel: Passed to `warnings.warn`.
+
+    Remarks:
+        - The result is a new dict; `params` is not changed.
+    """
+    rules = getattr(world_type, "world_rules", None) or {}
+    if warn:
+        for name, (rule, passed) in world_rule_overrides(world_type, params).items():
+            warnings.warn(
+                f"{world_type.__name__}: {name}={passed!r} is used instead of the world rule {name}={rule!r}",
+                WorldRuleOverrideWarning,
+                stacklevel=stacklevel + 1,
+            )
+    return dict(rules) | dict(params)
+
+
 SCML2027_ONESHOT_WORLD_RULES: dict[str, Any] = {
     # one unit price v per product (the trading price, rounded); the only price when price_band is 0
     "single_price": True,
@@ -3386,7 +3433,8 @@ SCML2027_ONESHOT_WORLD_RULES: dict[str, Any] = {
     # an exception in one agent does not abort the world (see SCMLBaseWorld)
     "isolate_agent_exceptions": True,
 }
-"""World parameters that `SCML2027OneShotWorld` always uses (they override anything passed)."""
+"""World parameters of `SCML2027OneShotWorld` (a parameter passed with another value replaces the rule's, with a
+`WorldRuleOverrideWarning`; see `apply_world_rules`)."""
 
 SCML2027_ONESHOT_FACTORIES_PER_LEVEL: int = 3
 """Number of factories at each level of SCML 2027 OneShot worlds (the runner `scml.utils.anac2027_oneshot`, the
@@ -3416,14 +3464,15 @@ class SCML2027OneShotWorld(SCML2026OneShotWorld):
     """Oneshot simulation as used in SCML 2027 competition.
 
     Remarks:
-        - World rules (always applied): `SCML2027_ONESHOT_WORLD_RULES`.
+        - World rules: `SCML2027_ONESHOT_WORLD_RULES` (a parameter passed to the world or to `generate` with another
+          value replaces the rule's, with a `WorldRuleOverrideWarning`).
         - Generated-world defaults (overridable by passing the parameter to `generate`):
           `SCML2027_ONESHOT_GENERATE_RULES` and, for two-level worlds, `SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS`.
         - Everything else is as in SCML 2026 (= 2024).
     """
 
     world_rules: ClassVar[dict[str, Any]] = SCML2027_ONESHOT_WORLD_RULES
-    """World parameters always applied (overriding anything passed). Rule variants replace it in a subclass."""
+    """World parameters used unless passed (see `apply_world_rules`). Rule variants replace it in a subclass."""
     generate_rules: ClassVar[dict[str, Any]] = SCML2027_ONESHOT_GENERATE_RULES
     """Defaults of `generate` (overridable by passing the parameter). Rule variants replace it in a subclass."""
     tournament_size: ClassVar[dict[str, Any]] = {"n_processes": 2}
@@ -3431,7 +3480,7 @@ class SCML2027OneShotWorld(SCML2026OneShotWorld):
     (see `scml.oneshot.context.year_world_size`)."""
 
     def __init__(self, *args, **kwargs):
-        kwargs |= type(self).world_rules
+        kwargs = apply_world_rules(type(self), kwargs, warn=True, stacklevel=2)
         super().__init__(*args, **kwargs)
 
     @classmethod
@@ -3466,7 +3515,8 @@ def make_candidate_world(
         base: A world type with `world_rules` / `generate_rules` class attributes (e.g. `SCML2027OneShotWorld` or
               `SCML2027StdWorld`).
         name: The name of the new type.
-        world_rules: World parameters always applied on top of ``base.world_rules`` (overriding anything passed).
+        world_rules: World parameters used on top of ``base.world_rules`` (see `apply_world_rules`): worlds of the new
+                     type use them unless passed, without a warning.
         generate_rules: Defaults of `generate` used on top of ``base.generate_rules`` (overridable by passing the
                         parameter to `generate`).
         doc: Docstring of the new type.

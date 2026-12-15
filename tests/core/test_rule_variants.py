@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import warnings
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from scml.oneshot.agents import RandDistOneShotAgent
 from scml.oneshot.context import GeneralContext
 from scml.oneshot.rl.single_price import is_single_price_context, is_single_price_world
-from scml.oneshot.world import SCML2026OneShotWorld, SCML2027OneShotWorld, make_candidate_world
+from scml.oneshot.world import SCML2026OneShotWorld, SCML2027OneShotWorld, WorldRuleOverrideWarning, make_candidate_world
 from scml.std.agents import GreedyStdAgent
 from scml.std.context import GeneralStdContext
 from scml.std.world import SCML2027_STD_GENERATE_RULES, SCML2027StdWorld
@@ -125,12 +126,12 @@ def test_price_band_in_rules_changes_single_price_context():
     assert not is_single_price_context(GeneralContext(world_type=cls))
     assert not is_single_price_context(GeneralContext(world_type=SCML2027OneShotWorld))
     assert is_single_price_context(GeneralContext(world_type=SinglePriceWorld))
-    # world_params cannot override a band the world type forces (as in the world)
-    assert is_single_price_context(GeneralContext(world_type=SinglePriceWorld, world_params={"price_band": 1}))
+    # world_params replace the band of the world type's rules (as in the world)
+    assert not is_single_price_context(GeneralContext(world_type=SinglePriceWorld, world_params={"price_band": 1}))
     assert not is_single_price_context(GeneralContext(world_type=_OpenBandWorld, world_params={"price_band": 1}))
 
 
-def test_generate_rules_apply_and_world_rules_cannot_be_overridden():
+def test_generate_rules_apply_and_passed_values_replace_world_rules():
     cls = make_candidate_world(
         SCML2027StdWorld,
         "StdVariant",
@@ -139,7 +140,12 @@ def test_generate_rules_apply_and_world_rules_cannot_be_overridden():
     )
     _seed()
     cfg = cls.generate(agent_types=[GreedyStdAgent], n_steps=5)
-    world = cls(**(cfg | {"horizon": 10, "price_range_fraction": 0.25}))
+    with pytest.warns(WorldRuleOverrideWarning, match="horizon=10"):
+        passed = cls(**(cfg | {"horizon": 10, "price_range_fraction": 0.1}))
+    assert passed.horizon == 10 and passed.price_range_fraction == 0.1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", WorldRuleOverrideWarning)
+        world = cls(**cfg)
     assert world.horizon == 7 and world.price_range_fraction == 0.1
     for profile in world.agent_profiles.values():
         level = profile.input_product

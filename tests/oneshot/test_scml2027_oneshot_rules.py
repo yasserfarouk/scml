@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import warnings
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from scml.oneshot.world import (
     SCML2027_ONESHOT_GENERATE_RULES,
     SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS,
     SCML2027_ONESHOT_WORLD_RULES,
+    WorldRuleOverrideWarning,
 )
 
 
@@ -42,8 +44,8 @@ def test_rule_values():
     assert SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS == [0.25, 0.25]
 
 
-def test_world_rules_are_always_applied():
-    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), price_band=0, private_scoring_ufun=False)
+def test_world_rules_apply_unless_passed():
+    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld))
     band = SCML2027_ONESHOT_WORLD_RULES["price_band"]
     assert w.price_band == band and w.private_scoring_ufun and w.isolate_agent_exceptions
     # a positive band replaces the single price
@@ -53,6 +55,21 @@ def test_world_rules_are_always_applied():
     assert 1 <= a.awi.price_range <= 2 * band + 1
     w26 = SCML2026OneShotWorld(**_cfg(SCML2026OneShotWorld))
     assert not w26.single_price and not w26.private_scoring_ufun and not w26.isolate_agent_exceptions
+
+
+def test_passed_parameters_replace_world_rules_with_a_warning():
+    rules = SCML2027_ONESHOT_WORLD_RULES
+    with pytest.warns(WorldRuleOverrideWarning) as record:
+        w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), price_band=0, private_scoring_ufun=not rules["private_scoring_ufun"])
+    messages = [str(r.message) for r in record if r.category is WorldRuleOverrideWarning]
+    assert any("price_band=0" in m and f"price_band={rules['price_band']!r}" in m for m in messages)
+    assert any("private_scoring_ufun" in m for m in messages)
+    assert w.price_band == 0 and w.single_price == rules["single_price"]
+    assert w.private_scoring_ufun == (not rules["private_scoring_ufun"])
+    # values equal to the rules: no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", WorldRuleOverrideWarning)
+        SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), **rules)
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
