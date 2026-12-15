@@ -108,6 +108,9 @@ replacement; they will be removed in a future version.
 
 **Bug fixes**
 
+* Year contexts (e.g. ``ANACOneShotContext(year=2027)``, ``make_marl_context(..., year=2027)``) keep the fields passed
+  explicitly to their constructor, also when the value equals the field's 2024 default, and copies made with
+  ``attrs.evolve`` (``deployment_context``) keep every field. Explicit world sizes were silently replaced by the year's.
 * RL deployment contexts check the world's own factories per level and production lines. They used to read
   ``world.info``, which keeps the generator's arguments (e.g. the ``(4, 8)`` range of factories per level), so a
   world with more partners than the codec handles was accepted.

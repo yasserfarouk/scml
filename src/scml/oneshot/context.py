@@ -1,3 +1,4 @@
+import contextvars
 import random
 import warnings
 from abc import ABC, abstractmethod
@@ -332,8 +333,8 @@ def _apply_year_generate_defaults(context: "BaseContext") -> None:
     """Replaces the fields a year-specific context left at their (2024) defaults by the year's generation rules.
 
     Remarks:
-        - Fields given explicitly are kept, except a value equal to the field's (2024) default, which cannot be
-          told apart from an omitted one and is replaced too.
+        - Fields passed explicitly to the constructor are kept (also when equal to the field's default), and so are
+          all fields of a copy made with ``attrs.evolve`` (which passes every field).
         - With this, a year-2027 context generates the same worlds as ``SCML2027OneShotWorld.generate``
           (the competition's worlds) and accepts them.
     """
@@ -346,15 +347,24 @@ def _apply_year_generate_defaults(context: "BaseContext") -> None:
     if not defaults:
         return
     fields = attr.fields_dict(type(context))
+    explicit = _explicit_fields(context)
     for name, value in defaults.items():
         f = fields.get(name)
-        if f is None:
+        if f is None or name in explicit:
             continue
         default = f.default.factory() if isinstance(f.default, attr.Factory) else f.default  # type: ignore[union-attr]
         if _same_value(getattr(context, name), default):
             object.__setattr__(context, name, value)
     if size is not None:
-        _fit_partner_ranges(context, size["n_agents_per_process"])
+        per_level = size["n_agents_per_process"]
+        if "n_agents_per_process" in explicit:
+            given = getattr(context, "n_agents_per_process", None)
+            if isinstance(given, Iterable) and not isinstance(given, str):
+                given = [int(_) for _ in given]
+                per_level = (min(given), max(given))
+            elif given is not None:
+                per_level = (int(given), int(given))
+        _fit_partner_ranges(context, per_level, explicit)
 
 
 def _size_value(name: str, x: tuple[int, int]) -> Any:
@@ -364,7 +374,7 @@ def _size_value(name: str, x: tuple[int, int]) -> Any:
     return x
 
 
-def _fit_partner_ranges(context: "BaseContext", per_level: tuple[int, int]) -> None:
+def _fit_partner_ranges(context: "BaseContext", per_level: tuple[int, int], explicit: frozenset[str] = frozenset()) -> None:
     """Replaces the partner-number ranges a context left at the 2024 defaults (`N_SUPPLIERS`, `N_CONSUMERS` and the
     matching competitor ranges) by the ranges that the year's factories per level allow."""
     lo, hi = per_level
@@ -374,13 +384,39 @@ def _fit_partner_ranges(context: "BaseContext", per_level: tuple[int, int]) -> N
         ("n_competitors", (N_CONSUMERS[0] - 1, N_CONSUMERS[1] - 1), (lo - 1, hi - 1)),
         ("n_competitors", (N_SUPPLIERS[0] - 1, N_SUPPLIERS[1] - 1), (lo - 1, hi - 1)),
     ):
+        if name in explicit:
+            continue
         current = getattr(context, name, None)
         if isinstance(current, Iterable) and _same_value(tuple(current), legacy):
             object.__setattr__(context, name, value)
 
 
+_EXPLICIT_FIELDS: contextvars.ContextVar[tuple[int, dict[str, Any]] | None] = contextvars.ContextVar("_EXPLICIT_FIELDS", default=None)
+"""``(id of the context being created, the fields its caller passed and their values)``, set by `Context.__new__` and
+read by `_apply_year_generate_defaults` while that context initializes."""
+
+
+def _explicit_fields(context: "Context") -> frozenset[str]:
+    """The fields the caller passed when creating `context` and that still have the passed value.
+
+    A field that a subclass ``__init__`` replaced by its own fixed value does not count. Empty if unknown (e.g. for an
+    unpickled context)."""
+    entry = _EXPLICIT_FIELDS.get()
+    if entry is None or entry[0] != id(context):
+        return frozenset()
+    return frozenset(name for name, value in entry[1].items() if _same_value(getattr(context, name, None), value))
+
+
 class Context(ABC):
     """A context used for generating worlds satisfying predefined conditions and testing for them"""
+
+    def __new__(cls, *args, **kwargs):
+        # Record what the caller passed (before any subclass __init__ adds its own fixed values), so that year
+        # contexts keep explicit fields (see `_apply_year_generate_defaults`). `attrs.evolve` passes every field.
+        obj = super().__new__(cls)
+        names = [a.name for a in attr.fields(cls) if a.init] if attr.has(cls) else []
+        _EXPLICIT_FIELDS.set((id(obj), dict(zip(names, args, strict=False)) | dict(kwargs)))
+        return obj
 
     def __call__(self, *args, **kwargs):
         return self.generate(*args, **kwargs)
