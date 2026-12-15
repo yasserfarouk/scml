@@ -234,6 +234,36 @@ def _tuple_outcome(result: tuple[SAOResponse | None, bool]) -> tuple[SAOResponse
     return response, has_exceptions
 
 
+def _step_with_breakdown(rng: random.Random, probability: float):
+    """Creates a replacement for `Mechanism.step` that may end the negotiation without agreement after a round.
+
+    After a step that completes a round (every step, or every second step when the mechanism processes one offer per
+    step) and leaves the negotiation running, the negotiation breaks (ends without agreement, as when a negotiator
+    ends it) with the given probability. Steps that end the negotiation (agreement, timeout, ending by a negotiator)
+    are returned untouched and make no draw.
+    """
+
+    def step(self, action=None):
+        before = self._current_state.step
+        state = type(self).step(self, action)
+        per_round = 2 if getattr(self, "_one_offer_per_step", False) else 1
+        current = self._current_state
+        if (
+            current.running
+            and not current.waiting
+            and current.agreement is None
+            and current.step > before
+            and current.step % per_round == 0
+            and rng.random() < probability
+        ):
+            current.running, current.broken, current.timedout = False, True, False
+            self.on_negotiation_end()
+            return self.state
+        return state
+
+    return step
+
+
 def _recording_safe_counter(self, negotiator, *args, **kwargs):
     """`SAOMechanism._safe_counter` that also records the offers it discards as invalid.
 
@@ -331,6 +361,18 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
                                (`OneShotSyncAgent`) that propose first in some negotiations and respond first in
                                others may answer before they have every partner's offer (the mechanism breaks waiting
                                loops between sync agents).
+        negotiation_breakdown_probability: Probability, in ``[0, 1)``, that a negotiation that is still running after
+                                           a round ends without agreement (the negotiators are told as for any other
+                                           failure, e.g. through `on_negotiation_failure`). Every running negotiation is
+                                           drawn independently after every round (one step of the mechanism, or two
+                                           when `one_offer_per_step` is set), from a dedicated generator seeded from the
+                                           state of the global generators when the world is created, so it does not
+                                           affect any other random stream. An agreement reached in a round always
+                                           stands: the draw is only made for negotiations that have not ended. The
+                                           default of zero changes nothing and makes no random draw.
+                                           The hook is a wrapper that `on_negotiation_start` installs on the `step`
+                                           method of each mechanism (like the invalid offer recorder), so it applies to
+                                           sync and non-sync agents and to every world type derived from this class.
         **kwargs: Other parameters that are passed directly to `SCML2020World` constructor.
 
     """
@@ -407,9 +449,23 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         isolate_agent_exceptions: bool = False,
         price_band: int = 0,
         negotiation_initiator: str = "buyer",
+        negotiation_breakdown_probability: float = 0.0,
         **kwargs,
     ):
         self._verbose = verbose
+        if (
+            isinstance(negotiation_breakdown_probability, bool)
+            or not isinstance(negotiation_breakdown_probability, (int, float, np.integer, np.floating))
+            or not (0 <= negotiation_breakdown_probability < 1)
+        ):
+            raise ValueError(f"negotiation_breakdown_probability must be a number in [0, 1) (got {negotiation_breakdown_probability!r})")
+        self.negotiation_breakdown_probability = float(negotiation_breakdown_probability)
+        # Dedicated generator for breakdowns, seeded like the one of the "random" initiator (without advancing the
+        # global generators). It is only created, and only drawn from, when the probability is positive.
+        self._breakdown_rng: random.Random | None = None
+        if self.negotiation_breakdown_probability > 0:
+            digest = hashlib.sha256(repr(("breakdown", random.getstate(), np.random.get_state()[1].tolist())).encode()).digest()
+            self._breakdown_rng = random.Random(int.from_bytes(digest[:8], "big"))
         if negotiation_initiator not in ("buyer", "seller", "random"):
             raise ValueError(f"negotiation_initiator must be 'buyer', 'seller' or 'random' (got {negotiation_initiator!r})")
         self.negotiation_initiator = negotiation_initiator
@@ -563,6 +619,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         self.bulletin_board.record("settings", self.single_price, "single_price")
         self.bulletin_board.record("settings", self.price_band, "price_band")
         self.bulletin_board.record("settings", self.negotiation_initiator, "negotiation_initiator")
+        self.bulletin_board.record("settings", self.negotiation_breakdown_probability, "negotiation_breakdown_probability")
         self.bulletin_board.record("settings", publish_trading_prices, "public_trading_prices")
         self.bulletin_board.record("settings", publish_exogenous_summary, "public_exogenous_summary")
         self.bulletin_board.record("settings", financial_report_period, "financial_report_period")
@@ -621,6 +678,7 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
             single_price=self.single_price,
             price_band=self.price_band,
             negotiation_initiator=self.negotiation_initiator,
+            negotiation_breakdown_probability=self.negotiation_breakdown_probability,
             financial_report_period=financial_report_period,
             exogenous_force_max=exogenous_force_max,
             compact=compact,
@@ -2856,6 +2914,9 @@ class SCMLBaseWorld(TimeInAgreementMixin, World[OneShotAWI, DefaultOneShotAdapte
         if mechanism is not None and hasattr(mechanism, "_safe_counter") and not hasattr(mechanism, "_scml_invalid_offers"):
             mechanism._scml_invalid_offers = []
             mechanism._safe_counter = types.MethodType(_recording_safe_counter, mechanism)
+        if mechanism is not None and self._breakdown_rng is not None and not hasattr(mechanism, "_scml_breakdown"):
+            mechanism._scml_breakdown = True
+            mechanism.step = types.MethodType(_step_with_breakdown(self._breakdown_rng, self.negotiation_breakdown_probability), mechanism)
         return super().on_negotiation_start(info)
 
     def on_negotiation_end(self, info: NegotiationInfo):

@@ -234,6 +234,11 @@ class OneShotAWI(AgentWorldInterface):
         return 1 if getattr(self._world, "single_price", False) else 2
 
     @property
+    def negotiation_breakdown_probability(self) -> float:
+        """The probability that a running negotiation ends without agreement after each round (0.0 when the world has none)."""
+        return float(getattr(self._world, "negotiation_breakdown_probability", 0.0))
+
+    @property
     def n_products(self) -> int:
         """Returns the number of products in the system"""
         return len(self._world.catalog_prices)
