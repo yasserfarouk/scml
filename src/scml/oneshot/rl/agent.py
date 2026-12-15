@@ -39,13 +39,13 @@ class OneShotRLAgent(OneShotPolicy):
     Remarks:
         - Default codec: if `action_decoders` is not given, every model uses a `FlexibleActionDecoder`
           for the context of its observation encoder (it was `ANACOneShotContext` which, for a model trained
-          in another context, gave a different action space). If the world has a single price per negotiation (SCML 2027), the
+          in another context, gave a different action space). If the world has a single price per negotiation, the
           defaults are instead the price-free codec of `default_single_price_codec` (spaces
           identical to the encoder and decoder that `make_action_decoder` and `make_observation_encoder` return for
           ``make_single_price_context(ANACOneShotContext)``), and `observation_encoders` may also be
           omitted (one `PriceFreeObservationEncoder` per model). A default action decoder paired with a
           given price-aware observation encoder stays a `FlexibleActionDecoder`.
-        - In a price-band world (world parameter ``price_band = b > 0``) the defaults are the price-aware
+        - In a price-band world (world parameter ``price_band = b > 0``, e.g. SCML 2027) the defaults are the price-aware
           codec of `default_price_band_codec` (``n_prices = 2b + 1``). The price-free codec is never used
           outside single-price worlds: their model is skipped (see `context_switch`).
         - With a `PriceFreeObservationEncoder` (or any encoder in a price-band world), the model is called once per negotiation round: the

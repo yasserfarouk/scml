@@ -478,7 +478,7 @@ def fast_simulator_unsupported(context: BaseContext) -> str | None:
     Why the fast simulator (`scml.oneshot.rl.fastsim`) cannot simulate the worlds of `context` (`None` if it can).
 
     Remarks:
-        The fast simulator supports single-price (SCML 2027) or price-band OneShot contexts whose non-controlled agents
+        The fast simulator supports single-price or price-band (e.g. SCML 2027) OneShot contexts whose non-controlled agents
         (``non_competitors``) all have a fast port (`scml.oneshot.rl.fastsim.FAST_PARTNERS`) and whose
         ``negotiation_initiator`` is ``"buyer"`` or ``"seller"`` (`scml.oneshot.rl.fastsim.SUPPORTED_INITIATORS`).
     """
@@ -487,7 +487,7 @@ def fast_simulator_unsupported(context: BaseContext) -> str | None:
     if is_std_context(context):
         return "the fast simulator does not support standard-track (std) worlds"
     if not (is_single_price_context(context) or is_price_band_context(context)):
-        return "the fast simulator supports single-price (2027) or price-band OneShot contexts only"
+        return "the fast simulator supports single-price or price-band OneShot contexts only"
     from scml.oneshot.rl.fastsim.market import SUPPORTED_INITIATORS
     from scml.oneshot.rl.single_price import context_negotiation_initiator
 
@@ -548,14 +548,15 @@ def make_rl_env(
         context: The context generating the worlds, with ONE placeholder (the controlled factory). If `None`,
                  ``make_marl_context(1, year, track=track, **context_params)``: competition-like worlds.
         fast: The simulator. ``True`` (or ``"fast"``): `scml.oneshot.rl.fastsim.FastOneShotEnv` (single-price
-              or price-band 2027 OneShot worlds with built-in partners; many times faster); raises `ValueError` for other
+              or price-band OneShot worlds, e.g. 2027, with built-in partners; many times faster); raises `ValueError` for other
               contexts. ``False`` (or ``"standard"``): `OneShotEnv` (`StdEnv` for std contexts), which runs
               real worlds of any year. ``"auto"``: the fast simulator whenever it supports the context.
         observation_encoder: Any observation encoder, or a callable creating one from the context. Default: that
-                             of a deployed `OneShotRLAgent` (price-free in single-price worlds).
+                             of a deployed `OneShotRLAgent` (price-free in single-price worlds, price-aware with
+                             ``n_prices = 2b + 1`` in price-band worlds).
         action_decoder: Any action decoder, or a callable creating one from the context. Default: as above.
         reward_function: The reward (default: the change of the agent's score).
-        year: Competition year (only used if `context` is `None`; 2027 means single-price worlds).
+        year: Competition year (only used if `context` is `None`; the worlds follow that year's rules).
         track: ``oneshot`` or ``std`` (only used if `context` is `None`).
         observation_encoder_params: Extra parameters of the default observation encoder.
         action_decoder_params: Extra parameters of the default action decoder.

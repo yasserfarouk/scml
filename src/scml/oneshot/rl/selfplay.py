@@ -474,7 +474,20 @@ def _codec_context(track: str, year: int, world_params: dict[str, Any] | None = 
             context = attrs.evolve(context, n_processes=(min(lo, nlo), max(hi, nhi)))
     if world_type is not None:
         object.__setattr__(context, "world_type", world_type)
+    _check_forced_prices(context.world_type, world_params)
     return deployment_context(context)
+
+
+def _check_forced_prices(world_type: type, world_params: dict[str, Any] | None) -> None:
+    """Raises if `world_params` set a price rule that the world type's ``world_rules`` replace (it would be ignored)."""
+    rules = getattr(world_type, "world_rules", None) or {}
+    for name in ("price_band", "single_price"):
+        if world_params and name in world_params and name in rules and world_params[name] != rules[name]:
+            raise ValueError(
+                f"{world_type.__name__} worlds always use {name}={rules[name]!r} (its world_rules), so world_params"
+                f" {name}={world_params[name]!r} would be ignored: pass a rule variant as world_type instead (e.g."
+                " scml.oneshot.rl.single_price.price_band_world_type)"
+            )
 
 
 def _make_encoder_or_decoder(coder: Any, context: BaseContext, kind: type) -> Any:
@@ -623,8 +636,9 @@ def make_selfplay_env(
 
     Args:
         track: ``"oneshot"`` or ``"std"``.
-        year: Competition year (worlds and generator of that year; 2027 OneShot worlds have a single price).
-        fast: The simulator, as in `scml.oneshot.rl.marl.make_marl_env` (the fast one supports 2027 OneShot only, with or without a price band).
+        year: Competition year (worlds and generator of that year, with that year's rules).
+        fast: The simulator, as in `scml.oneshot.rl.marl.make_marl_env` (the fast one supports single-price and price-band
+              OneShot worlds, e.g. 2027).
         agents_per_level: The world size, e.g. ``(4, 5)``. ``None``: one size drawn (with `size_seed`) from the
                           generator's range (`selfplay_sizes`). Ignored with `pad` (all sizes of the range are used).
         pad: Train on every size of the range, padded to the largest (see `SelfPlayMAEnv`).
@@ -646,7 +660,8 @@ def make_selfplay_env(
                  generator. The policy controls every placeholder of its worlds: with a placeholder in every factory
                  (e.g. an `scml.placement.AllFactoriesContext`) there are no built-in agents; otherwise the
                  context's built-in agents run the other factories. Its world type sets the track (`track` is
-                 ignored); `year` still chooses the default codec, which must agree with it on single prices.
+                 ignored); `year` still chooses the default codec, which must agree with it on the prices per
+                 negotiation (single price, price band).
                  Cannot be combined with `agents_per_level`, `pad`, `n_steps`, `n_processes`,
                  `tournament_kwargs`, `world_params` or `world_type` (set those in the context). The world size is `context_size(context)`.
         check_context: With `context` only: check that the codec accepts worlds sampled from the context (same
@@ -681,15 +696,16 @@ def make_selfplay_env(
     track = _check_track(track)
     codec_context = _codec_context(track, year, world_params, world_type)
     if context is not None:
-        from scml.oneshot.rl.single_price import is_single_price_context
+        from scml.oneshot.rl.single_price import context_price_band, is_single_price_context
 
-        if is_single_price_context(context) != is_single_price_context(codec_context) and (
-            observation_encoder is None or action_decoder is None
-        ):
+        def _prices(c: BaseContext) -> str:
+            band = context_price_band(c)
+            return f"the price band {band}" if band else ("a single price" if is_single_price_context(c) else "several prices")
+
+        if _prices(context) != _prices(codec_context) and (observation_encoder is None or action_decoder is None):
             raise ValueError(
-                f"The context {'has' if is_single_price_context(context) else 'does not have'} single-price worlds but the"
-                f" default codec of {year=} {'does not' if is_single_price_context(context) else 'does'}: pass the year of"
-                " the context's world type (or your own codec)"
+                f"The context's worlds have {_prices(context)} per negotiation but the worlds of the default codec of"
+                f" {year=} have {_prices(codec_context)}: pass the year of the context's world type (or your own codec)"
             )
     min_factories_per_level, max_factories_per_level, n_processes_range = _year_size(
         track, year, min_factories_per_level, max_factories_per_level, n_processes

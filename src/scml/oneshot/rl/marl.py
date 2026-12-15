@@ -19,9 +19,10 @@ Remarks:
       ``pettingzoo``, `make_sb3_vec_env` needs ``supersuit`` and ``stable-baselines3``, and
       `train_shared_policy` / `train_best_response` need ``stable-baselines3``
       (``pip install "scml[marl]"``).
-    - By default worlds follow the 2027 rules (one price per negotiation) and the price-free codec is
-      used. This is the codec `OneShotRLAgent` uses by default in 2027 worlds, so a trained model is
-      deployed by passing only the model (see `rl_agent_params`).
+    - By default worlds follow the 2027 rules (a band of prices around one price per negotiation) and the
+      codec is the one `make_observation_encoder` / `make_action_decoder` choose for them (price-aware, one
+      index per price of the band). This is the codec `OneShotRLAgent` uses by default in 2027 worlds, so a
+      trained model is deployed by passing only the model (see `rl_agent_params`).
 """
 
 from __future__ import annotations
@@ -50,7 +51,12 @@ from scml.oneshot.rl.price_free import make_action_decoder, make_observation_enc
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import RewardFunction
-from scml.oneshot.rl.single_price import make_single_price_context
+from scml.oneshot.rl.single_price import (
+    context_price_band,
+    is_single_price_context,
+    is_single_price_world,
+    world_price_band,
+)
 
 try:  # PettingZoo is optional: the adapter only subclasses ParallelEnv when it is installed
     from pettingzoo import ParallelEnv as _ParallelEnvBase
@@ -96,7 +102,7 @@ def make_marl_context(
 
     Args:
         n_agents: Number of controlled factories per world.
-        year: Competition year. From 2027 on worlds have a single price per negotiation.
+        year: Competition year. The worlds follow the year's rules (e.g. the price band of 2027 OneShot worlds).
         context_type: The context type (default: `ANACOneShotContext`, or `ANACStdContext` for the std track,
                       i.e. competition-like worlds).
         track: ``oneshot`` or ``std``.
@@ -123,8 +129,6 @@ def make_marl_context(
     kwargs.setdefault("placeholder_types", (Placeholder,) * n_agents)
     if len(kwargs["placeholder_types"]) != n_agents:
         raise ValueError(f"Got {len(kwargs['placeholder_types'])} placeholder_types for {n_agents=}")
-    if year >= 2027:
-        return make_single_price_context(context_type, year=year, **kwargs)
     return context_type(year=year, **kwargs)  # type: ignore[call-arg]
 
 
@@ -161,10 +165,11 @@ def make_marl_env(
         context: The context generating the worlds. Its ``placeholder_types`` define the controlled
                  factories. If `None`, ``make_marl_context(n_agents, year, **context_params)`` is used.
         n_agents: Number of controlled factories (only used if `context` is `None`).
-        year: Competition year (only used if `context` is `None`; 2027 means single-price worlds).
+        year: Competition year (only used if `context` is `None`; the worlds follow that year's rules).
         reward_function: One reward function for all agents or one per agent (default: score change).
         observation_encoder: Any observation encoder, or a callable creating one from the context. Default:
-                             `make_observation_encoder` (price-free in single-price worlds). Every agent gets
+                             `make_observation_encoder` (price-free in single-price worlds, price-aware with one
+                             index per price of the band in price-band worlds). Every agent gets
                              its own copy.
         action_decoder: Any action decoder, or a callable creating one from the context. Default: `make_action_decoder`.
         observation_encoder_params: Extra parameters of the default observation encoder.
@@ -173,7 +178,7 @@ def make_marl_env(
                context is read from its world type; std worlds use `StdMAEnv` and the std flexible codec.
         fast: Use the fast simulator (`scml.oneshot.rl.fastsim.FastOneShotMAEnv`, ~25x more simulated days per
               second, and the policy is queried exactly when a deployed `OneShotRLAgent` is). It supports
-              single-price (2027) and price-band OneShot contexts with built-in partners. ``"auto"`` uses it when it
+              single-price and price-band (e.g. 2027) OneShot contexts with built-in partners. ``"auto"`` uses it when it
               supports the context, and `OneShotMAEnv` otherwise. ``True`` raises `ValueError` if it cannot.
               ``"fast"``/``"standard"`` are aliases of ``True``/``False``. See `scml.oneshot.rl.make_rl_env` for
               the single-agent counterpart.
@@ -193,7 +198,8 @@ def make_marl_env(
 
     Returns:
         A `OneShotMAEnv` with the codec of `make_observation_encoder` / `make_action_decoder`:
-        the price-free codec in single-price (2027) worlds, the price-aware flexible codec otherwise.
+        the price-free codec in single-price worlds, the price-aware flexible codec otherwise (with
+        ``n_prices = 2b + 1`` in price-band worlds, e.g. 2027 OneShot worlds).
         It uses the fast settings (synchronous negotiator calls, no per-step detail logs).
 
     Remarks:
@@ -544,7 +550,7 @@ def _max(x: Any) -> int:
 
 
 def _structurally_valid(context: BaseContext, world: Any) -> tuple[bool, str]:
-    """Whether the codec of `context` can encode the world: same rules (year group, track, single price), a number
+    """Whether the codec of `context` can encode the world: same rules (year group, track, single price or price band), a number
     of levels the context generates (its value, or any value of its range) and at most as many lines as the context
     allows. More factories per level than the context allows are accepted with a `GroupingWarning` (the codec has one
     slot per partner for the context's largest number, so partners then share slots)."""
@@ -590,6 +596,12 @@ def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
     expected = getattr(context, "world_type", None)
     if expected is not None and not world_type_matches(expected, type(world), same_year_rules=True):
         return False, f"{type(world).__name__} worlds do not follow the rules of {expected.__name__} worlds"
+    if expected is not None and not is_std_context(context):
+        band, world_band = context_price_band(context), world_price_band(world)
+        if band != world_band:
+            return False, f"the world has the price band {world_band} but the codec handles the price band {band}"
+        if band == 0 and is_single_price_context(context) and not is_single_price_world(world):
+            return False, "the world has more than one price per negotiation but the codec handles single-price worlds"
     return True, ""
 
 
@@ -693,7 +705,7 @@ def rl_agent_params(
     """
     policy = model_wrapper(model, deterministic=deterministic) if hasattr(model, "predict") else model
     if context is None:
-        context = make_single_price_context(ANACOneShotContext)
+        context = ANACOneShotContext(year=2027)
     deploy = deployment_context(context)
     obs_encoder, action_decoder = _default_codec(deploy, {}, {})
     params: dict[str, Any] = {"models": [policy], "observation_encoders": [obs_encoder], "action_decoders": [action_decoder]}
@@ -719,7 +731,7 @@ def evaluate_single_factory(
         n_worlds: Number of worlds. World ``i`` is generated with seed ``seed + i`` for every candidate, so all
                   candidates face the same initial world (same factory, partners, exogenous contracts).
         context: Generates the worlds; its placeholder is the evaluated factory. Default: 2027 competition
-                 worlds (``make_single_price_context(ANACOneShotContext)``) whose other factories run built-in
+                 worlds (``ANACOneShotContext(year=2027)``) whose other factories run built-in
                  agents. To evaluate against other agents (e.g. past winners) pass a context with those as
                  ``non_competitors``.
         seed: Base seed.
@@ -737,7 +749,7 @@ def evaluate_single_factory(
 
             context = ANACStdContext(year=2027, **kw)
         else:
-            context = make_single_price_context(ANACOneShotContext, **kw)
+            context = ANACOneShotContext(year=2027, **kw)
     rl_type = OneShotRLAgent
     if is_std_context(context):
         from scml.std.rl import StdRLAgent
