@@ -2,55 +2,69 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from scml.oneshot.agents.rand import EqualDistOneShotAgent
+from scml.oneshot.agents.rand import SyncRandomOneShotAgent
 from scml.oneshot.rl.agent import OneShotRLAgent
 
 if TYPE_CHECKING:
     from scml.oneshot.agent import OneShotAgent
     from scml.oneshot.rl.pretrained import MLPPolicy
 
-__all__ = ["PretrainedRLOneShotAgent"]
+__all__ = ["PretrainedRLOneShotAgent", "DEFAULT_POLICIES"]
+
+
+DEFAULT_POLICIES = ("oneshot_2027_buyer",)
+"""The policies `PretrainedRLOneShotAgent` runs by default (files of `scml.oneshot.rl.pretrained.PRETRAINED_DIR`)."""
 
 
 class PretrainedRLOneShotAgent(OneShotRLAgent):
     """
-    A OneShot agent run by a small RL policy trained with scml's default codec.
+    A OneShot agent run by small RL policies shipped with scml (or your own), falling back to a built-in agent elsewhere.
 
     Args:
-        policy: A `scml.oneshot.rl.pretrained.MLPPolicy`, the path of a saved one, or the name of a policy shipped
-                with scml in `scml.oneshot.rl.pretrained.PRETRAINED_DIR` (default ``"oneshot_2027"``; no policy is
-                shipped yet, so pass your own).
-        fallback_type: The agent used in worlds the policy's codec cannot encode (e.g. worlds with several prices
-                       per negotiation, before 2027).
+        policy: A policy or several: each a `scml.oneshot.rl.pretrained.MLPPolicy`, the path of a saved one or the
+                name of a policy shipped with scml in `scml.oneshot.rl.pretrained.PRETRAINED_DIR`. Default:
+                `DEFAULT_POLICIES` (the 2027 last-level buyer).
+        fallback_type: The agent used where no policy's codec accepts the agent's position (e.g. a first-level
+                       factory with the default policies, or worlds before 2027). Default: `SyncRandomOneShotAgent`, the
+                       strongest built-in at the first level of 2027 worlds (against the built-ins and past finalists).
         fallback_params: Parameters of the fallback agent.
-        *args, **kwargs: As `OneShotRLAgent` (its models and codec are set from the policy).
+        *args, **kwargs: As `OneShotRLAgent` (its models and codec are set from the policies).
 
     Remarks:
-        - The policy runs with numpy only: no stable-baselines3 or torch is needed.
-        - It was trained by `scml.oneshot.rl.pretrained.train_default_policy`, which also reproduces it, and it uses
-          the codec recorded in its file, so it keeps working when the defaults of the codec change.
-        - Worlds with more partners per side than the codec's slots are handled with a ``GroupingWarning``
-          (partners share slots).
+        - The policies run with numpy only: no stable-baselines3 or torch is needed.
+        - Each policy uses the codec recorded in its file (see `scml.oneshot.rl.pretrained.policy_codec`), so it keeps
+          working when the defaults of the codec change. The first policy whose codec accepts the agent's position
+          (checked when the world starts) runs the agent.
+        - The shipped buyer (``oneshot_2027_buyer``, one-sided codec, SAC, 10,441 parameters) was trained in the fast
+          simulator against the built-ins and fine-tuned against past finalists.
     """
 
     def __init__(
         self,
         *args,
-        policy: str | Path | MLPPolicy = "oneshot_2027",
-        fallback_type: type[OneShotAgent] | None = EqualDistOneShotAgent,
+        policy: str | Path | MLPPolicy | Sequence[str | Path | MLPPolicy] = DEFAULT_POLICIES,
+        fallback_type: type[OneShotAgent] | None = SyncRandomOneShotAgent,
         fallback_params: dict[str, Any] | None = None,
         **kwargs,
     ):
         from scml.oneshot.rl.pretrained import load_policy, policy_codec
 
-        p = load_policy(policy)
-        encoder, decoder = policy_codec(p.meta)
-        check_policy_codec(p, encoder, decoder)
-        params = {"models": [p], "observation_encoders": [encoder], "action_decoders": [decoder], "fallback_type": fallback_type}
-        self.policy = p
+        policies = [load_policy(p) for p in (policy if isinstance(policy, list | tuple) else [policy])]
+        if not policies:
+            raise ValueError("No policy given")
+        encoders, decoders = [], []
+        for p in policies:
+            encoder, decoder = policy_codec(p.meta)
+            check_policy_codec(p, encoder, decoder)
+            encoders.append(encoder)
+            decoders.append(decoder)
+        params = {"models": policies, "observation_encoders": encoders, "action_decoders": decoders, "fallback_type": fallback_type}
+        self.policies = policies
+        self.policy = policies[0]
         super().__init__(*args, fallback_params=fallback_params, **(params | kwargs))
 
 

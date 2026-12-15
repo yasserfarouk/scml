@@ -96,8 +96,12 @@ Unreleased
 * ``scml.oneshot.rl.networks``: a partner-set policy network (a network shared by partners combined with a network
   over the general state and a summary of all partners) for stable-baselines3 (``PartnerSetPolicy``) and its numpy
   runner ``SetPolicy`` (``export_set_policy``).
-* ``scml.oneshot.agents.PretrainedRLOneShotAgent``: runs such a policy file, falling back to another agent in worlds its
-  codec does not support. No policy is shipped yet, so it is not among the built-in agents.
+* ``scml.oneshot.agents.PretrainedRLOneShotAgent``: runs one or several policy files, each where its codec accepts the
+  agent's position, and falls back to another agent elsewhere (default ``SyncRandomOneShotAgent``, the strongest
+  built-in at the first level of 2027 worlds). Its default policy is the shipped 2027 last-level buyer
+  (``oneshot_2027_buyer``: one-sided codec, SAC, 10,441 parameters), so first-level factories use the fallback. It is
+  not among the built-in agents of tournaments.
+* ``policy_codec`` rebuilds one-sided codecs (``codec="onesided"``; ``onesided_policy_meta`` gives the meta to store).
 * One-sided encoder options (off by default, so the original observation and policies trained on it are unchanged):
   ``market`` adds the balance of today's exogenous supply and demand of the market and the trading-price trend of the
   agent's product to the general block; ``others`` adds, to every partner slot, today's negotiations with the agent's

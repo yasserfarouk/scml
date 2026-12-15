@@ -105,7 +105,7 @@ def test_shipped_policies_are_small_and_load():
     for f in files:
         assert f.stat().st_size < 1_000_000, f
         p = load_policy(f.stem)
-        assert p.meta["observation_encoder"] and p.meta["action_decoder"] and p.meta["recipe"]
+        assert p.meta["observation_encoder"] and p.meta["action_decoder"] and p.meta["recipe"] and p.meta["context"]
         PretrainedRLOneShotAgent(policy=p)  # raises if the pinned codec does not give the policy's spaces
 
 
@@ -116,9 +116,7 @@ def test_unknown_policy_name_fails_loudly():
 
 @pytest.fixture(scope="module")
 def tiny_policy(tmp_path_factory):
-    """A shipped policy if there is one, else a tiny policy trained here (the agent's plumbing does not need a good one)."""
-    if SHIPPED:
-        return str(SHIPPED[0])
+    """A tiny default-codec policy trained here (the agent's plumbing does not need a good one; it plays at every level)."""
     pytest.importorskip("stable_baselines3")
     path = tmp_path_factory.mktemp("policy") / "tiny.npz"
     train_default_policy(path, timesteps=256, n_envs=1, n_days=(5, 5), net_arch=(8,), subprocess=False, n_steps=128, batch_size=64)
@@ -156,3 +154,47 @@ def test_pretrained_agent_falls_back_in_multi_price_worlds(tiny_policy):
     world.run()
     assert world.current_step == 5
     assert RECORD and all(calls == 0 for calls, _ in RECORD.values())
+
+
+def _run_default_agent(world_type, seed, n_steps=20, **kwargs):
+    RECORD.clear()
+    random.seed(seed)
+    np.random.seed(seed)
+    world = world_type(
+        **world_type.generate([GreedyOneShotAgent, RecordingPretrainedAgent], n_steps=n_steps, **kwargs), ignore_agent_exceptions=False
+    )
+    world.run()
+    assert world.current_step == n_steps
+    levels = {aid: world.agents[aid].awi.level for aid in RECORD}
+    return {aid: (levels[aid], calls, valid) for aid, (calls, valid) in RECORD.items()}
+
+
+@needs_shipped
+@pytest.mark.parametrize("seed", range(3))
+def test_default_agent_buys_with_its_policy_and_sells_with_the_fallback(seed):
+    """The shipped buyer runs every last-level factory; first-level factories fall back."""
+    from scml.oneshot.agents.rl import DEFAULT_POLICIES
+
+    assert "oneshot_2027_buyer" in DEFAULT_POLICIES
+    record = _run_default_agent(SCML2027OneShotWorld, seed)
+    levels = {level for level, _, _ in record.values()}
+    assert levels == {0, 1}, f"seed {seed} did not put the agent at both levels"
+    for aid, (level, calls, valid) in record.items():
+        if level == 1:
+            assert valid and calls > 0, f"{aid} (buyer) did not use its policy"
+        else:
+            assert not valid and calls == 0, f"{aid} (seller) used a policy"
+    assert PretrainedRLOneShotAgent().policy.meta["role"] == "buyer"
+
+
+@needs_shipped
+def test_default_agent_falls_back_in_multi_price_worlds():
+    record = _run_default_agent(SCML2024OneShotWorld, 0, n_steps=5)
+    assert record and all(calls == 0 and not valid for _, calls, valid in record.values())
+
+
+@needs_shipped
+def test_default_agent_falls_back_with_more_partners_than_its_slots():
+    """The buyer has 3 slots (3 factories per level): a last-level factory with more suppliers falls back."""
+    record = _run_default_agent(SCML2027OneShotWorld, 0, n_agents_per_process=5)
+    assert record and all(calls == 0 for _, calls, _ in record.values())

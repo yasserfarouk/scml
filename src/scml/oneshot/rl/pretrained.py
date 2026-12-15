@@ -41,7 +41,17 @@ from typing import Any
 import numpy as np
 from gymnasium import spaces
 
-__all__ = ["MLPPolicy", "export_policy", "train_default_policy", "codec_parameters", "load_policy", "policy_codec", "PRETRAINED_DIR"]
+__all__ = [
+    "MLPPolicy",
+    "export_policy",
+    "train_default_policy",
+    "codec_parameters",
+    "load_policy",
+    "policy_codec",
+    "onesided_policy_meta",
+    "PRETRAINED_DIR",
+    "ONESIDED_ROLES",
+]
 
 PRETRAINED_DIR = Path(__file__).parent / "models"
 """The folder of the policies shipped with scml."""
@@ -394,7 +404,7 @@ def policy_codec(meta: dict[str, Any]) -> tuple[Any, Any]:
     The observation encoder and action decoder of a policy, from its ``meta`` (as recorded by `train_default_policy`).
 
     Args:
-        meta: ``codec`` (``"default"`` or ``"situation"``), ``year``, the training ``context``'s world size
+        meta: ``codec`` (``"default"``, ``"situation"`` or ``"onesided"``: see `onesided_policy_meta`), ``year``, the training ``context``'s world size
               (``n_processes``, ``n_agents_per_process``) and the ``observation_encoder`` and ``action_decoder``
               parameters (see `codec_parameters`).
 
@@ -420,7 +430,64 @@ def policy_codec(meta: dict[str, Any]) -> tuple[Any, Any]:
         context = _with_size(make_single_price_context(AnyOneShotWorldContext, year=year), size) if size else None
         encoder, decoder = make_situation_codec(year, deployment=True, context=context, **encoder_params)
         return encoder, attrs.evolve(decoder, **decoder_params)
-    raise ValueError(f"Unknown codec {kind} ({_CODECS})")
+    if kind == "onesided":
+        return _onesided_codec(meta, year, size, encoder_params, decoder_params)
+    raise ValueError(f"Unknown codec {kind} ({(*_CODECS, 'onesided')})")
+
+
+ONESIDED_ROLES = ("seller", "buyer")
+"""Roles of one-sided policies: a first-level seller (`SupplierContext` worlds) or a last-level buyer (`ConsumerContext`)."""
+
+_ONESIDED_ENCODER_FIELDS = ("n_history", "decay", "market", "others", "financial")
+_ONESIDED_DECODER_FIELDS = ("continuous", "relative_quantities")
+
+
+def _onesided_context(role: str, year: int, price_band: int, size: dict[str, Any]) -> Any:
+    from scml.oneshot.context import ConsumerContext, SupplierContext
+    from scml.oneshot.rl.single_price import make_price_band_context
+
+    if role not in ONESIDED_ROLES:
+        raise ValueError(f"Unknown role {role} of a one-sided policy ({ONESIDED_ROLES})")
+    context = make_price_band_context(SupplierContext if role == "seller" else ConsumerContext, price_band=price_band, year=year)
+    return _with_size(context, size)
+
+
+def _onesided_codec(meta: dict[str, Any], year: int, size: dict[str, Any], encoder_params: dict, decoder_params: dict) -> tuple[Any, Any]:
+    """The codec of a one-sided policy (see `onesided_policy_meta`)."""
+    import attrs
+
+    from scml.oneshot.rl.onesided import make_onesided_codec
+
+    context = _onesided_context(meta.get("role", ""), year, int(meta.get("price_band", 1)), size)
+    decoder_params = dict(decoder_params)
+    encoder, decoder = make_onesided_codec(context, continuous_actions=bool(decoder_params.pop("continuous", True)), **encoder_params)
+    return encoder, attrs.evolve(decoder, **decoder_params) if decoder_params else decoder
+
+
+def onesided_policy_meta(encoder: Any, decoder: Any, role: str, price_band: int = 1, year: int = 2027, **extra: Any) -> dict[str, Any]:
+    """
+    The ``meta`` of a policy trained with the one-sided codec (`scml.oneshot.rl.onesided.make_onesided_codec`), from
+    which `policy_codec` (and so `PretrainedRLOneShotAgent`) rebuilds the same codec.
+
+    Args:
+        encoder: The `OneSidedObservationEncoder` used in training.
+        decoder: The `OneSidedActionDecoder` used in training.
+        role: ``"seller"`` (first level) or ``"buyer"`` (last level).
+        price_band: The price band of the training worlds.
+        year: The competition year of the training worlds.
+        **extra: Kept in the meta (e.g. the training ``recipe``).
+    """
+    if role not in ONESIDED_ROLES:
+        raise ValueError(f"Unknown role {role} of a one-sided policy ({ONESIDED_ROLES})")
+    return {
+        "year": year,
+        "codec": "onesided",
+        "role": role,
+        "price_band": int(price_band),
+        "context": _context_size(encoder.context),
+        "observation_encoder": codec_parameters(encoder, _ONESIDED_ENCODER_FIELDS),
+        "action_decoder": codec_parameters(decoder, _ONESIDED_DECODER_FIELDS),
+    } | extra
 
 
 _SIZE_FIELDS = ("n_processes", "n_agents_per_process")
