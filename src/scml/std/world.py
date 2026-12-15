@@ -15,6 +15,7 @@ __all__ = [
     "STD_DEFAULT_PARAMS2027",
     "SCML2027_STD_WORLD_RULES",
     "SCML2027_STD_GENERATE_RULES",
+    "SCML2027_STD_TOURNAMENT_SIZE",
     "PLACEHOLDER_AGENT_PREFIX",
 ]
 
@@ -226,6 +227,14 @@ SCML2027_STD_GENERATE_RULES: dict[str, Any] = {
 }
 """Defaults that `SCML2027StdWorld.generate` uses unless the caller passes the parameter."""
 
+SCML2027_STD_TOURNAMENT_SIZE: dict[str, Any] = {
+    "n_processes": (2, 4),
+    "n_agents_per_process": (4, 6),
+}
+"""Ranges (inclusive) of the number of levels and of factories per level of SCML 2027 Std tournament worlds: used by
+`scml.utils.anac2027_std`, the year-2027 Std contexts and Std self-play (see `scml.oneshot.context.year_world_size`).
+`SCML2027StdWorld.generate` keeps its own defaults."""
+
 
 class SCML2027StdWorld(SCML2026StdWorld):
     """The SCML-standard simulation as used in SCML 2027.
@@ -240,6 +249,8 @@ class SCML2027StdWorld(SCML2026StdWorld):
     """World parameters always applied (overriding anything passed). Rule variants replace it in a subclass."""
     generate_rules: ClassVar[dict[str, Any]] = SCML2027_STD_GENERATE_RULES
     """Defaults of `generate` (overridable by passing the parameter). Rule variants replace it in a subclass."""
+    tournament_size: ClassVar[dict[str, Any]] = SCML2027_STD_TOURNAMENT_SIZE
+    """Levels and factories per level of the year's tournament worlds (see `scml.oneshot.context.year_world_size`)."""
 
     def __init__(self, *args, **kwargs):
         kwargs |= type(self).world_rules

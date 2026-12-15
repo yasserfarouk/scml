@@ -86,6 +86,7 @@ __all__ = [
     "SCML2025OneShotWorld",
     "SCML2026OneShotWorld",
     "SCML2027OneShotWorld",
+    "SCML2027_ONESHOT_FACTORIES_PER_LEVEL",
     "PLACEHOLDER_AGENT_PREFIX",
 ]
 PLACEHOLDER_AGENT_PREFIX = "PlaceHolder__"
@@ -3385,7 +3386,14 @@ SCML2027_ONESHOT_WORLD_RULES: dict[str, Any] = {
 }
 """World parameters that `SCML2027OneShotWorld` always uses (they override anything passed)."""
 
+SCML2027_ONESHOT_FACTORIES_PER_LEVEL: int = 3
+"""Number of factories at each level of SCML 2027 OneShot worlds (the runner `scml.utils.anac2027_oneshot`, the
+2027 contexts, self-play and the default of `SCML2027OneShotWorld.generate` all read it through
+``SCML2027_ONESHOT_GENERATE_RULES["n_agents_per_process"]``)."""
+
 SCML2027_ONESHOT_GENERATE_RULES: dict[str, Any] = {
+    # exactly SCML2027_ONESHOT_FACTORIES_PER_LEVEL factories at every level
+    "n_agents_per_process": (SCML2027_ONESHOT_FACTORIES_PER_LEVEL, SCML2027_ONESHOT_FACTORIES_PER_LEVEL),
     # narrower but still random factory profiles (2024: (1, 4), (0.2, 1.0), (0.0, 0.1), (0.0, 0.2), (0.0, 0.02))
     "production_costs": (2, 3),
     "shortfall_penalty": (0.4, 0.8),
@@ -3416,6 +3424,9 @@ class SCML2027OneShotWorld(SCML2026OneShotWorld):
     """World parameters always applied (overriding anything passed). Rule variants replace it in a subclass."""
     generate_rules: ClassVar[dict[str, Any]] = SCML2027_ONESHOT_GENERATE_RULES
     """Defaults of `generate` (overridable by passing the parameter). Rule variants replace it in a subclass."""
+    tournament_size: ClassVar[dict[str, Any]] = {"n_processes": 2}
+    """Levels of the year's tournament worlds; their factories per level are ``generate_rules["n_agents_per_process"]``
+    (see `scml.oneshot.context.year_world_size`)."""
 
     def __init__(self, *args, **kwargs):
         kwargs |= type(self).world_rules
