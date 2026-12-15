@@ -12,6 +12,7 @@ Validation of the fast single-price simulator (`scml.oneshot.rl.fastsim`) agains
 
 from __future__ import annotations
 
+import itertools
 import random
 from collections import defaultdict
 from typing import Any
@@ -830,3 +831,142 @@ def test_random_initiator_is_rejected():
         world = context.world_type(**(context.world_params | context.make_config()))
         with pytest.raises(ValueError, match="negotiation_initiator"):
             FastMarket.from_world(world)
+
+
+# ---------------------------------------------------------------------------------------------- training markets
+
+
+_MARKET_FIELDS = [
+    "levels",
+    "n_lines",
+    "costs",
+    "initial_balances",
+    "ex_qin",
+    "ex_pin",
+    "ex_qout",
+    "ex_pout",
+    "exogenous_summary",
+    "catalog_prices",
+    "n_steps",
+    "neg_n_steps",
+    "quantity_range",
+    "trading_price_discount",
+    "catalog_quantities",
+    "penalties_scale",
+    "bankruptcy_limit",
+    "penalize_bankrupt_for_future_contracts",
+    "publish_trading_prices",
+    "publish_exogenous_summary",
+    "allow_zero_quantity",
+    "price_band",
+    "negotiation_initiator",
+    "rl_indices",
+    "disposal_costs",
+    "storage_costs",
+    "shortfall_penalties",
+]
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("quantity_multiplier", [1.0, 0.5])
+@pytest.mark.parametrize("initiator", ["buyer", "seller"])
+def test_from_context_matches_the_world(context_type, price_band, quantity_multiplier, initiator):
+    """A training market (`from_context`) is the world the context builds from the same seed: data, penalties, partners."""
+    from scml.oneshot.rl.fastsim.partners import make_fast_partner
+
+    context = _context(context_type, price_band, quantity_multiplier, initiator, n_steps=8)
+    random.seed(3)
+    np.random.seed(3)
+    market = FastMarket.from_context(context)
+    random.seed(3)
+    np.random.seed(3)
+    world = context.world_type(**(context.world_params | context.make_config()), one_offer_per_step=False)
+    placeholders = tuple(context.placeholder_types)
+    expected = FastMarket.from_world(world, rl_ids=tuple(a for a, x in world.agents.items() if isinstance(x._obj, placeholders)))  # type: ignore[attr-defined]
+    for name in _MARKET_FIELDS:
+        a, b = getattr(market, name), getattr(expected, name)
+        if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+            assert np.asarray(a).shape == np.asarray(b).shape and np.allclose(np.asarray(a, float), np.asarray(b, float)), name
+        else:
+            assert a == b, (name, a, b)
+    assert market.profiles == expected.profiles
+    assert market.controller_types == expected.controller_types
+    sim = FastSim(market)
+    for i, aid in enumerate(expected.agent_ids):
+        t = market.controller_types[i]
+        if t is None:
+            continue
+        agent = world.agents[aid]._obj  # type: ignore[attr-defined]
+        port = make_fast_partner(t, sim.awis[i], market.neg_n_steps, market.controller_params[i])
+        if t is GreedyOneShotAgent:
+            assert port._acc_price_slack == agent._acc_price_slack
+            continue
+        port.init()
+        for k in ("equal_distribution", "overordering_max", "overordering_min", "overordering_exp", "mismatch_exp"):
+            assert getattr(port, k) == getattr(agent, k), k
+        # the real agent scales it by its number of lines in init()
+        assert port.mismatch_max == (agent.mismatch_max * market.n_lines[i] if 0 < agent.mismatch_max < 1 else agent.mismatch_max)
+    sim.day = 0
+    sim.trading_prices = market.catalog_prices.astype(float)
+    assert [(int(i.min_value), int(i.max_value)) for i in sim._make_issues(1)] == [(int(a), int(b)) for a, b in world._make_issues(1)][::-1]
+
+
+# ---------------------------------------------------------------------------------------------- bankruptcies
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("penalize", [True, False])
+def test_replay_parity_with_bankruptcies(context_type, penalize, monkeypatch):
+    """Worlds with low balances: most agents go bankrupt and the replay stays exact.
+
+    The only possible difference is the profit of an agent that cannot pay for all its inputs on a day when several
+    of them have the same price (see `day_utility`): the first such difference must be reproducible by reordering
+    that day's inputs (later ones follow from it through balances).
+    """
+    import scml.oneshot.rl.fastsim.engine as engine
+
+    make = _context
+
+    def low_balances(*args, **kwargs):
+        context = make(*args, **kwargs)
+        make_config = context.make_config
+
+        def config(*a, **k):
+            c = make_config(*a, **k)
+            b = c["initial_balance"]
+            c["initial_balance"] = [max(1, int(x * 0.02)) for x in b] if isinstance(b, (list, tuple)) else max(1, int(b * 0.02))
+            c["penalize_bankrupt_for_future_contracts"] = penalize
+            return c
+
+        context.make_config = config  # type: ignore[method-assign]
+        return context
+
+    monkeypatch.setattr(f"{__name__}._context", low_balances)
+    world, agent, log, mechanisms = _record(context_type, 1, 10, monkeypatch)
+    monkeypatch.setattr(f"{__name__}._context", make)
+    assert sum(bool(v) for v in world.is_bankrupt.values()) > 2
+    calls: list = []
+    original = engine.day_utility
+
+    def recording(*args):
+        calls.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(engine, "day_utility", recording)
+    sim, market = _replay(world, agent, log, mechanisms)
+    assert np.allclose(sim.trading_prices, world.trading_prices)
+    k = 0
+    for d in range(market.n_steps):
+        for i, aid in enumerate(market.agent_ids):
+            if d >= len(sim.profits[i]):
+                continue
+            args = calls[k]
+            k += 1
+            real = world._profits[aid][d] if d < len(world._profits[aid]) else None
+            if real is not None and np.isclose(real, sim.profits[i][d]):
+                continue
+            assert real is not None and any(np.isclose(original(list(p), *args[1:])[0], real) for p in itertools.permutations(args[0])), (
+                f"{aid} day {d}: {sim.profits[i][d]=} {real=} inputs {args[0]}"
+            )
+            return

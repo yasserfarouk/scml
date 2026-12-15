@@ -89,6 +89,9 @@ def day_utility(
     offers.append((ex_qin, ex_pin / ex_qin if ex_qin else 0, False))
     offers.append((ex_qout, ex_pout / ex_qout if ex_qout else 0, True))
     # inputs from cheapest, outputs from most expensive (python's sort is stable, as in from_offers)
+    # Tied contracts keep the order given: agreement order here, signing order in the world. When the balance
+    # cannot pay for every input (going_bankrupt below), that order can change the result, so near bankruptcy
+    # an agent's utility may differ from the world's.
     offers.sort(key=lambda x: -x[1] if x[2] else x[1])
     qin = qout = 0
     pin = pout = 0.0
