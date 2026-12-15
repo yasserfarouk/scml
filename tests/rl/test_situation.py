@@ -122,16 +122,18 @@ def test_one_model_runs_in_any_world_without_fallback(year, seed):
     assert calls and all(calls)
 
 
-def test_any_world_context_rejects_std_and_large_worlds():
+def test_any_world_context_rejects_std_and_explicitly_too_large_worlds():
     from scml.std.context import ANACStdContext
 
     c = AnyOneShotWorldContext()
     w, _ = ANACStdContext().generate()
     assert not c.is_valid_world(w)
     w, _ = ANACOneShotContext(n_agents_per_process=10, n_steps=5).generate()
-    assert not c.is_valid_world(w)
+    assert c.is_valid_world(w)  # larger worlds are accepted by default (the codec groups partners with a warning)
+    limited = AnyOneShotWorldContext(max_agents_per_level=8)
+    assert not limited.is_valid_world(w)
     with pytest.raises(ValueError):
-        c.is_valid_world(w, raise_on_failure=True)
+        limited.is_valid_world(w, raise_on_failure=True)
     w, _ = ANACOneShotContext(n_steps=3).generate()
     assert c.is_valid_world(w)
 

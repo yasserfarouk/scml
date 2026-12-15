@@ -1,3 +1,4 @@
+import warnings
 from collections.abc import Callable
 
 import numpy as np
@@ -9,6 +10,8 @@ __all__ = [
     "RLAction",
     "RLModel",
     "model_wrapper",
+    "group_partners",
+    "GroupingWarning",
 ]
 
 
@@ -26,6 +29,13 @@ def model_wrapper(model, deterministic: bool = False) -> RLModel:
     return lambda obs: model.predict(obs, deterministic=deterministic)[0]
 
 
+class GroupingWarning(UserWarning):
+    """A world has more partners on a side than the codec has slots: partners share slots (lossy)."""
+
+
+_WARNED: set[tuple[int, int, int]] = set()
+
+
 def group_partners(my_partners: list[str], n_partners: int, max_group_size: int, extend: bool = False) -> list[list[str]]:
     """
     Distributes partners over `n_partners` slots (groups).
@@ -33,7 +43,10 @@ def group_partners(my_partners: list[str], n_partners: int, max_group_size: int,
     Args:
         my_partners: The partners (system agents are ignored).
         n_partners: The number of slots.
-        max_group_size: The maximum number of partners in one slot.
+        max_group_size: The number of partners per slot the codec's spaces were built for. A world with more partners
+                        per slot is still handled (partners are grouped as needed: offers summed, quantities split
+                        randomly, values beyond the space saturate) with a `GroupingWarning`, since the policy
+                        then sees and controls partners less precisely than in training.
         extend: If `True` and there are fewer partners than slots, the extra slots repeat partners (the old
                 behaviour). The default leaves them empty: an empty slot is ignored by the action managers and
                 masked in situation features, so each partner is controlled by exactly one slot.
@@ -49,12 +62,15 @@ def group_partners(my_partners: list[str], n_partners: int, max_group_size: int,
         for i in range(n, n_partners):
             partner_sets[i].append(partners[(i - n) % n])
 
-    if partner_sets and max(len(_) for _ in partner_sets) > max_group_size:
-        raise ValueError(
-            f"{len(partners)} partners on one side do not fit in {n_partners} slots of at most {max_group_size} "
-            f"partner(s) each. The codec was built for a context with fewer partners per side than this world: "
-            f"build it from a context covering this world (its largest number of factories per level), or pass a "
-            f"larger max_group_size to group partners (lossy)."
+    largest = max((len(_) for _ in partner_sets), default=0)
+    if largest > max_group_size and (n, n_partners, max_group_size) not in _WARNED:
+        _WARNED.add((n, n_partners, max_group_size))
+        warnings.warn(
+            f"{n} partners on one side but the codec has {n_partners} slots of {max_group_size} partner(s): grouping "
+            f"up to {largest} partners per slot (summed offers, randomly split quantities). Expect lower performance; "
+            f"build the codec from a context covering this world (its largest number of factories per level).",
+            GroupingWarning,
+            stacklevel=2,
         )
 
     return partner_sets

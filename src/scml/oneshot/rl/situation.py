@@ -627,15 +627,15 @@ class AnyOneShotWorldContext(ANACOneShotContext):
     Generates ANAC OneShot worlds (as `ANACOneShotContext`) but accepts ANY OneShot world it can be deployed in.
 
     Args:
-        max_agents_per_level: Worlds where an agent has more partners on a side than this are rejected. Default: the
-                              largest number of factories per level of the context's ranges, which is also the
-                              number of partner slots per side of a codec built on this context.
+        max_agents_per_level: If given, worlds where an agent has more partners on a side than this are rejected (the
+                              agent falls back). Default (`None`): any number is accepted; a codec built on this
+                              context have `partner_limit()` slots per side and group partners beyond that with a
+                              `GroupingWarning`.
         All other arguments as `ANACOneShotContext`.
 
     Remarks:
-        - `is_valid_world` only checks that the world is a perishable (OneShot) world with at most
-          ``max_agents_per_level`` factories per level: number of days, lines, costs, penalties and agent types
-          are free. Use it as the context of the codec of a deployed situation-aware agent so that it runs
+        - `is_valid_world` only checks that the world is a perishable (OneShot) world (and, if given, the
+          ``max_agents_per_level`` limit): number of days, lines, costs, penalties, partners and agent types are free. Use it as the context of the codec of a deployed situation-aware agent so that it runs
           its single model everywhere instead of falling back.
         - The spaces of a codec built on it are those of `ANACOneShotContext`.
     """
@@ -643,7 +643,8 @@ class AnyOneShotWorldContext(ANACOneShotContext):
     max_agents_per_level: int | None = None
 
     def partner_limit(self) -> int:
-        """The largest number of partners per side accepted (and the number of slots per side of its codec)."""
+        """The number of partner slots per side of its codec (the largest number of factories per level of its
+        ranges), or `max_agents_per_level` if given."""
         if self.max_agents_per_level is not None:
             return self.max_agents_per_level
         p = self.extract_context_params(False)
@@ -663,8 +664,8 @@ class AnyOneShotWorldContext(ANACOneShotContext):
             reason = "not a OneShot (perishable) world"
         else:
             n = max((len(_real(c)) for c in list(world.consumers) + list(world.suppliers)), default=0)
-            limit = self.partner_limit()
-            if n > limit:
+            limit = self.max_agents_per_level
+            if limit is not None and n > limit:
                 reason = f"{n} partners on a side > {limit} (the largest number of factories per level of the context)"
         if reason:
             if raise_on_failure:
@@ -731,8 +732,8 @@ def make_situation_codec(
         single_price: Use the price-free codec (default: ``year >= 2027``).
         include_context_id: Append the one-hot `coarse_context_id` to the observation.
         include_slots: Include per-partner-slot features.
-        deployment: Give the codec an `AnyOneShotWorldContext`, which accepts every OneShot world with at most
-                    8 factories per level and agents of any type, so that a `OneShotRLAgent` never falls back.
+        deployment: Give the codec an `AnyOneShotWorldContext`, which accepts every OneShot world (any number
+                    of factories per level, agents of any type), so that a `OneShotRLAgent` never falls back.
                     Otherwise their context is `situation_training_context`. The spaces are the same either way.
         price_band: The price band ``b > 0``: price-aware codec with ``n_prices = 2b + 1`` (unless
                     ``n_prices`` is in `kwargs`) on a context with ``world_params["price_band"] = b``.

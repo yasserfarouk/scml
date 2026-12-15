@@ -1,7 +1,7 @@
 """The OneShot RL codec sizes itself from the context: one slot per partner, for any market structure.
 
 Covered structures: 2-6 factories per level, single price and price band, quantity_multiplier 1 and 0.5. A codec
-built for fewer partners per side than a world has must raise a clear error (never alias or silently group).
+built for fewer partners per side than a world has groups partners with a `GroupingWarning` (never silently).
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from scml.oneshot.context import ANACOneShotContext
-from scml.oneshot.rl.common import group_partners
+from scml.oneshot.rl.common import _WARNED, GroupingWarning, group_partners
 from scml.oneshot.rl.fastsim import FastOneShotEnv
 from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
 from scml.oneshot.rl.single_price import make_single_price_context
@@ -35,9 +35,10 @@ def test_group_partners_one_slot_per_partner():
     assert group_partners(["a", "b", "c"], 2, 2) == [["a", "c"], ["b"]]
 
 
-def test_group_partners_overflow_raises():
-    with pytest.raises(ValueError, match="do not fit"):
-        group_partners(["a", "b", "c", "d"], 3, 1)
+def test_group_partners_overflow_warns_and_groups():
+    with pytest.warns(GroupingWarning, match="lower performance"):
+        groups = group_partners(["a", "b", "c", "d", "e"], 3, 1)
+    assert sorted(p for g in groups for p in g) == ["a", "b", "c", "d", "e"]
 
 
 @pytest.mark.parametrize("per_level", [2, 3, 4, 6, (3, 5)])
@@ -68,13 +69,17 @@ def test_codec_has_one_slot_per_partner(per_level, band, qm):
 
 
 @pytest.mark.parametrize("trained,deployed", [(3, 4), (2, 6)])
-def test_codec_for_fewer_partners_fails_loudly(trained, deployed):
+def test_codec_for_fewer_partners_warns_and_runs(trained, deployed):
     om, am = make_observation_encoder(_context(trained)), make_action_decoder(_context(trained))
     env = FastOneShotEnv(action_decoder=am, observation_encoder=om, context=_context(deployed))
-    with pytest.raises(ValueError, match="do not fit"):
-        env.reset(seed=0)
+    _WARNED.clear()
+    with pytest.warns(GroupingWarning):
+        obs, _ = env.reset(seed=0)
         for _ in range(5):
-            env.step(env.action_space.sample())
+            assert env.observation_space.contains(obs)
+            obs, _, terminated, _, _ = env.step(env.action_space.sample())
+            if terminated:
+                break
 
 
 @pytest.mark.parametrize("trained,deployed", [(6, 3), (4, 2)])

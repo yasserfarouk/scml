@@ -36,11 +36,12 @@ replacement; they will be removed in a future version.
   **The default observation and action spaces change**: policies trained with the old defaults load with
   ``reduce_space_size=True, max_group_size=2`` passed to both the encoder and the decoder.
 * ``group_partners`` leaves spare slots empty (``extend=False``) instead of repeating partners in them; pass
-  ``extend=True`` for the old behaviour. A world with more partners on a side than slots raises ``ValueError``
-  (unless ``max_group_size`` allows grouping).
+  ``extend=True`` for the old behaviour. A world with more partners on a side than slots still works: partners
+  share slots as needed and a ``GroupingWarning`` (``scml.oneshot.rl.common``) is issued once per world size.
 * ``SituationWrapper`` sizes its default features from the wrapped encoder and raises ``ValueError`` for features
-  with other slot counts. ``AnyOneShotWorldContext.max_agents_per_level`` defaults to the largest number of
-  factories per level of the context's ranges (``partner_limit()``) and checks both sides.
+  with other slot counts. ``AnyOneShotWorldContext`` accepts OneShot worlds of any size by default;
+  ``max_agents_per_level`` (default ``None``) rejects larger worlds only when given, and checks both sides.
+  ``partner_limit()`` gives the number of slots per side of codecs built on it.
 
 **Self-play evaluation** (``scml.selfplay``, see ``docs/selfplay.rst``)
 
