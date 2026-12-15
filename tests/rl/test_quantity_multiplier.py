@@ -36,13 +36,9 @@ N_STEPS = 4
 
 
 class _HalfQuantityWorld(SCML2027OneShotWorld):
-    """A world type whose class-level rules force ``quantity_multiplier = 0.5``."""
+    """A world type whose class-level rules set ``quantity_multiplier = 0.5``."""
 
     world_rules: ClassVar[dict[str, Any]] = dict(SCML2027OneShotWorld.world_rules) | {"price_band": 0, "quantity_multiplier": 0.5}
-
-    def __init__(self, *args, **kwargs):
-        kwargs |= type(self).world_rules
-        super().__init__(*args, **kwargs)
 
 
 def _context(qm: float, band: int = 0, context_type=SupplierContext):
@@ -61,10 +57,13 @@ def test_helpers():
     context = make_single_price_context(ANACOneShotContext)
     assert context_quantity_multiplier(context) == 1.0
     assert context_quantity_multiplier(_context(0.5)) == 0.5
-    # the world type's rules win over world_params, as in the world
-    forced = _context(2.0)
+    # the world type's rules apply unless world_params set the parameter, as in the world
+    forced = _context(1.0)
     object.__setattr__(forced, "world_type", _HalfQuantityWorld)
     assert context_quantity_multiplier(forced) == 0.5
+    passed = _context(2.0)
+    object.__setattr__(passed, "world_type", _HalfQuantityWorld)
+    assert context_quantity_multiplier(passed) == 2.0
     assert world_quantity_multiplier(_context(0.5).make_world()) == 0.5
 
 

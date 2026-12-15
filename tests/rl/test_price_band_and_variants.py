@@ -39,8 +39,10 @@ from scml.oneshot.rl.single_price import (
     is_single_price_world,
     make_price_band_context,
     make_single_price_context,
+    world_price_band,
 )
 from scml.oneshot.rl.situation import make_situation_codec
+from scml.oneshot.world import WorldRuleOverrideWarning
 from scml.selfplay import selfplay_world_size
 from scml.std.agents.nothing import StdPlaceholder
 from scml.std.context import ANACStdContext, FixedPartnerNumbersStdContext
@@ -345,19 +347,25 @@ def test_band_world_stand_in_matches_the_band_formula():
         assert (issues[2].min_value, issues[2].max_value) == band_price_range(world.trading_prices[product], 1)
 
 
-def test_a_world_type_forcing_the_band_is_detected_without_world_params():
+def test_a_band_in_the_world_rules_is_detected_without_world_params():
     context = make_single_price_context(SupplierContext, n_steps=N_STEPS)
     object.__setattr__(context, "world_type", BandForcedWorld)
     assert is_price_band_context(context) and not is_single_price_context(context)
     assert make_action_decoder(context).n_prices == 3
-    # the class rules win over world_params, as in the world itself
-    object.__setattr__(context, "world_params", {"price_band": 0})
-    assert is_price_band_context(context)
     world = context.make_world()
     assert is_price_band_world(world) and not world.single_price and not is_single_price_world(world)
     env = FastOneShotEnv(context=context)
     env.reset(seed=0)
     assert env.sim.market.price_band == 1
+    # world_params replace the class rules (with a warning), as in the world itself
+    object.__setattr__(context, "world_params", {"price_band": 0, "single_price": True})
+    assert not is_price_band_context(context) and is_single_price_context(context)
+    with pytest.warns(WorldRuleOverrideWarning, match="price_band=0"):
+        world = context.make_world()
+    assert world_price_band(world) == 0 and world.single_price
+    env = FastOneShotEnv(context=context)
+    env.reset(seed=0)
+    assert env.sim.market.price_band == 0
 
 
 def test_std_selfplay_with_a_forcing_world_type():

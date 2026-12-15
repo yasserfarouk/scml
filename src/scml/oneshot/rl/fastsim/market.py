@@ -269,9 +269,9 @@ class FastMarket:
                 raise ValueError("Pass rl_index or rl_indices, not both")
             rl_indices = (rl_index,)
         config = context.make_config()
-        # the world type's class-level rules (of world types that force parameters) override everything passed, as in the world
+        # the world type's rules (`world_rules`) apply to the parameters that are not passed, as in the world
         rules = getattr(context.world_type, "world_rules", None) or {}
-        params = world_parameters(context.world_type, getattr(context, "world_params", {}) or {}, config, dict(rules))
+        params = world_parameters(context.world_type, dict(rules), getattr(context, "world_params", {}) or {}, config)
         cls._check(params)
         profiles = list(config["profiles"])
         len(profiles)

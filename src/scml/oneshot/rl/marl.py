@@ -598,7 +598,7 @@ def _same_rules(context: BaseContext, world: Any) -> tuple[bool, str]:
     if expected is not None and not world_type_matches(expected, type(world), same_year_rules=True):
         return False, f"{type(world).__name__} worlds do not follow the rules of {expected.__name__} worlds"
     if expected is not None and not is_std_context(context) and world_type_price_band(expected) is not None:
-        # world types forcing a price band (e.g. 2027 OneShot and its rule variants): the codec handles one band
+        # world types whose rules set a price band (e.g. 2027 OneShot and its rule variants): the codec handles one band
         band, world_band = context_price_band(context), world_price_band(world)
         if band != world_band:
             return False, f"the world has the price band {world_band} but the codec handles the price band {band}"

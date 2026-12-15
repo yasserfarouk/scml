@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pickle
 import random
+import warnings
 
 import attrs
 import numpy as np
@@ -37,7 +38,7 @@ from scml.oneshot.rl.single_price import (
     price_band_world_type,
 )
 from scml.oneshot.rl.situation import make_situation_codec, situation_training_context
-from scml.oneshot.world import SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS, SCML2027_ONESHOT_WORLD_RULES
+from scml.oneshot.world import SCML2027_ONESHOT_PROFIT_MEANS_TWO_LEVELS, SCML2027_ONESHOT_WORLD_RULES, WorldRuleOverrideWarning
 
 BAND = int(SCML2027_ONESHOT_WORLD_RULES["price_band"])
 """The price band of 2027 OneShot worlds (from the rules)."""
@@ -61,7 +62,7 @@ def _issue_ranges(world):
 
 def test_2027_rules_set_a_positive_price_band():
     assert BAND > 0
-    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld), price_band=0, single_price=True)
+    w = SCML2027OneShotWorld(**_cfg(SCML2027OneShotWorld))
     assert w.price_band == BAND and not w.single_price
     for lo, hi in _issue_ranges(w):
         assert hi - lo <= 2 * BAND and lo >= 1
@@ -211,8 +212,11 @@ def test_band_codec_rejects_worlds_with_another_band():
         assert context.is_valid_world(world) == ok, band
 
 
-def test_selfplay_rejects_world_params_overridden_by_rules():
-    with pytest.raises(ValueError, match="world_rules"):
-        selfplay_codec("oneshot", 2027, world_params={"price_band": OTHER_BAND})
-    o, a = selfplay_codec("oneshot", 2027, world_type=price_band_world_type(SCML2027OneShotWorld, OTHER_BAND))
+def test_selfplay_codec_follows_world_params_replacing_a_rule():
+    with pytest.warns(WorldRuleOverrideWarning, match="price_band"):
+        o, a = selfplay_codec("oneshot", 2027, world_params={"price_band": OTHER_BAND})
+    assert _n_prices(a) == price_band_n_prices(OTHER_BAND)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", WorldRuleOverrideWarning)
+        o, a = selfplay_codec("oneshot", 2027, world_type=price_band_world_type(SCML2027OneShotWorld, OTHER_BAND))
     assert _n_prices(a) == price_band_n_prices(OTHER_BAND)

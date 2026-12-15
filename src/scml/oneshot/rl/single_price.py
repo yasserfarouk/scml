@@ -13,11 +13,12 @@ implements natively (``single_price``, ``price_band``, ``private_scoring_ufun``,
   worlds and contexts are NOT single-price: `is_price_band_context` / `is_price_band_world` detect them and
   `price_band_n_prices` gives the number of price indices the price-aware codec uses for them.
 
-What a context uses is read from its world type's ``world_rules`` (which win over its ``world_params``, as in the
-world) and its ``world_params``, never assumed from the year: `SCML2027OneShotWorld` worlds use the band of
-``SCML2027_ONESHOT_WORLD_RULES``. A band other than the world type's own (including the single price, ``b = 0``) comes
-from a rule variant of that type (`price_band_world_type`), which `make_single_price_context` and
-`make_price_band_context` use when needed.
+What a context uses is read from its ``world_params`` and its world type's ``world_rules`` (used for the parameters
+that ``world_params`` do not set, as in the world: `scml.oneshot.world.apply_world_rules`), never assumed from the
+year: `SCML2027OneShotWorld` worlds use the band of ``SCML2027_ONESHOT_WORLD_RULES`` unless ``world_params`` set
+another one (the world then warns). A rule variant of the world type (`price_band_world_type`) gives another band
+(including the single price, ``b = 0``) without a warning; `make_single_price_context` and `make_price_band_context`
+use it when needed.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from typing import Any
 
 from scml.oneshot.common import UNIT_PRICE
 from scml.oneshot.context import ANACOneShotContext, BaseContext
-from scml.oneshot.world import SCMLBaseWorld, make_candidate_world
+from scml.oneshot.world import SCMLBaseWorld, apply_world_rules, make_candidate_world
 
 __all__ = [
     "RULESET",
@@ -35,6 +36,7 @@ __all__ = [
     "band_price_range",
     "price_band_n_prices",
     "context_price_band",
+    "context_world_params",
     "context_negotiation_initiator",
     "world_price_band",
     "is_price_band_context",
@@ -75,18 +77,24 @@ def price_band_n_prices(price_band: int) -> int:
     return 2 * max(0, int(price_band)) + 1
 
 
+def context_world_params(context: BaseContext) -> dict[str, Any]:
+    """
+    The rule and extra parameters of the worlds of `context`: its world type's ``world_rules`` for the parameters that
+    its ``world_params`` do not set, and its ``world_params`` (as the world: `scml.oneshot.world.apply_world_rules`).
+    """
+    params = dict(getattr(context, "world_params", None) or {})
+    world_type = getattr(context, "world_type", None)
+    return apply_world_rules(world_type, params) if world_type is not None else params
+
+
 def context_price_band(context: BaseContext) -> int:
     """
     The price band ``b`` of the worlds of `context` (0 if not given).
 
     Remarks:
-        - The world type's ``world_rules`` (class attribute of world types that force parameters, applied over any parameter
-          passed to the world) win over the context's ``world_params``.
+        - Read from `context_world_params`: the context's ``world_params``, else its world type's ``world_rules``.
     """
-    rules = getattr(getattr(context, "world_type", None), "world_rules", None) or {}
-    if PRICE_BAND_PARAM in rules:
-        return int(rules[PRICE_BAND_PARAM] or 0)
-    return int((getattr(context, "world_params", None) or {}).get(PRICE_BAND_PARAM, 0) or 0)
+    return int(context_world_params(context).get(PRICE_BAND_PARAM, 0) or 0)
 
 
 def context_negotiation_initiator(context: BaseContext) -> str:
@@ -94,12 +102,9 @@ def context_negotiation_initiator(context: BaseContext) -> str:
     The ``negotiation_initiator`` of the worlds of `context` (``"buyer"`` if not given).
 
     Remarks:
-        - As in the world, the world type's ``world_rules`` (if it has any) win over the context's ``world_params``.
+        - Read from `context_world_params`: the context's ``world_params``, else its world type's ``world_rules``.
     """
-    rules = getattr(getattr(context, "world_type", None), "world_rules", None) or {}
-    if "negotiation_initiator" in rules:
-        return str(rules["negotiation_initiator"])
-    return str((getattr(context, "world_params", None) or {}).get("negotiation_initiator", "buyer"))
+    return str(context_world_params(context).get("negotiation_initiator", "buyer"))
 
 
 def context_quantity_multiplier(context: BaseContext) -> float:
@@ -108,13 +113,9 @@ def context_quantity_multiplier(context: BaseContext) -> float:
     is ``(1, max(1, int(max_n_lines * quantity_multiplier + 0.5)))`` (see `max_issue_quantity`).
 
     Remarks:
-        - As in the world, the world type's ``world_rules`` (if it has any) win over the context's ``world_params``.
+        - Read from `context_world_params`: the context's ``world_params``, else its world type's ``world_rules``.
     """
-    rules = getattr(getattr(context, "world_type", None), "world_rules", None) or {}
-    if QUANTITY_MULTIPLIER_PARAM in rules:
-        return float(rules[QUANTITY_MULTIPLIER_PARAM])
-    params = getattr(context, "world_params", None) or {}
-    return float(params.get(QUANTITY_MULTIPLIER_PARAM, 1.0))
+    return float(context_world_params(context).get(QUANTITY_MULTIPLIER_PARAM, 1.0))
 
 
 def world_quantity_multiplier(world: SCMLBaseWorld) -> float:
@@ -133,17 +134,13 @@ def world_price_band(world: SCMLBaseWorld) -> int:
 
 
 def _uses_single_price_rule(context: BaseContext) -> bool:
-    world_type = getattr(context, "world_type", None)
-    if world_type is None:
+    if getattr(context, "world_type", None) is None:
         return False
-    rules = getattr(world_type, "world_rules", None) or {}
-    if "single_price" in rules:
-        return bool(rules["single_price"])
-    return bool((getattr(context, "world_params", None) or {}).get("single_price", False))
+    return bool(context_world_params(context).get("single_price", False))
 
 
 def world_type_price_band(world_type: type) -> int | None:
-    """The price band that `world_type` forces through its ``world_rules`` (``None`` if it does not force one)."""
+    """The price band of the ``world_rules`` of `world_type` (``None`` if they do not set one)."""
     rules = getattr(world_type, "world_rules", None) or {}
     if PRICE_BAND_PARAM not in rules:
         return None
@@ -158,7 +155,8 @@ def price_band_world_type(base: type[SCMLBaseWorld], price_band: int) -> type[SC
     A world type with the rules of `base` but the price band ``b = price_band`` (``0``: single price).
 
     Remarks:
-        - `base` itself if it does not force a band (``price_band`` is then a plain world parameter) or forces this one.
+        - `base` itself if its ``world_rules`` do not set a band (``price_band`` is then a plain world parameter) or set
+          this one.
         - Otherwise a rule variant (`scml.oneshot.world.make_candidate_world`) of `base` whose ``world_rules`` set
           ``price_band = b``. It is created once per ``(base, b)`` and is importable from this module (so worlds and
           contexts using it can be pickled).
@@ -209,7 +207,7 @@ def is_price_band_context(context: BaseContext) -> bool:
     Whether the worlds of `context` use a price band (``price_band > 0``).
 
     Remarks:
-        - Decided from the world type (its ``world_rules``) and ``world_params`` only, as `is_single_price_context`.
+        - Decided from `context_world_params` only, as `is_single_price_context`.
         - As in the world, a positive band applies whatever the other price parameters are (it replaces them).
     """
     return getattr(context, "world_type", None) is not None and context_price_band(context) > 0
@@ -249,8 +247,8 @@ def make_price_band_context(context_type: type[BaseContext] = ANACOneShotContext
         **kwargs: Passed to the context constructor (``year`` defaults to 2027).
 
     Remarks:
-        - ``world_params["price_band"] = b`` is added. If the context's world type forces another band (its
-          ``world_rules``), the context uses the rule variant of `price_band_world_type` instead.
+        - ``world_params["price_band"] = b`` is added. If the ``world_rules`` of the context's world type set another
+          band, the context uses the rule variant of `price_band_world_type` (so its worlds do not warn).
     """
     kwargs.setdefault("year", 2027)
     world_params = dict(kwargs.pop("world_params", None) or {})
@@ -272,7 +270,8 @@ def make_single_price_context(context_type: type[BaseContext] = ANACOneShotConte
         **kwargs: Passed to the context constructor (``year`` defaults to 2027).
 
     Remarks:
-        - This is ``context_type(year=2027, **kwargs)`` when the year's world type does not force a price band.
+        - This is ``context_type(year=2027, **kwargs)`` when the ``world_rules`` of the year's world type set no price
+          band.
           Otherwise (e.g. `SCML2027OneShotWorld`) the context uses its rule variant with ``price_band = 0``
           (`price_band_world_type`): the same worlds with a single price per negotiation.
         - For years whose worlds have several prices per negotiation (before 2027), the context is the year's own
@@ -310,8 +309,8 @@ def is_single_price_context(context: BaseContext) -> bool:
     Whether the worlds generated by the context use a single unit price per negotiation.
 
     Remarks:
-        - Decided from the world type and the context's ``world_params`` only (no world is generated): the
-          world type's ``world_rules`` (e.g. those of `SCML2027OneShotWorld`) win over ``world_params["single_price"]``.
+        - Decided from `context_world_params` only (no world is generated): the context's ``world_params``, else the
+          ``world_rules`` of its world type (e.g. those of `SCML2027OneShotWorld`).
         - A context with ``world_params["price_band"] > 0`` (a price band) is not single-price
           (see `is_price_band_context`).
     """

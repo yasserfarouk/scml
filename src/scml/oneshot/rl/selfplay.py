@@ -64,6 +64,7 @@ from scml.oneshot.rl.observation import ObservationEncoder
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import RewardFunction
+from scml.oneshot.world import apply_world_rules
 from scml.placement import AllFactoriesContext, _default_placeholder
 from scml.selfplay import preserved_random_state, selfplay_config, selfplay_world_size, selfplay_world_type
 
@@ -202,14 +203,13 @@ class SelfPlayTrainingContext(AllFactoriesContext):
         n_steps: Days per world (int or range). ``None``: the year's tournament range (long episodes).
         tournament_kwargs: Passed to the tournament generator (as `scml.selfplay.selfplay_configs`'s extra kwargs).
         world_params: World constructor parameters that override the generated config (e.g. a price band
-                      ``{"price_band": 1}`` in years whose world type does not force one, or, for Std,
-                      ``{"horizon": 4}``), as `scml.selfplay.selfplay_world`'s. Parameters that the world type's
-                      ``world_rules`` force (e.g. the 2027 OneShot price band) need a rule variant as `world_class`
-                      (see `scml.oneshot.rl.single_price.price_band_world_type`).
-        world_class: A world type replacing the year's (a world type with class-level
-                     ``world_rules``): its class-level rules apply when worlds are built (a year world
-                     type may force parameters that `world_params` cannot change, e.g. the 2027 Std price range).
-                     The config still comes from the year's generator, so a world type's generation rules do not apply.
+                      ``{"price_band": 2}`` or, for Std, ``{"horizon": 4}``), as `scml.selfplay.selfplay_world`'s.
+                      A value replacing one of the world type's ``world_rules`` (e.g. the 2027 OneShot price band)
+                      is used with a `scml.oneshot.world.WorldRuleOverrideWarning`; a rule variant as `world_class`
+                      (see `scml.oneshot.rl.single_price.price_band_world_type`) changes it without a warning.
+        world_class: A world type replacing the year's (a world type with class-level ``world_rules``): its rules apply
+                     to the parameters that are not passed when worlds are built. The config still comes from the
+                     year's generator, so a world type's generation rules do not apply.
 
     Remarks:
         - `non_competitors` is empty: there are no built-in agents (so the fast simulator accepts the context).
@@ -456,11 +456,11 @@ def selfplay_codec(
     ``deployment_context(make_marl_context(1, year, track=track))`` so that it accepts every world of the
     tournament and self-play generators (for Std, 2-4 levels).
 
-    `world_params` (e.g. ``{"price_band": 1}``) are the training worlds' extra parameters: they select the codec
-    (a price-band context gets the price-aware codec with one index per price of the band). Parameters that
-    `world_type` (default: the year's) forces through its ``world_rules`` raise `ValueError` if `world_params` set them
-    to another value: pass a rule variant as `world_type` instead (e.g. from
-    `scml.oneshot.rl.single_price.price_band_world_type`).
+    `world_params` (e.g. ``{"price_band": 2}``) are the training worlds' extra parameters: they select the codec
+    (a price-band context gets the price-aware codec with one index per price of the band). A value replacing one of
+    the ``world_rules`` of `world_type` (default: the year's) is used, with a
+    `scml.oneshot.world.WorldRuleOverrideWarning` (as the worlds give); a rule variant as `world_type` (e.g. from
+    `scml.oneshot.rl.single_price.price_band_world_type`) changes it without a warning.
     """
     return _default_codec(
         _codec_context(track, year, world_params, world_type), observation_encoder_params or {}, action_decoder_params or {}
@@ -480,20 +480,9 @@ def _codec_context(track: str, year: int, world_params: dict[str, Any] | None = 
             context = attrs.evolve(context, n_processes=(min(lo, nlo), max(hi, nhi)))
     if world_type is not None:
         object.__setattr__(context, "world_type", world_type)
-    _check_forced_prices(context.world_type, world_params)
+    # world parameters replacing a world rule: warned about as the worlds do (the codec follows the passed values)
+    apply_world_rules(context.world_type, dict(world_params or {}), warn=True, stacklevel=3)
     return deployment_context(context)
-
-
-def _check_forced_prices(world_type: type, world_params: dict[str, Any] | None) -> None:
-    """Raises if `world_params` set a price rule that the world type's ``world_rules`` replace (it would be ignored)."""
-    rules = getattr(world_type, "world_rules", None) or {}
-    for name in ("price_band", "single_price"):
-        if world_params and name in world_params and name in rules and world_params[name] != rules[name]:
-            raise ValueError(
-                f"{world_type.__name__} worlds always use {name}={rules[name]!r} (its world_rules), so world_params"
-                f" {name}={world_params[name]!r} would be ignored: pass a rule variant as world_type instead (e.g."
-                " scml.oneshot.rl.single_price.price_band_world_type)"
-            )
 
 
 def _make_encoder_or_decoder(coder: Any, context: BaseContext, kind: type) -> Any:
@@ -673,10 +662,10 @@ def make_selfplay_env(
         check_context: With `context` only: check that the codec accepts worlds sampled from the context (same
                        rules, levels and lines). Worlds with more partners per side than the codec's slots are
                        accepted with a `GroupingWarning` (partners then share slots).
-        world_params: World parameters overriding the generated ones (e.g. a price band
-                      ``{"price_band": 1}`` in years whose world type does not force one, or ``{"horizon": 4}``
-                      for Std; values that the world type's ``world_rules`` force raise `ValueError`: use
-                      `world_type`). They also select the default codec
+        world_params: World parameters overriding the generated ones (e.g. a price band ``{"price_band": 2}`` or
+                      ``{"horizon": 4}`` for Std; a value replacing one of the world type's ``world_rules`` is used
+                      with a `scml.oneshot.world.WorldRuleOverrideWarning`, a rule variant as `world_type` changes it
+                      without one). They also select the default codec
                       (price-aware with ``n_prices = 2b + 1`` in a price-band world); deploy with
                       ``rl_competitor(model, world_params=...)`` / `rl_agent_params` on the same context.
         world_type: A world type replacing the year's in the training worlds (e.g. one with class-level ``world_rules``; see

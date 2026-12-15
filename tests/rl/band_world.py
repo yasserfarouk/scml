@@ -1,7 +1,7 @@
 """
 A test-only stand-in for a OneShot price band.
 
-`SCML2027OneShotWorld` forces its own band through ``world_rules`` (see `SCML2027_ONESHOT_WORLD_RULES`), so
+`SCML2027OneShotWorld` sets its own band through ``world_rules`` (see `SCML2027_ONESHOT_WORLD_RULES`), so
 `band_context` gives that world for the year's band and a rule variant
 (`scml.oneshot.rl.single_price.price_band_world_type`) for any other band. The band (``price_band = b``: unit-price
 issue ``(max(1, v - b), v + b)`` around the single price ``v = max(1, round(trading price))``) is a base-world
@@ -36,10 +36,12 @@ class BandOneShotWorld(SCML2027OneShotWorld):
           so ``single_price`` is False in a band world and every issue is ``(max(1, v - b), v + b)``.
     """
 
-    def __init__(self, *args, price_band: int = 0, **kwargs):
+    def __init__(self, *args, price_band: int | None = None, **kwargs):
         if NATIVE_PRICE_BAND:
-            super().__init__(*args, price_band=price_band, **kwargs)
+            # passed only if given, so the world rules of the type apply otherwise
+            super().__init__(*args, **kwargs, **({} if price_band is None else {"price_band": price_band}))
             return
+        price_band = int(price_band or 0)
         # _make_issues may run during construction
         self.price_band = int(price_band)
         super().__init__(*args, **kwargs)
@@ -57,13 +59,9 @@ class BandOneShotWorld(SCML2027OneShotWorld):
 
 
 class BandForcedWorld(BandOneShotWorld):
-    """A world type whose class-level ``world_rules`` force the band."""
+    """A world type whose class-level ``world_rules`` set the band."""
 
     world_rules: ClassVar[dict[str, Any]] = {"price_band": 1}
-
-    def __init__(self, *args, **kwargs):
-        kwargs |= type(self).world_rules
-        super().__init__(*args, **kwargs)
 
 
 def band_context(context_type: type[BaseContext] = ANACOneShotContext, price_band: int = 1, **kwargs: Any) -> BaseContext:
