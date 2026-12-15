@@ -47,7 +47,7 @@ All-factory MARL
 *World size.* By default every training run uses ONE size. Pass ``agents_per_level`` (e.g. ``(4, 5)`` for Std) to
 choose it, or leave it out to draw one from the generator's range with ``size_seed``. The range is the year's
 tournament size (``scml.selfplay.selfplay_world_size``): exactly ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` factories
-at both levels for 2027 OneShot (one size), 2-4 levels of 4-6 factories for 2027 Std. With ``pad=True`` every episode
+at both levels for 2027 OneShot (one size), 2-4 levels of 3-5 factories for 2027 Std. With ``pad=True`` every episode
 instead draws a size from the whole range (``selfplay_sizes()``: 117 sizes for 2027 Std), and the agent list is
 padded to the largest size. Padding agents are never active, observe zeros, get no reward and end with
 the others (``infos[agent]["padding"]``). The policy can ignore them, and SuperSuit/stable-baselines3 vector

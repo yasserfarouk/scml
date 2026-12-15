@@ -30,6 +30,17 @@ Unreleased
   ``ValueError`` for ``world_params`` that the world type's ``world_rules`` would override. ``RULESET`` is
   ``oneshot-2027 v0.4``.
 
+**SCML 2027 Std rules: prices, factory profiles and world size**
+
+* ``SCML2027_STD_WORLD_RULES``: the unit-price range is +/-15% around the catalog price (``price_range_fraction``
+  0.15; was 0.25).
+* ``SCML2027_STD_GENERATE_RULES`` adds factory-profile defaults of ``SCML2027StdWorld.generate``:
+  ``production_costs=(2, 3)`` (scaled by the level as before), ``profit_means=(0.45, 0.55)`` and
+  ``profit_stddevs=0.02``. Year-2027 Std contexts use them too. Passing a parameter to ``generate`` still wins.
+* ``SCML2027_STD_TOURNAMENT_SIZE``: 2-4 levels of 3-5 factories (was 4-6), used by ``anac2027_std``, the year-2027
+  Std contexts (and their partner ranges), Std self-play sizes and the default Std RL codecs.
+* Earlier years are unchanged.
+
 **Renamed: RL observation managers and action managers are now observation encoders and action decoders**
 
 The pair of an observation encoder and an action decoder is called the *codec*. The old names keep working (the same

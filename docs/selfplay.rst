@@ -47,7 +47,7 @@ How it works
 1. **Configurations are generated once.** ``n_configs`` world configurations are generated with the
    year's tournament generator (the same one ``anac2027_oneshot``/``anac2027_std`` use: for 2027
    OneShot two levels of exactly ``SCML2027_ONESHOT_FACTORIES_PER_LEVEL`` factories, for 2027 Std
-   2-4 levels of 4-6 factories (``SCML2027_STD_TOURNAMENT_SIZE``), 50-200 days, the tournament's
+   2-4 levels of 3-5 factories (``SCML2027_STD_TOURNAMENT_SIZE``), 50-200 days, the tournament's
    negotiation settings; see ``selfplay_world_size``), with a placeholder in every factory. Each config fixes the factories, levels,
    profiles, exogenous contracts and catalog prices. ``selfplay_configs`` returns them.
 2. **Every competitor plays every configuration.** For each (competitor, config) pair a fresh
