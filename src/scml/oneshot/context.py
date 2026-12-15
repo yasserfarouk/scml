@@ -2586,6 +2586,12 @@ class RepeatingContext(BaseContext):
         return super().contains_context(context, raise_on_failure, warn_on_failure, n_tests)
 
 
+def seed_construction(seed: int) -> None:
+    """Seeds the global random generators that worlds (and fast-simulator markets) draw from when created."""
+    random.seed(seed)
+    np.random.seed(seed % (2**32))
+
+
 BILATERAL_SIDES = ("supplier", "consumer", "either", "both")
 """Where a `BilateralContext` puts its placeholders: the supplier (level 0), the consumer (level 1), either one (drawn
 for every world) or both."""
@@ -2627,8 +2633,9 @@ class BilateralContext(BaseContext):
         n_steps: Days per world (an int or a range). ``None``: the default of the year's ``generate``.
         generate_kwargs: Other parameters passed to the world type's ``generate`` (e.g. ``n_lines``).
         repeat_world: Generate ONE config (at the first call of `make_config`) and give every world a copy of it: the
-                      same agents, profiles, exogenous contracts and side of the placeholder in every world. Only what
-                      the world itself draws when created (the per-day penalties, unless their deviations are zero) and
+                      same agents, profiles, exogenous contracts and side of the placeholder in every world. Every world
+                      is also created from the same random state (`construction_seed`), so what the world draws when
+                      created (the per-day penalties) is the same too, in the standard and the fast simulator. Only
                       what agents draw while running can differ.
         world_seed: Seed of the generated configs (the global random state is restored afterwards). With
                     `repeat_world`, pass it to get the same world in every process (e.g. vector environments).
@@ -2651,6 +2658,7 @@ class BilateralContext(BaseContext):
     repeat_world: bool = False
     world_seed: int | None = None
     _repeated_config: dict[str, Any] | None = field(init=False, default=None, eq=False, repr=False)
+    _construction_seed: int | None = field(init=False, default=None, eq=False, repr=False)
     _year_worlds: ClassVar[dict[int, type[SCMLBaseWorld]]] = ONESHOT_YEAR_WORLDS
     _oneshot: ClassVar[bool] = True
     codec_from_context: ClassVar[bool] = True
@@ -2756,9 +2764,34 @@ class BilateralContext(BaseContext):
                 config = self._make_config()
         if self.repeat_world and self._repeated_config is None:
             object.__setattr__(self, "_repeated_config", copy.deepcopy(config))
+            seed = self.world_seed if self.world_seed is not None else random.randrange(2**31)
+            object.__setattr__(self, "_construction_seed", int(seed))
         if self.name:
             config["name"] = unique_name(self.name, add_time=False, rand_digits=4, sep=".")
         return config
+
+    @property
+    def construction_seed(self) -> int | None:
+        """The seed every world is created from with `repeat_world` (``None`` otherwise, or before the first config)."""
+        return self._construction_seed if self.repeat_world else None
+
+    def make_world(
+        self,
+        types: tuple[type[OneShotAgent], ...] | None = None,
+        params: tuple[dict[str, Any], ...] | None = None,
+        config: dict[str, Any] | None = None,
+        name: str | None = None,
+    ) -> SCMLBaseWorld:
+        """Creates a world (see `BaseContext.make_world`); with `repeat_world`, from the random state of `construction_seed`."""
+        if not self.repeat_world:
+            return super().make_world(types, params, config, name)
+        if config is None:
+            config = self.make_config()
+        from scml.selfplay import preserved_random_state
+
+        with preserved_random_state():
+            seed_construction(self.construction_seed)  # type: ignore[arg-type]
+            return super().make_world(types, params, config, name)
 
     def _make_config(self) -> dict[str, Any]:
         levels = self.placeholder_levels if self.placeholder_levels is not None else (random.randint(0, 1),)

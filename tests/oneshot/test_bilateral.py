@@ -233,11 +233,17 @@ def test_context_errors():
     assert BilateralContext(side="both", placeholder_types=(Placeholder,)).placeholder_types == (Placeholder, Placeholder)
 
 
-def test_repeat_world_reuses_one_config():
-    zero_noise = {"shortfall_penalty_dev": 0, "disposal_cost_dev": 0, "storage_cost_dev": 0}
-    context = BilateralContext(
-        side="either", non_competitors=(GreedyOneShotAgent,), n_steps=6, repeat_world=True, generate_kwargs=zero_noise
+def _penalties(world) -> np.ndarray:
+    ids = world.non_system_agent_ids
+    return np.concatenate(
+        [np.concatenate([world.agent_shortfall_penalty[a], world.agent_disposal_cost[a], world.agent_storage_cost[a]]) for a in ids]
     )
+
+
+def test_repeat_world_repeats_exactly():
+    from scml.oneshot.rl.fastsim.market import FastMarket
+
+    context = BilateralContext(side="either", non_competitors=(GreedyOneShotAgent,), n_steps=6, repeat_world=True)
     configs = [context.make_config() for _ in range(3)]
     assert configs[0] is not configs[1]
     for c in configs[1:]:
@@ -245,12 +251,19 @@ def test_repeat_world_reuses_one_config():
         assert c["profiles"] == configs[0]["profiles"]
         assert c["exogenous_contracts"] == configs[0]["exogenous_contracts"]
         assert c["info"]["placeholder_indices"] == configs[0]["info"]["placeholder_indices"]
-    scores = []
-    for _ in range(2):
-        world, _ = context.generate()
-        world.run()
-        scores.append(world.scores())
-    assert scores[0] == scores[1]
+    assert context.construction_seed is not None
+    worlds = [context.generate()[0] for _ in range(2)]
+    # the per-day penalties drawn when the world is created are the same too (the year's deviations are not changed)
+    assert np.array_equal(_penalties(worlds[0]), _penalties(worlds[1]))
+    assert len(set(worlds[0].agent_shortfall_penalty[worlds[0].non_system_agent_ids[0]])) > 1
+    for w in worlds:
+        w.run()
+    assert worlds[0].scores() == worlds[1].scores()
+    # the fast simulator's markets are the same world
+    markets = [FastMarket.from_context(context) for _ in range(2)]
+    assert np.array_equal(markets[0].shortfall_penalties, markets[1].shortfall_penalties)
+    aid = worlds[0].non_system_agent_ids[0]
+    assert np.allclose(markets[0].shortfall_penalties[0], worlds[0].agent_shortfall_penalty[aid])
     # the same world in every copy (e.g. other processes) needs a seed
     a = BilateralContext(repeat_world=True, world_seed=3).make_config()
     b = pickle.loads(pickle.dumps(BilateralContext(repeat_world=True, world_seed=3))).make_config()
@@ -258,3 +271,10 @@ def test_repeat_world_reuses_one_config():
     # without repeat_world, every world is new
     fresh = BilateralContext(side="supplier", n_steps=6)
     assert len({tuple(p.cost for p in fresh.make_config()["profiles"]) for _ in range(10)}) > 1
+
+
+def test_seeded_helper_worlds_are_identical():
+    a = bilateral_world(GreedyOneShotAgent, seed=4, n_steps=10)
+    b = bilateral_world(GreedyOneShotAgent, seed=4, n_steps=10)
+    assert np.array_equal(_penalties(a), _penalties(b))
+    assert not np.array_equal(_penalties(a), _penalties(bilateral_world(GreedyOneShotAgent, seed=5, n_steps=10)))

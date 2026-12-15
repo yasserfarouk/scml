@@ -256,7 +256,9 @@ class FastMarket:
         Args:
             context: A single-price or price-band context (see `make_single_price_context` / `make_price_band_context`).
             rl_index: A single agent the RL policy controls (shortcut for ``rl_indices=(rl_index,)``).
-            rng: Random generator for the per-day penalty noise (the world uses numpy's global generator).
+            rng: Random generator for the per-day penalty noise (the world uses numpy's global generator). If not given
+                 and the context has a ``construction_seed`` (e.g. a `BilateralContext` with ``repeat_world``), the
+                 noise is drawn from that seed.
             placeholder_type: If given, the context's placeholder agents become agents of this type and
                               there is no RL agent (unless `rl_index`/`rl_indices` are given).
             rl_indices: The agents (world order indices) controlled by RL policies. If None (and no
@@ -295,7 +297,16 @@ class FastMarket:
             types[i] = None
         ids = [f"{i:02}{_abbreviation(t)}@{profiles[i].level}" for i, t in enumerate(types)]
         exogenous = config.get("exogenous_contracts", ())
-        return cls._make(ids, types, cparams, profiles, params, exogenous, n_steps, rl_indices, rng)
+        seed = getattr(context, "construction_seed", None)
+        if seed is None or rng is not None:
+            return cls._make(ids, types, cparams, profiles, params, exogenous, n_steps, rl_indices, rng)
+        # contexts repeating one world create every world from the same random state (as its worlds)
+        from scml.oneshot.context import seed_construction
+        from scml.selfplay import preserved_random_state
+
+        with preserved_random_state():
+            seed_construction(seed)
+            return cls._make(ids, types, cparams, profiles, params, exogenous, n_steps, rl_indices, rng)
 
     @classmethod
     def from_world(cls, world: SCML2024OneShotWorld, rl_id: str | None = None, rl_ids: tuple[str, ...] | None = None) -> FastMarket:

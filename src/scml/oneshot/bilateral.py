@@ -174,7 +174,8 @@ def bilateral_world(
     A ready-to-run world with exactly one supplier (level 0) and one consumer (level 1) under the rules of `year`.
 
     The arguments are those of `bilateral_config`. A side left as ``None`` is drawn from `pool` (default: the year's
-    background agents).
+    background agents). With `seed`, the world is also created from that seed: two calls with the same arguments and
+    seed give the same world (agents, profiles, exogenous contracts and per-day penalties).
 
     Example:
         >>> from scml.oneshot.agents import GreedyOneShotAgent, RandDistOneShotAgent
@@ -187,4 +188,12 @@ def bilateral_world(
     )
     if world_type is None:
         world_type = _year_worlds(track)[year]
-    return world_type(**config)
+    if seed is None:
+        return world_type(**config)
+    from scml.oneshot.context import seed_construction
+    from scml.selfplay import preserved_random_state
+
+    # the world draws its per-day penalties when created: the same seed gives the same world
+    with preserved_random_state():
+        seed_construction(seed)
+        return world_type(**config)
