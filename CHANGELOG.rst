@@ -4,7 +4,6 @@ Changelog
 Unreleased
 ----------
 
-**New world parameter: negotiation_breakdown_probability**
 **Bilateral worlds: one supplier, one consumer**
 
 * ``scml.oneshot.bilateral_world`` / ``bilateral_config`` (and ``scml.std.bilateral_world`` / ``bilateral_config``)
@@ -20,7 +19,7 @@ Unreleased
 * ``FastMarket.from_context`` draws the per-day penalties from the context's ``construction_seed`` when it has one.
 * ``benchmarks/bilateral_rl.py``, ``examples/rl/bilateral.py`` and the "Bilateral worlds" documentation page.
 
-**SCML 2027 OneShot rules (provisional, may still change): price band and profit means**
+**New world parameter: negotiation_breakdown_probability**
 
 * OneShot worlds accept ``negotiation_breakdown_probability`` (default ``0.0``, in ``[0, 1)``): the probability that a
   negotiation still running after each round ends without agreement. No year's world rules set it. The AWI exposes
