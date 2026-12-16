@@ -103,6 +103,32 @@ We only support python 3.10 and 3.11. The reason python 3.12 is not yet supporte
 not supporting it yet.
 
 
+See it in action
+================
+
+`scml-studio <https://github.com/autoneg/scml-studio>`_ runs SCML worlds and tournaments in your browser and shows what
+happens in them::
+
+    pip install scml-studio
+    scml-studio
+
+**Run a world** with any agents, yours included, and any rules:
+
+.. image:: https://autoneg.github.io/scml-studio/assets/run.gif
+    :alt: Choosing agents and a parameter in scml-studio, then playing a world
+    :target: https://autoneg.github.io/scml-studio/running-worlds/
+
+**See who trades with whom**, and every offer of every negotiation:
+
+.. image:: https://autoneg.github.io/scml-studio/assets/world.gif
+    :alt: Stepping through a world in scml-studio and opening a negotiation
+    :target: https://autoneg.github.io/scml-studio/viewing-worlds/
+
+It also runs `tournaments <https://autoneg.github.io/scml-studio/tournaments/>`_ and
+`experiments <https://autoneg.github.io/scml-studio/experiments/>`_. To try an agent that you are writing, start from
+`the template <https://autoneg.github.io/scml-studio/custom-agents/>`_.
+
+
 Documentation
 =============
 
