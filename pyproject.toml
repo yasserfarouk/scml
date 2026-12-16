@@ -84,6 +84,10 @@ Changelog = "https://scml.readthedocs.io/en/latest/changelog.html"
 Repository = "https://github.com/yasserfarouk/scml"
 "Issue Tracker" = "https://github.com/yasserfarouk/scml/issues"
 
+# the lock file covers Python >= 3.11.5 only (soupsieve >= 4 needs it); the package itself supports every 3.11
+[tool.uv]
+environments = ["python_full_version >= '3.11.5'"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/scml"]
 
