@@ -169,7 +169,7 @@ score is the undiscounted sum of the rewards and an episode has at most days x r
 
 OPEN_BONUS = 0.0005
 """PPO's bonus per round that the negotiation stays open, decaying to 0 over the first half of training (see
-`OpenNegotiationReward`). Without it some seeds settle for the middle price of the band."""
+`OpenNegotiationReward`). It raises the scores in most settings (see the docs)."""
 
 
 def _train(
