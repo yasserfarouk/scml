@@ -370,7 +370,7 @@ class FastSyncRandom(FastPartner):
             candidates = partners
             if bargains_on_price(self.price_aware, self.awi, issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value):
                 t = min(_.relative_time for _ in states.values())
-                price = aspiration_price(issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value, selling, t, self.price_concession_exp)
+                price = self.aspiration_price(issues, selling, t)
                 candidates = [_ for _ in partners if (offers[_][UNIT_PRICE] >= price if selling else offers[_][UNIT_PRICE] <= price)]
             plist = list(powerset(candidates))[::-1]
             best_diff, best_indx = float("inf"), -1
@@ -400,6 +400,10 @@ class FastSyncRandom(FastPartner):
                 }
             )
         return response
+
+    def aspiration_price(self, issues, selling: bool, t: float) -> int:
+        """As `SyncRandomOneShotAgent.aspiration_price` (a subclass of both may override it the same way)."""
+        return aspiration_price(issues[UNIT_PRICE].min_value, issues[UNIT_PRICE].max_value, selling, t, self.price_concession_exp)
 
     def _allowed_mismatch(self, r: float):
         mn, mx = 0, self.mismatch_max

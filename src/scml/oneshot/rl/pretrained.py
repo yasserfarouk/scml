@@ -439,7 +439,7 @@ ONESIDED_ROLES = ("seller", "buyer")
 """Roles of one-sided policies: a first-level seller (`SupplierContext` worlds) or a last-level buyer (`ConsumerContext`)."""
 
 _ONESIDED_ENCODER_FIELDS = ("n_history", "decay", "market", "others", "financial")
-_ONESIDED_DECODER_FIELDS = ("continuous", "relative_quantities")
+_ONESIDED_DECODER_FIELDS = ("continuous", "relative_quantities", "hold_prior")
 
 
 def _onesided_context(role: str, year: int, price_band: int, size: dict[str, Any]) -> Any:

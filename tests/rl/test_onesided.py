@@ -296,3 +296,56 @@ def test_fast_simulator_publishes_financial_reports_on_the_world_schedule():
     for i, reports in enumerate(sim.reports):
         assert sorted(reports) == [d for d in range(12) if d % period == 0], i
         assert all(r.agent_id == sim.market.agent_ids[i] for r in reports.values())
+
+
+@pytest.mark.parametrize("context_type", ROLES)
+def test_hold_prior_middle_action_counters_at_the_best_price_and_round_trips(context_type):
+    from negmas import ResponseType as R
+
+    from scml.oneshot.common import UNIT_PRICE
+
+    ctx = _ctx(context_type)
+    enc, dec = make_onesided_codec(ctx, continuous_actions=True, hold_prior=True)
+    env = make_rl_env(context=ctx, fast=True, observation_encoder=enc, action_decoder=dec)
+    env.reset(seed=0)
+    awi = env.unwrapped.sim.rl_awi
+    selling = context_type is SupplierContext
+    responses = dec.decode(awi, np.full(env.action_space.shape, 0.5, dtype=np.float32))
+    assert responses
+    for partner, r in responses.items():
+        issues = awi.current_nmis[partner].outcome_space.issues
+        best = issues[UNIT_PRICE].max_value if selling else issues[UNIT_PRICE].min_value
+        assert r.response == R.REJECT_OFFER and r.outcome[UNIT_PRICE] == best
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        responses = dec.decode(awi, rng.random(env.action_space.shape).astype(np.float32))
+        again = dec.decode(awi, dec.encode(awi, responses))
+        assert {k: (v.response, v.outcome if v.response == R.REJECT_OFFER else None) for k, v in again.items()} == {
+            k: (v.response, v.outcome if v.response == R.REJECT_OFFER else None) for k, v in responses.items()
+        }
+    with pytest.raises(ValueError, match="continuous"):
+        make_onesided_codec(ctx, hold_prior=True)
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_hold_prior_random_actions_make_valid_offers(fast):
+    ctx = _ctx(SupplierContext, n_steps=5)
+    enc, dec = make_onesided_codec(ctx, continuous_actions=True, hold_prior=True)
+    env = make_rl_env(context=ctx, fast=fast, observation_encoder=enc, action_decoder=dec)
+    env.reset(seed=1)
+    done = False
+    while not done:
+        _, _, terminated, truncated, _ = env.step(env.action_space.sample())
+        done = terminated or truncated
+    assert _invalid_offers(env, fast) == 0
+
+
+def test_hold_prior_is_recorded_in_the_policy_meta():
+    from scml.oneshot.rl.pretrained import onesided_policy_meta, policy_codec
+
+    ctx = _ctx(SupplierContext)
+    enc, dec = make_onesided_codec(ctx, continuous_actions=True, hold_prior=True, **ALL_OPTIONS)
+    meta = onesided_policy_meta(enc, dec, "seller")
+    assert meta["action_decoder"]["hold_prior"] is True
+    enc2, dec2 = policy_codec(meta)
+    assert dec2.hold_prior and dec2.continuous and enc2.n_features == enc.n_features and dec2.memory is enc2.memory

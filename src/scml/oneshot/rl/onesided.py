@@ -56,6 +56,7 @@ __all__ = [
 ]
 
 END, ACCEPT, COUNTER = 0, 1, 2
+_HOLD_END, _HOLD_ACCEPT, _HOLD_PRICE = 0.2, 0.4, 0.6  # thresholds of OneSidedActionDecoder.hold_prior
 
 GENERAL_FEATURES = (
     "need",
@@ -624,6 +625,11 @@ class OneSidedActionDecoder(ActionDecoder):
         context: The context of the worlds (sets the number of slots, quantities and prices).
         continuous: A ``Box`` action (three values in ``[0, 1]`` per slot) instead of a ``MultiDiscrete`` one.
         memory: Shared with the observation encoder (see `make_onesided_codec`): the decoder records the offers sent.
+        hold_prior: (``Box`` actions only) Maps the action so that its middle (``0.5``, where a new SAC or PPO policy
+                    starts) counters at the agent's best price: the response is end below ``0.2``, accept below ``0.4``
+                    and counter above; the price is the agent's best (highest when selling, lowest when buying) up to
+                    ``0.6`` and concedes one price per equal interval of ``[0.6, 1]`` above it. Giving way (accepting
+                    or a worse price) then needs a deliberate action.
 
     Remarks:
         - Per slot: the response (``0`` end, ``1`` accept the partner's current offer, ``2`` counter-offer; accepting
@@ -639,6 +645,7 @@ class OneSidedActionDecoder(ActionDecoder):
 
     memory: NegotiationMemory | None = None
     relative_quantities: bool = False
+    hold_prior: bool = False
     n_partners: int = field(init=False, default=8)
     max_quantity: int = field(init=False, default=10)
     n_prices: int = field(init=False, default=1)
@@ -647,25 +654,36 @@ class OneSidedActionDecoder(ActionDecoder):
         object.__setattr__(self, "n_partners", _slots_of(self.context))
         object.__setattr__(self, "max_quantity", _max_quantity(self.context))
         object.__setattr__(self, "n_prices", _n_prices(self.context))
+        if self.hold_prior and not self.continuous:
+            raise ValueError("hold_prior needs continuous (Box) actions")
 
     def make_space(self) -> spaces.MultiDiscrete | spaces.Box:
         if self.continuous:
             return spaces.Box(0.0, 1.0, shape=(3 * self.n_partners,), dtype=np.float32)
         return spaces.MultiDiscrete(np.asarray([3, self.max_quantity, self.n_prices] * self.n_partners))
 
-    def _indices(self, action: np.ndarray) -> np.ndarray:
+    def _indices(self, action: np.ndarray, selling: bool = True) -> np.ndarray:
         a = np.asarray(action, dtype=np.float64).reshape(self.n_partners, 3)
         if not self.continuous:
             return a.astype(np.int64)
+        a = np.clip(a, 0.0, 1.0)
         sizes = np.asarray([3, self.max_quantity, self.n_prices])
-        return np.minimum((np.clip(a, 0.0, 1.0) * sizes).astype(np.int64), sizes - 1)
+        result = np.minimum((a * sizes).astype(np.int64), sizes - 1)
+        if self.hold_prior:
+            result[:, 0] = np.where(a[:, 0] < _HOLD_END, END, np.where(a[:, 0] < _HOLD_ACCEPT, ACCEPT, COUNTER))
+            conceded = np.minimum(
+                (np.maximum(0.0, a[:, 2] - _HOLD_PRICE) / (1 - _HOLD_PRICE) * self.n_prices).astype(np.int64), self.n_prices - 1
+            )
+            result[:, 2] = self.n_prices - 1 - conceded if selling else conceded
+        return result
 
     def decode(self, awi: OneShotAWI, action: np.ndarray) -> dict[str, SAOResponse]:
         _, partners = _active_partners(awi)
         groups = group_partners(partners, self.n_partners, 1)
         nmis = awi.current_nmis
         responses: dict[str, SAOResponse] = {}
-        for group, (r, qi, pi) in zip(groups, self._indices(action), strict=True):
+        selling, _ = _active_partners(awi)
+        for group, (r, qi, pi) in zip(groups, self._indices(action, selling), strict=True):
             live = [p for p in group if p in nmis]
             if not live:
                 continue
@@ -733,6 +751,14 @@ class OneSidedActionDecoder(ActionDecoder):
             pi = round(_price_position(price, issues) * (self.n_prices - 1)) if self.n_prices > 1 else 0
             rows.append((COUNTER, self._index(awi, int(q), nmis), pi))
         a = np.asarray(rows, dtype=np.int64)
+        if self.continuous and self.hold_prior:
+            selling, _ = _active_partners(awi)
+            conceded = (self.n_prices - 1 - a[:, 2]) if selling else a[:, 2]
+            out = np.empty(a.shape, dtype=np.float64)
+            out[:, 0] = np.choose(a[:, 0], [_HOLD_END / 2, (_HOLD_END + _HOLD_ACCEPT) / 2, (_HOLD_ACCEPT + 1) / 2])
+            out[:, 1] = (a[:, 1] + 0.5) / self.max_quantity
+            out[:, 2] = np.where(conceded == 0, _HOLD_PRICE / 2, _HOLD_PRICE + (1 - _HOLD_PRICE) * (conceded + 0.5) / self.n_prices)
+            return out.astype(np.float32).reshape(-1)
         if self.continuous:
             sizes = np.asarray([3, self.max_quantity, self.n_prices])
             return ((a + 0.5) / sizes).astype(np.float32).reshape(-1)
@@ -740,7 +766,7 @@ class OneSidedActionDecoder(ActionDecoder):
 
 
 def make_onesided_codec(
-    context: BaseContext, continuous_actions: bool = False, **kwargs: Any
+    context: BaseContext, continuous_actions: bool = False, hold_prior: bool = False, **kwargs: Any
 ) -> tuple[OneSidedObservationEncoder, OneSidedActionDecoder]:
     """
     An observation encoder and an action decoder for first-level sellers or last-level buyers, sharing their memory.
@@ -750,10 +776,11 @@ def make_onesided_codec(
                  for buyers (with `scml.oneshot.rl.single_price.make_price_band_context` or
                  `make_single_price_context` for 2027 rules).
         continuous_actions: A ``Box`` action (e.g. for SAC).
+        hold_prior: See `OneSidedActionDecoder` (``Box`` actions only).
         **kwargs: Passed to `OneSidedObservationEncoder` (``n_history``, ``decay``).
     """
     memory = NegotiationMemory(kwargs.get("n_history", 3), kwargs.get("decay", 0.8))
     return (
         OneSidedObservationEncoder(context=context, memory=memory, **kwargs),
-        OneSidedActionDecoder(context=context, continuous=continuous_actions, memory=memory),
+        OneSidedActionDecoder(context=context, continuous=continuous_actions, memory=memory, hold_prior=hold_prior),
     )
