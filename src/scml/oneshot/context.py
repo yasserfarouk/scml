@@ -2592,6 +2592,26 @@ def seed_construction(seed: int) -> None:
     np.random.seed(seed % (2**32))
 
 
+_GREEDY_DRAWS = {
+    "concession_exponent": "_e",
+    "step_price_slack": "_step_price_slack",
+    "opp_price_slack": "_opp_price_slack",
+    "opp_acc_price_slack": "_opp_acc_price_slack",
+    "range_slack": "_range_slack",
+}
+"""Constructor parameters that the built-in greedy agents draw at random when they are not passed -> their attributes."""
+
+
+def _draws_parameters(agent_type: Any) -> bool:
+    """Whether agents of this type draw constructor parameters at random (the built-in greedy agents)."""
+    from negmas.helpers import get_class
+
+    from scml.oneshot.agents.greedy import GreedyOneShotAgent
+    from scml.std.agents.greedy import GreedyStdAgent
+
+    return (get_class(agent_type) if isinstance(agent_type, str) else agent_type) in (GreedyOneShotAgent, GreedyStdAgent)
+
+
 BILATERAL_SIDES = ("supplier", "consumer", "either", "both")
 """Where a `BilateralContext` puts its placeholders: the supplier (level 0), the consumer (level 1), either one (drawn
 for every world) or both."""
@@ -2635,8 +2655,10 @@ class BilateralContext(BaseContext):
         repeat_world: Generate ONE config (at the first call of `make_config`) and give every world a copy of it: the
                       same agents, profiles, exogenous contracts and side of the placeholder in every world. Every world
                       is also created from the same random state (`construction_seed`), so what the world draws when
-                      created (the per-day penalties) is the same too, in the standard and the fast simulator. Only
-                      what agents draw while running can differ.
+                      created (the per-day penalties) is the same too, in the standard and the fast simulator. The
+                      parameters a built-in greedy partner draws when created (e.g. how fast it concedes) are drawn once
+                      and kept in the config, so the partner is the same in every world, in both simulators and whatever
+                      agent is in the controlled seat. Only what agents draw while running can differ.
         world_seed: Seed of the generated configs (the global random state is restored afterwards). With
                     `repeat_world`, pass it to get the same world in every process (e.g. vector environments).
         world_params: Parameters passed to the world's constructor.
@@ -2773,12 +2795,41 @@ class BilateralContext(BaseContext):
                 np.random.seed(self.world_seed % (2**32))
                 config = self._make_config()
         if self.repeat_world and self._repeated_config is None:
-            object.__setattr__(self, "_repeated_config", copy.deepcopy(config))
             seed = self.world_seed if self.world_seed is not None else random.randrange(2**31)
             object.__setattr__(self, "_construction_seed", int(seed))
+            self._fix_drawn_parameters(config)
+            object.__setattr__(self, "_repeated_config", copy.deepcopy(config))
         if self.name:
             config["name"] = unique_name(self.name, add_time=False, rand_digits=4, sep=".")
         return config
+
+    def _fix_drawn_parameters(self, config: dict[str, Any]) -> None:
+        """Stores in `config` the parameters its agents draw at random when the repeated world is created.
+
+        Remarks:
+            - They are read from one real world created from `construction_seed`. Without them the fast simulator, which
+              creates its partners without a world, would draw other ones in every episode, and the standard one would
+              draw others when the agent in the controlled seat draws random numbers when created too.
+        """
+        # agents are wrapped in adapters: their own types and parameters are in the adapters' parameters
+        types = [p.get("controller_type", t) for t, p in zip(config["agent_types"], config["agent_params"], strict=True)]
+        placeholders = config["info"]["placeholder_indices"]
+        drawing = [i for i, t in enumerate(types) if i not in placeholders and _draws_parameters(t)]
+        if not drawing:
+            return
+        from scml.selfplay import preserved_random_state
+
+        with preserved_random_state():
+            seed_construction(self.construction_seed)  # type: ignore[arg-type]
+            world = super().make_world(config=copy.deepcopy(config))
+        ids = [aid for aid in world.agents if not is_system_agent(aid)]
+        for i in drawing:
+            agent = world.agents[ids[i]]._obj  # type: ignore[attr-defined]
+            params = dict(config["agent_params"][i])
+            params["controller_params"] = {k: getattr(agent, a) for k, a in _GREEDY_DRAWS.items()} | dict(
+                params.get("controller_params") or {}
+            )
+            config["agent_params"][i] = params
 
     @property
     def construction_seed(self) -> int | None:

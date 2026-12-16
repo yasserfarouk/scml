@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+* ``BilateralContext(repeat_world=True)`` repeats the partner too: the parameters that ``GreedyOneShotAgent`` /
+  ``GreedyStdAgent`` partners draw when created are drawn once and kept in the repeated config. The fast simulator used
+  to draw new ones in every episode, and the standard one drew others when the agent facing the partner also drew random
+  numbers when created.
+
 0.10.0 (2026.12.16)
 -------------------
 

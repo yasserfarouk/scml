@@ -17,6 +17,10 @@ from scml.oneshot.world import SCML2024OneShotWorld, SCML2027OneShotWorld, make_
 from scml.utils import default_non_competitors
 
 
+class OtherGreedy(GreedyOneShotAgent):
+    """A greedy agent that is not a partner type: it draws random numbers when created, as a greedy partner does."""
+
+
 def _types(world) -> list[type]:
     return [type(world.agents[a]._obj) for a in world.non_system_agent_ids]  # type: ignore[attr-defined]
 
@@ -271,6 +275,44 @@ def test_repeat_world_repeats_exactly():
     # without repeat_world, every world is new
     fresh = BilateralContext(side="supplier", n_steps=6)
     assert len({tuple(p.cost for p in fresh.make_config()["profiles"]) for _ in range(10)}) > 1
+
+
+@pytest.mark.parametrize("side", ["supplier", "consumer"])
+def test_repeat_world_repeats_the_partner_in_both_simulators(side):
+    """What a greedy partner draws when created is the same in every world, simulator and for any agent facing it."""
+    from scml.oneshot.rl import make_rl_env
+
+    names = ("_e", "_range_slack", "_step_price_slack", "_opp_price_slack", "_opp_acc_price_slack")
+    context = BilateralContext(side=side, non_competitors=(GreedyOneShotAgent,), n_steps=4, repeat_world=True, world_seed=0)
+    seen = set()
+    env = make_rl_env(context, fast=True)
+    for seed in range(3):
+        env.reset(seed=seed)
+        (partner,) = (p for p in env.unwrapped.sim.partners if p is not None)
+        seen.add(tuple(getattr(partner, k) for k in names))
+    for t in (RandDistOneShotAgent, OtherGreedy):
+        world, (agent,) = context.generate(types=(t,))
+        (partner,) = (world.agents[a]._obj for a in world.non_system_agent_ids if a != agent.id)
+        assert type(partner) is GreedyOneShotAgent
+        seen.add(tuple(getattr(partner, k) for k in names))
+    assert len(seen) == 1
+    # parameters given explicitly are kept, and partners of worlds that are not repeated still differ
+    given = BilateralContext(
+        side=side,
+        non_competitors=(GreedyOneShotAgent,),
+        non_competitor_params=({"concession_exponent": 0.5},),
+        n_steps=4,
+        repeat_world=True,
+    )
+    env = make_rl_env(given, fast=True)
+    env.reset(seed=0)
+    assert [p._e for p in env.unwrapped.sim.partners if p is not None] == [0.5]
+    fresh = make_rl_env(BilateralContext(side=side, non_competitors=(GreedyOneShotAgent,), n_steps=4), fast=True)
+    draws = set()
+    for seed in range(3):
+        fresh.reset(seed=seed)
+        draws |= {p._e for p in fresh.unwrapped.sim.partners if p is not None}
+    assert len(draws) == 3
 
 
 def test_seeded_helper_worlds_are_identical():
