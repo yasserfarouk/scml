@@ -98,9 +98,9 @@ Changelog
   runner ``SetPolicy`` (``export_set_policy``).
 * ``scml.oneshot.agents.PretrainedRLOneShotAgent``: runs one or several policy files, each where its codec accepts the
   agent's position, and falls back to another agent elsewhere (default ``SyncRandomOneShotAgent``, the strongest
-  built-in at the first level of 2027 worlds). Its default policy is the shipped 2027 last-level buyer
-  (``oneshot_2027_buyer``: one-sided codec, SAC, 10,441 parameters), so first-level factories use the fallback. It is
-  not among the built-in agents of tournaments. One-sided policies run in worlds of any length (their codec sees only
+  built-in at the first level of 2027 worlds). Its default policies are the shipped 2027 last-level buyer and
+  first-level seller (``oneshot_2027_buyer`` and ``oneshot_2027_seller``: one-sided codec, SAC, 10,441 and 12,297
+  parameters). The "built-in RL agent" documentation page explains how they were trained. The agent is not among the built-in agents of tournaments. One-sided policies run in worlds of any length (their codec sees only
   the relative day).
 * ``policy_codec`` rebuilds one-sided codecs (``codec="onesided"``; ``onesided_policy_meta`` gives the meta to store).
 * One-sided encoder options (off by default, so the original observation and policies trained on it are unchanged):
@@ -108,6 +108,8 @@ Changelog
   agent's product to the general block; ``others`` adds, to every partner slot, today's negotiations with the agent's
   other partners (share still negotiating, quantities agreed, offered and asked, mean and best offered price);
   ``financial`` adds the partner's latest financial report (cash trend, breach rate, bankruptcy).
+* ``make_onesided_codec(..., hold_prior=True)`` (``Box`` actions; off by default): the middle of the action space
+  counters at the agent's best price, so accepting or conceding needs a deliberate action.
 * The fast simulator publishes financial reports as the world does (every ``financial_report_period`` days, after the
   day; ``FastAWI.reports_of_agent``), with the world's per-day breaches.
 * Observation encoders can keep any history they need: ``on_negotiation_end(awi, partner, agreement)`` (a no-op by

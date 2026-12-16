@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 __all__ = ["PretrainedRLOneShotAgent", "DEFAULT_POLICIES"]
 
 
-DEFAULT_POLICIES = ("oneshot_2027_buyer",)
+DEFAULT_POLICIES = ("oneshot_2027_buyer", "oneshot_2027_seller")
 """The policies `PretrainedRLOneShotAgent` runs by default (files of `scml.oneshot.rl.pretrained.PRETRAINED_DIR`)."""
 
 
@@ -27,9 +27,9 @@ class PretrainedRLOneShotAgent(OneShotRLAgent):
     Args:
         policy: A policy or several: each a `scml.oneshot.rl.pretrained.MLPPolicy`, the path of a saved one or the
                 name of a policy shipped with scml in `scml.oneshot.rl.pretrained.PRETRAINED_DIR`. Default:
-                `DEFAULT_POLICIES` (the 2027 last-level buyer).
-        fallback_type: The agent used where no policy's codec accepts the agent's position (e.g. a first-level
-                       factory with the default policies, or worlds before 2027). Default: `SyncRandomOneShotAgent`, the
+                `DEFAULT_POLICIES` (the 2027 last-level buyer and first-level seller).
+        fallback_type: The agent used where no policy's codec accepts the agent's position (with the
+                       default policies, e.g. worlds before 2027 or with more than 3 factories per level). Default: `SyncRandomOneShotAgent`, the
                        strongest built-in at the first level of 2027 worlds (against the built-ins and past finalists).
         fallback_params: Parameters of the fallback agent.
         *args, **kwargs: As `OneShotRLAgent` (its models and codec are set from the policies).
@@ -40,7 +40,9 @@ class PretrainedRLOneShotAgent(OneShotRLAgent):
           working when the defaults of the codec change. The first policy whose codec accepts the agent's position
           (checked when the world starts) runs the agent.
         - The shipped buyer (``oneshot_2027_buyer``, one-sided codec, SAC, 10,441 parameters) was trained in the fast
-          simulator against the built-ins and fine-tuned against past finalists.
+          simulator against the built-ins and fine-tuned against past finalists. The shipped seller (``oneshot_2027_seller``, 12,297 parameters) was trained
+          in the fast simulator against the built-ins and buyers that accept any price. The documentation page "The
+          built-in RL agent and how it was trained" gives the full recipe.
     """
 
     def __init__(

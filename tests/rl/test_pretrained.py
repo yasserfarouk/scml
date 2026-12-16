@@ -20,14 +20,15 @@ class RecordingPretrainedAgent(PretrainedRLOneShotAgent):
     def init(self):
         super().init()
         record = RECORD.setdefault(self.id, [0, not self.has_no_valid_model()])
-        if self._models:
-            model = self._models[0]
 
-            def counted(obs, model=model, record=record):
+        def counted(model):
+            def call(obs):
                 record[0] += 1
                 return model(obs)
 
-            self._models = [counted]
+            return call
+
+        self._models = [counted(m) for m in self._models]
 
 
 def _random_policy(obs_space, action_space, squash=False, hidden=(8, 8), seed=0):
@@ -171,20 +172,30 @@ def _run_default_agent(world_type, seed, n_steps=20, **kwargs):
 
 @needs_shipped
 @pytest.mark.parametrize("seed", range(3))
-def test_default_agent_buys_with_its_policy_and_sells_with_the_fallback(seed):
-    """The shipped buyer runs every last-level factory; first-level factories fall back."""
+def test_default_agent_buys_and_sells_with_its_policies(seed):
+    """The shipped buyer runs every last-level factory and the shipped seller every first-level one."""
     from scml.oneshot.agents.rl import DEFAULT_POLICIES
 
-    assert "oneshot_2027_buyer" in DEFAULT_POLICIES
+    assert DEFAULT_POLICIES == ("oneshot_2027_buyer", "oneshot_2027_seller")
     record = _run_default_agent(SCML2027OneShotWorld, seed)
     levels = {level for level, _, _ in record.values()}
     assert levels == {0, 1}, f"seed {seed} did not put the agent at both levels"
     for aid, (level, calls, valid) in record.items():
-        if level == 1:
-            assert valid and calls > 0, f"{aid} (buyer) did not use its policy"
-        else:
-            assert not valid and calls == 0, f"{aid} (seller) used a policy"
-    assert PretrainedRLOneShotAgent().policy.meta["role"] == "buyer"
+        assert valid and calls > 0, f"{aid} (level {level}) did not use its policy"
+    assert [p.meta["role"] for p in PretrainedRLOneShotAgent().policies] == ["buyer", "seller"]
+
+
+@needs_shipped
+def test_each_level_runs_its_own_policy():
+    world = SCML2027OneShotWorld(
+        **SCML2027OneShotWorld.generate([PretrainedRLOneShotAgent], n_steps=3, random_agent_types=False), ignore_agent_exceptions=False
+    )
+    world.run()
+    roles = {"seller": 0, "buyer": 1}
+    agents = [a for a in world.agents.values() if isinstance(getattr(a, "_obj", None), PretrainedRLOneShotAgent)]
+    assert {a.awi.level for a in agents} == {0, 1}
+    for a in agents:
+        assert roles[a._obj.policies[a._obj._valid_index].meta["role"]] == a.awi.level
 
 
 @needs_shipped
@@ -195,15 +206,14 @@ def test_default_agent_falls_back_in_multi_price_worlds():
 
 @needs_shipped
 def test_default_agent_falls_back_with_more_partners_than_its_slots():
-    """The buyer has 3 slots (3 factories per level): a last-level factory with more suppliers falls back."""
+    """The policies have 3 slots (3 factories per level): a factory with more partners falls back."""
     record = _run_default_agent(SCML2027OneShotWorld, 0, n_agents_per_process=5)
     assert record and all(calls == 0 for _, calls, _ in record.values())
 
 
 @needs_shipped
 @pytest.mark.parametrize("n_steps", [5, 12])
-def test_default_buyer_runs_in_short_worlds(n_steps):
+def test_default_policies_run_in_short_worlds(n_steps):
     """The one-sided codec sees only the relative day: worlds shorter than the training worlds are supported."""
     record = _run_default_agent(SCML2027OneShotWorld, 0, n_steps=n_steps)
-    buyers = [(calls, valid) for level, calls, valid in record.values() if level == 1]
-    assert buyers and all(valid and calls > 0 for calls, valid in buyers)
+    assert record and all(valid and calls > 0 for _, calls, valid in record.values())
