@@ -8,6 +8,10 @@ Unreleased
   ``GreedyStdAgent`` partners draw when created are drawn once and kept in the repeated config. The fast simulator used
   to draw new ones in every episode, and the standard one drew others when the agent facing the partner also drew random
   numbers when created.
+* ``benchmarks/bilateral_rl.py`` (new option ``--gamma``), ``examples/rl/bilateral.py`` and the "Bilateral worlds" page
+  train PPO without discounting (``gamma=1``). An environment step is a negotiation round, so the default discount (0.99)
+  made closing every day at once at the worst price worth more than bargaining, and PPO converged to it. The benchmark
+  trains PPO for 1M steps by default (was 200k).
 
 0.10.0 (2026.12.16)
 -------------------

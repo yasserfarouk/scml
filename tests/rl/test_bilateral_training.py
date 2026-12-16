@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import random
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -47,3 +49,34 @@ def test_ppo_learns_a_repeated_bilateral_world(side, codec):
     assert used, "the deployed agent fell back instead of using its model"
     assert invalid == 0, f"{invalid} invalid offers"
     assert after > before + 0.03, f"trained {after:.3f} vs untrained {before:.3f}"
+
+
+def _rewards(env, price_index: int, seed: int) -> np.ndarray:
+    """Rewards of one episode always offering the quantity both sides need at one price index of the band (0: the lowest)."""
+    env.reset(seed=seed)
+    rewards, done = [], False
+    while not done:
+        awi = env.unwrapped.sim.rl_awi
+        quantity = min(awi.needed_sales, awi.exogenous_contract_summary[-1][0])  # not more than the buyer needs
+        _, r, done, _, _ = env.step(np.asarray([quantity, price_index]))
+        rewards.append(r)
+    return np.asarray(rewards)
+
+
+def test_benchmark_discount_does_not_reward_closing_at_the_worst_price():
+    """A step is a negotiation round: discounting by 0.99 per round makes the policy with the lower score look better."""
+    path = Path(__file__).parents[2] / "benchmarks" / "bilateral_rl.py"
+    spec = importlib.util.spec_from_file_location("bilateral_rl_benchmark", path)
+    benchmark = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(benchmark)
+    context = benchmark._context("supplier", "repeat", 2027, 20)
+    env = make_rl_env(context, fast=True)
+
+    def value(rewards, gamma):
+        return float((rewards * gamma ** np.arange(len(rewards))).sum())
+
+    close, hold = _rewards(env, 0, seed=0), _rewards(env, 2, seed=0)
+    assert len(close) < 40 < 300 < len(hold)  # one round a day against most rounds of every day
+    assert hold.sum() > close.sum() + 0.05 > 0.05  # the score: the undiscounted sum
+    assert value(hold, benchmark.PPO_GAMMA) > value(close, benchmark.PPO_GAMMA) + 0.05
+    assert value(hold, 0.99) < value(close, 0.99)  # what stable-baselines3's default discount optimizes

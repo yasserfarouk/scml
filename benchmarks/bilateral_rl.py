@@ -21,6 +21,8 @@ Remarks:
     - Scores are those of `world.scores()` (1.0 = no profit), as mean +- standard error over the evaluation worlds.
     - The invalid offers (`world.invalid_offers`) of every evaluated agent are counted; RL agents must make none.
     - Training uses the fast simulator whenever it supports the context (``fast="auto"``).
+    - PPO does not discount (`PPO_GAMMA`): with 0.99 per negotiation round it learns to close every day at once at the
+      worst price, however long it trains.
     - Runs the configurations in parallel processes (``--jobs``), one torch thread each.
 """
 
@@ -158,14 +160,23 @@ def _curve_callback(curve: list[tuple[int, float]], every: int):
     return _Curve()
 
 
-def _train(algorithm: str, codec: str, context: BilateralContext, timesteps: int, seed: int) -> tuple[Any, float, list[tuple[int, float]]]:
+PPO_GAMMA = 1.0
+"""PPO's discount factor. One environment step is one negotiation ROUND and a day's profit is paid when the day ends, so
+with stable-baselines3's default (0.99) the 20 rounds it takes to get a good price cost more than the price is worth:
+closing every day in its first round at the worst price has the highest discounted return, and PPO converges to it. The
+score is the undiscounted sum of the rewards and an episode has at most days x rounds steps."""
+
+
+def _train(
+    algorithm: str, codec: str, context: BilateralContext, timesteps: int, seed: int, gamma: float = PPO_GAMMA
+) -> tuple[Any, float, list[tuple[int, float]]]:
     from stable_baselines3 import PPO, SAC
 
     continuous = algorithm == "sac"
     obs, act = _codec(context, codec, continuous)
     env = make_rl_env(context, fast="auto", observation_encoder=obs, action_decoder=act)
     start = time.perf_counter()
-    model = (SAC if continuous else PPO)("MlpPolicy", env, seed=seed, verbose=0)
+    model = SAC("MlpPolicy", env, seed=seed, verbose=0) if continuous else PPO("MlpPolicy", env, seed=seed, verbose=0, gamma=gamma)
     curve: list[tuple[int, float]] = []
     model.learn(total_timesteps=timesteps, callback=_curve_callback(curve, max(1, timesteps // 100)))
     return model, time.perf_counter() - start, curve
@@ -203,7 +214,7 @@ def _name(algorithm: str, codec: str) -> str:
 
 
 def run_configuration(side: str, partner: str, algorithms: list[str], timesteps: int, sac_timesteps: int, n_steps: int,
-                      eval_worlds: int, year: int, seed: int, codecs: tuple[str, ...] = ("default",)) -> dict[str, Any]:  # fmt: skip
+                      eval_worlds: int, year: int, seed: int, codecs: tuple[str, ...] = ("default",), gamma: float = PPO_GAMMA) -> dict[str, Any]:  # fmt: skip
     import torch
 
     torch.set_num_threads(1)
@@ -220,7 +231,7 @@ def run_configuration(side: str, partner: str, algorithms: list[str], timesteps:
     curves: dict[str, list[tuple[int, float]]] = {}
     for algorithm, codec in itertools.product(algorithms, codecs):
         name = _name(algorithm, codec)
-        model, seconds, curve = _train(algorithm, codec, context, sac_timesteps if algorithm == "sac" else timesteps, seed)
+        model, seconds, curve = _train(algorithm, codec, context, sac_timesteps if algorithm == "sac" else timesteps, seed, gamma)
         candidates[name] = _rl_params(model, context, codec, algorithm == "sac")
         train_seconds[name] = seconds
         curves[name] = curve
@@ -292,7 +303,10 @@ def main() -> None:
     parser.add_argument("--algorithms", default="ppo,sac", help="comma-separated: ppo, sac")
     parser.add_argument("--sides", default="supplier,consumer")
     parser.add_argument("--partners", default="fixed,random", help=f"comma-separated, of {PARTNERS} (see PARTNERS)")
-    parser.add_argument("--timesteps", type=int, default=200_000, help="PPO training steps")
+    parser.add_argument(
+        "--timesteps", type=int, default=1_000_000, help="PPO training steps (learning to hold out for a price takes about 1M)"
+    )
+    parser.add_argument("--gamma", type=float, default=PPO_GAMMA, help="PPO discount factor (per negotiation round; see PPO_GAMMA)")
     parser.add_argument("--sac-timesteps", type=int, default=50_000, help="SAC training steps")
     parser.add_argument("--n-steps", type=int, default=20, help="days per world (training and evaluation)")
     parser.add_argument("--eval-worlds", type=int, default=40)
@@ -306,7 +320,7 @@ def main() -> None:
     algorithms = [a.strip().lower() for a in args.algorithms.split(",") if a.strip()]
     configurations = list(itertools.product(args.sides.split(","), args.partners.split(",")))
     codecs = tuple(c.strip() for c in args.codecs.split(",") if c.strip())
-    common = (algorithms, args.timesteps, args.sac_timesteps, args.n_steps, args.eval_worlds, args.year, args.seed, codecs)
+    common = (algorithms, args.timesteps, args.sac_timesteps, args.n_steps, args.eval_worlds, args.year, args.seed, codecs, args.gamma)
     with ProcessPoolExecutor(max_workers=min(args.jobs, len(configurations))) as pool:
         reports = list(pool.map(run_configuration, *zip(*[(s, p, *common) for s, p in configurations], strict=True)))
     for report in reports:
