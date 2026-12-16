@@ -264,10 +264,22 @@ def test_policy_files_of_earlier_versions_keep_their_observations(tmp_path):
         assert policy_codec(loaded.meta)[0].zero_needs_and_time is expected
 
 
-def test_trained_policies_record_that_they_see_the_needs(tmp_path):
+@pytest.mark.parametrize("codec", ["default", "situation"])
+def test_trained_policies_load_with_their_codec_and_see_the_needs(tmp_path, codec):
     pytest.importorskip("stable_baselines3")
     path = tmp_path / "p.npz"
-    train_default_policy(path, timesteps=128, n_envs=1, n_days=(5, 5), net_arch=(8,), subprocess=False, n_steps=128, batch_size=64)
+    train_default_policy(
+        path, timesteps=128, n_envs=1, n_days=(5, 5), net_arch=(8,), subprocess=False, n_steps=128, batch_size=64, codec=codec
+    )
     agent = PretrainedRLOneShotAgent(policy=path)
     assert agent.policy.meta["observation_encoder"]["zero_needs_and_time"] is False
     assert agent._obs_encoders[0].zero_needs_and_time is False
+    RECORD.clear()
+    world = SCML2027OneShotWorld(
+        **SCML2027OneShotWorld.generate(
+            [GreedyOneShotAgent, RecordingPretrainedAgent], agent_params=[{}, {"controller_params": {"policy": str(path)}}], n_steps=5
+        ),
+        ignore_agent_exceptions=False,
+    )
+    world.run()
+    assert RECORD and all(valid and calls > 0 for calls, valid in RECORD.values())

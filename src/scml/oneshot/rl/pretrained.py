@@ -431,10 +431,9 @@ def policy_codec(meta: dict[str, Any]) -> tuple[Any, Any]:
         context = _with_size(deployment_context(make_marl_context(1, year=year)), size)
         return _default_codec(context, encoder_params, decoder_params)
     if kind == "situation":
-        from scml.oneshot.rl.single_price import make_single_price_context
         from scml.oneshot.rl.situation import AnyOneShotWorldContext, make_situation_codec
 
-        context = _with_size(make_single_price_context(AnyOneShotWorldContext, year=year), size) if size else None
+        context = _with_size(AnyOneShotWorldContext(year=year), size) if size else None  # the price rules of the year
         encoder, decoder = make_situation_codec(year, deployment=True, context=context, **encoder_params)
         return encoder, attrs.evolve(decoder, **decoder_params)
     if kind == "onesided":

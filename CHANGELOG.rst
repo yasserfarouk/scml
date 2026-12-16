@@ -45,6 +45,8 @@ Changelog
 * The observation space is unchanged, so a discrete model trained before loads without an error but gets inputs it never
   saw. Retrain it, or pass ``zero_needs_and_time=True`` to its observation encoder to get the old observations.
   Policy files (``.npz``) saved by earlier versions get them automatically.
+* ``policy_codec`` built the single-price codec for a policy trained with ``train_default_policy(codec="situation")`` in
+  2027 (price band) worlds, so ``PretrainedRLOneShotAgent`` could not load it.
 * The one-sided codec with ``others`` or ``financial`` returned an observation longer than its space when the world had
   fewer partners than slots.
 
