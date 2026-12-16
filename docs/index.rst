@@ -11,6 +11,7 @@ Contents
    tutorials
    placement
    selfplay
+   rl_agent
    marl
    rl_selfplay
    rl_training_speed
