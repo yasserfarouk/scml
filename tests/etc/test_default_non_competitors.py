@@ -59,7 +59,7 @@ def _background(runner_name, **kwargs) -> set[str]:
         )
         types = set()
         for f in Path(path).glob("*.json"):
-            cfg = json.loads(f.read_text())
+            cfg = json.loads(f.read_text(encoding="utf-8"))
             for t in cfg.get("world_params", {}).get("agent_types", []) + cfg.get("agent_types", []):
                 if isinstance(t, str) and "Pin" not in t:
                     types.add(t.split(".")[-1])

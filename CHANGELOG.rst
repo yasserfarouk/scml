@@ -40,6 +40,10 @@ Changelog
 * The one-sided codec with ``others`` or ``financial`` returned an observation longer than its space when the world had
   fewer partners than slots.
 
+**Windows**
+
+* The test suite runs on Windows too in CI. Text files are always read and written as UTF-8.
+
 **New world parameter: negotiation_breakdown_probability**
 
 * OneShot worlds accept ``negotiation_breakdown_probability`` (default ``0.0``, in ``[0, 1)``): the probability that a

@@ -397,9 +397,9 @@ def test_cli_external_package_in_parallel(tmp_path, isolation, monkeypatch):
 
     pkg = tmp_path / "src" / "selfplay_ext_pkg"
     pkg.mkdir(parents=True)
-    (pkg / "__init__.py").write_text("from .agent import ExtAgent\n")
-    (pkg / "helpers.py").write_text("SHARED: list = []\n")
-    (pkg / "agent.py").write_text(EXT_AGENT)
+    (pkg / "__init__.py").write_text("from .agent import ExtAgent\n", encoding="utf-8")
+    (pkg / "helpers.py").write_text("SHARED: list = []\n", encoding="utf-8")
+    (pkg / "agent.py").write_text(EXT_AGENT, encoding="utf-8")
     monkeypatch.setattr(sys, "path", list(sys.path))
     for k in [k for k in sys.modules if k.startswith("selfplay_ext_pkg")]:
         monkeypatch.delitem(sys.modules, k)
@@ -436,7 +436,7 @@ def test_main_module_classes_in_parallel(tmp_path):
     import subprocess
 
     script = tmp_path / "main_agent.py"
-    script.write_text(MAIN_SCRIPT)
+    script.write_text(MAIN_SCRIPT, encoding="utf-8")
     proc = subprocess.run([sys.executable, "-W", "ignore", str(script)], capture_output=True, text=True, timeout=600, cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr[-2000:]
     line = next(_ for _ in proc.stdout.splitlines() if _.startswith("RESULT"))

@@ -134,7 +134,7 @@ def test_rl_training_speed_switch_snippet_runs():
     import textwrap
     from pathlib import Path
 
-    text = (Path(__file__).parents[2] / "docs" / "rl_training_speed.rst").read_text()
+    text = (Path(__file__).parents[2] / "docs" / "rl_training_speed.rst").read_text(encoding="utf-8")
     blocks = [textwrap.dedent(b) for b in re.findall(r"\.\. code:: python\n\n((?:    .*\n|\n)+)", text)]
     snippets = [b for b in blocks if "make_rl_env" in b]
     assert len(snippets) == 1

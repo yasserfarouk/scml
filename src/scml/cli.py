@@ -173,7 +173,7 @@ def save_run_info(name: str, log_path: Path | str | None, type_: str = "world", 
     log_path = Path(log_path)
     try:
         path.mkdir(parents=True, exist_ok=True)
-        with open(path / DB_NAME, "a") as f:
+        with open(path / DB_NAME, "a", encoding="utf-8") as f:
             f.write(f"{name},{type_},{str(log_path)}\n")
     except Exception as e:
         print(f"Failed to save run info: {str(e)}")
@@ -257,7 +257,7 @@ def main():
 
 
 def display_results(results, metric, file_name=None):
-    with open(file_name, "w") if file_name else contextlib.nullcontext() as file:
+    with open(file_name, "w", encoding="utf-8") if file_name else contextlib.nullcontext() as file:
 
         def print_and_save(x):
             print(x)

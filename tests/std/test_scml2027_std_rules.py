@@ -343,7 +343,7 @@ def test_2027_runner_places_competitors_and_fills_with_greedy(exact, n_competito
     files = sorted(tmp_path.rglob("configs/*.json"))
     assert files, path
     for f in files:
-        config = json.loads(f.read_text())
+        config = json.loads(f.read_text(encoding="utf-8"))
         counts = Counter(int(_) for _ in config["world_params"]["agent_processes"])
         per_level = [counts[i] for i in range(max(counts) + 1)]
         assert min_levels <= len(per_level) <= max_levels

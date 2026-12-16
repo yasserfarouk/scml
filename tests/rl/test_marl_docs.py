@@ -11,7 +11,7 @@ DOC = Path(__file__).parents[2] / "docs" / "marl.rst"
 
 
 def _snippets(doc: Path = DOC) -> list[str]:
-    text = doc.read_text()
+    text = doc.read_text(encoding="utf-8")
     blocks = []
     for m in re.finditer(r"\.\. code-block:: python\n\n((?:    .*\n|\n)+)", text):
         lines = [line[4:] if line.startswith("    ") else line for line in m.group(1).splitlines()]

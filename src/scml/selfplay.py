@@ -1003,7 +1003,7 @@ class SelfPlayResults:
     def load(cls, path: str | Path) -> SelfPlayResults:
         """Loads results saved by `save` (or the finished worlds of an interrupted evaluation in `path`)."""
         path = Path(path)
-        settings = json.loads((path / _META_FILE).read_text()) if (path / _META_FILE).exists() else {}
+        settings = json.loads((path / _META_FILE).read_text(encoding="utf-8")) if (path / _META_FILE).exists() else {}
         rows = _load_rows(path)
         if rows:
             worlds = _rows_frame(rows)
@@ -1042,7 +1042,7 @@ def _load_rows(path: Path) -> list[dict[str, Any]]:
     rows = []
     for f in sorted(folder.glob("*.json")):
         try:
-            rows.append(json.loads(f.read_text()))
+            rows.append(json.loads(f.read_text(encoding="utf-8")))
         except Exception:  # a partially written file (atomic writes make this unlikely): rerun that world
             continue
     return rows
@@ -1191,7 +1191,7 @@ def selfplay_evaluation(
     folder = Path(path).expanduser().absolute() if path is not None else None
     settings: dict[str, Any] = {}
     if folder is not None and (folder / _META_FILE).exists():
-        settings = json.loads((folder / _META_FILE).read_text())
+        settings = json.loads((folder / _META_FILE).read_text(encoding="utf-8"))
         for k, v in (("track", track), ("year", int(year))):
             if settings.get(k) != v:
                 raise ValueError(f"{folder} holds a self-play evaluation with {k}={settings.get(k)!r}, not {v!r}")

@@ -5,13 +5,18 @@ on:
       - "*"
 jobs:
   tests:
-    name: "Python ${{ matrix.python-version }}"
-    runs-on: "ubuntu-latest"
-    timeout-minutes: 60
+    name: "Python ${{ matrix.python-version }} (${{ matrix.os }})"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 180
     env:
       USING_COVERAGE: "3.12"
+    defaults:
+      run:
+        shell: bash
     strategy:
+      fail-fast: false
       matrix:
+        os: ["ubuntu-latest", "windows-latest"]
         python-version: ["3.12"]
     steps:
       - uses: "actions/checkout@v4"

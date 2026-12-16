@@ -74,7 +74,7 @@ def _per_level(agent_processes) -> list[int]:
 def _runner_configs(path: Path) -> list[dict]:
     files = sorted(path.glob("*.json")) or sorted(path.rglob("configs/*.json"))
     assert files, f"no configs saved under {path}"
-    return [json.loads(f.read_text()) for f in files]
+    return [json.loads(f.read_text(encoding="utf-8")) for f in files]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
