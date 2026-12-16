@@ -127,8 +127,9 @@ consumer    random          1.103 (1.101 - 1.113)  1.102 (1.095 - 1.116)  1.094 
 - The last updates of PPO can spoil a good policy: the seed that scored 1.023 played as well as the others until 8k steps
   before the end. Keeping the best policy of the training run should avoid it (not tested here).
 
-We recommend the bonus for both sides. It is a reward function that you pass to the environment. It adds a small reward for every round after which the negotiation is still
-open, and decays to zero during training, so that the final policy is trained on the score alone:
+We recommend the bonus for both sides. It is a reward function that you pass to the environment. It adds a small reward
+for every round after which the negotiation is still open, and decays to zero during training, so that the final policy
+is trained on the score alone:
 
 .. code-block:: python
 

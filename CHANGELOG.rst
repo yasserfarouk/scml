@@ -1,22 +1,6 @@
 Changelog
 =========
 
-Unreleased
-----------
-
-* ``BilateralContext(repeat_world=True)`` repeats the partner too: the parameters that ``GreedyOneShotAgent`` /
-  ``GreedyStdAgent`` partners draw when created are drawn once and kept in the repeated config. The fast simulator used
-  to draw new ones in every episode, and the standard one drew others when the agent facing the partner also drew random
-  numbers when created.
-* ``benchmarks/bilateral_rl.py`` (new option ``--gamma``), ``examples/rl/bilateral.py`` and the "Bilateral worlds" page
-  train PPO without discounting (``gamma=1``). An environment step is a negotiation round, so the default discount (0.99)
-  made closing every day at once at the worst price worth more than bargaining, and PPO converged to it. The benchmark
-  trains PPO for 1M steps by default (was 200k).
-* New reward function ``scml.oneshot.rl.OpenNegotiationReward``: the default reward plus a small bonus for every round
-  after which the agent still negotiates, decaying to zero during training. The bilateral benchmark
-  and example train PPO with it for both sides (``--open-bonus 0`` turns it off in the benchmark). ``make_rl_env`` and the
-  trainers keep the default reward.
-
 0.10.0 (2026.12.16)
 -------------------
 
@@ -30,10 +14,15 @@ Unreleased
   with the controlled factories on the supplier side, the consumer side, either side or both. Default codecs size
   themselves from the context (one partner slot per side). ``make_rl_env``, ``make_marl_env``, the fast simulator
   (``fast="auto"``) and ``make_selfplay_env(context=...)`` accept them. ``repeat_world=True`` repeats one world
-  exactly (the same config and the same random state at creation).
+  exactly (the same config, the same random state at creation and the same parameters of a built-in greedy partner).
 * ``make_selfplay_env(context=...)`` builds its default codec on contexts that set ``codec_from_context``.
 * ``FastMarket.from_context`` draws the per-day penalties from the context's ``construction_seed`` when it has one.
-* ``benchmarks/bilateral_rl.py``, ``examples/rl/bilateral.py`` and the "Bilateral worlds" documentation page.
+* New reward function ``scml.oneshot.rl.OpenNegotiationReward``: the default reward plus a small bonus for every round
+  after which the agent still negotiates, decaying to zero during training. ``make_rl_env`` and the trainers keep the
+  default reward.
+* ``benchmarks/bilateral_rl.py``, ``examples/rl/bilateral.py`` and the "Bilateral worlds" documentation page. They train
+  PPO with this bonus and without discounting (``gamma=1``): an environment step is a negotiation round, so a discount
+  of 0.99 makes closing every day at once at the worst price worth more than bargaining.
 
 **New world parameter: negotiation_breakdown_probability**
 
