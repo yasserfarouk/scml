@@ -143,8 +143,11 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
         n_bins: N. bins to use for discretization (if not `continuous`)
         n_sigmas: The number of sigmas used for limiting the range of randomly distributed variables
         extra_checks: If given, extra checks are applied to make sure encoding and decoding make sense
+        zero_needs_and_time: If `True`, a discrete observation has 0 for the needed sales, the needed supplies and the
+                             relative negotiation time, as in all versions before 0.10.0. Use it to run discrete models
+                             that were trained with those versions. No effect if `continuous`.
     Remarks:
-        ...
+        - An encoder pickled by a version before 0.10.0 keeps that version's observations.
     """
 
     capacity_multiplier: int = 1
@@ -157,6 +160,7 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
     n_sigmas: int = 2
     max_production_cost: int = 10
     exogenous_multiplier: int = 1
+    zero_needs_and_time: bool = field(default=False, kw_only=True)
     max_quantity: int = field(init=False, default=10)
     _chosen_partner_indices: list[int] | None = field(init=False, default=None)
     _previous_offers: deque = field(init=False)
@@ -236,19 +240,7 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
 
         extra = self.extra_obs(awi)
         v = np.asarray(
-            current_offers
-            + list(self._previous_offers)
-            + (
-                [min(1, max(0, v[0] if isinstance(v, Iterable) else v)) for v in extra]
-                if self.continuous
-                else [
-                    discretize_and_clip(
-                        clip(v[0]) if isinstance(v, Iterable) else clip(v),
-                        clip(v[1]) if isinstance(v, Iterable) else self.n_bins,
-                    )
-                    for v in extra
-                ]
-            ),
+            current_offers + list(self._previous_offers) + self._encode_extra(extra),
             dtype=np.float32 if self.continuous else np.int32,
         )
         if self.continuous:
@@ -285,6 +277,17 @@ class FlexibleObservationEncoder(BaseObservationEncoder):
                 )  # type: ignore
 
         return v
+
+    def _encode_extra(self, extra: list[tuple[float, int] | float]) -> list[float] | list[int]:
+        """Converts the values of `extra_obs` to entries of the observation (bins if not `continuous`)."""
+        if self.continuous:
+            return [min(1, max(0, v[0] if isinstance(v, Iterable) else v)) for v in extra]
+        # encoders pickled before the option existed do not have it: they keep the zeros their models were trained with
+        zero = getattr(self, "zero_needs_and_time", True)
+        return [
+            (0 if zero else discretize_and_clip(clip(v[0]), v[1])) if isinstance(v, Iterable) else discretize_and_clip(clip(v), self.n_bins)
+            for v in extra
+        ]
 
     def _price_indices(self, awi: OneShotAWI, offers: list[tuple[int, int]]) -> list[tuple[float, float]]:
         """

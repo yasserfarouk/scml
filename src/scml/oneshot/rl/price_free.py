@@ -20,7 +20,7 @@ one price index per price of the band (``n_prices = 2b + 1``) unless ``n_prices`
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -38,7 +38,6 @@ from scml.oneshot.common import QUANTITY, UNIT_PRICE
 from scml.oneshot.context import ANACOneShotContext, BaseContext
 from scml.oneshot.rl.action import FlexibleActionDecoder
 from scml.oneshot.rl.common import group_partners
-from scml.oneshot.rl.helpers import clip, discretize_and_clip
 from scml.oneshot.rl.observation import FlexibleObservationEncoder
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.single_price import (
@@ -159,19 +158,7 @@ class PriceFreeObservationEncoder(FlexibleObservationEncoder):
         current = self.offered_quantities(awi)
         extra = self.extra_obs(awi)
         v = np.asarray(
-            current
-            + list(self._previous_offers)
-            + (
-                [min(1, max(0, e[0] if isinstance(e, Iterable) else e)) for e in extra]
-                if self.continuous
-                else [
-                    discretize_and_clip(
-                        clip(e[0]) if isinstance(e, Iterable) else clip(e),
-                        clip(e[1]) if isinstance(e, Iterable) else self.n_bins,
-                    )
-                    for e in extra
-                ]
-            ),
+            current + list(self._previous_offers) + self._encode_extra(extra),
             dtype=np.float32 if self.continuous else np.int32,
         )
         if self.continuous:

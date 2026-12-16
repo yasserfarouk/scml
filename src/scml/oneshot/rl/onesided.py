@@ -571,9 +571,8 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
     def _partner(self, group: list[str], states, agreements, n_lines) -> np.ndarray:
         memory = self.memory
         assert memory is not None
-        n = len(self.partner_features)
-        if not group:
-            return np.zeros(n, dtype=np.float32)
+        if not group:  # the optional features (`others`, `financial`) are separate blocks
+            return np.zeros(len(_partner_feature_names(self.n_history)), dtype=np.float32)
         first = group[0]
         running = any(p in states for p in group)
         agreed_q = sum(agreements.get(p, 0) for p in group)

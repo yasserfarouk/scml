@@ -24,6 +24,17 @@ Changelog
   PPO with this bonus and without discounting (``gamma=1``): an environment step is a negotiation round, so a discount
   of 0.99 makes closing every day at once at the worst price worth more than bargaining.
 
+**Fixed: discrete observations hid the needs and the negotiation time**
+
+* The discrete observations of ``FlexibleObservationEncoder`` (the default) and ``PriceFreeObservationEncoder`` always had
+  0 for the needed sales, the needed supplies and the relative negotiation time. They now have their values. The
+  situation encoders contain these entries too. Continuous observations and the one-sided codec (the shipped 2027
+  policies) did not have this bug.
+* The observation space is unchanged, so a discrete model trained before loads without an error but gets inputs it never
+  saw. Retrain it, or pass ``zero_needs_and_time=True`` to its observation encoder to get the old observations.
+* The one-sided codec with ``others`` or ``financial`` returned an observation longer than its space when the world had
+  fewer partners than slots.
+
 **New world parameter: negotiation_breakdown_probability**
 
 * OneShot worlds accept ``negotiation_breakdown_probability`` (default ``0.0``, in ``[0, 1)``): the probability that a

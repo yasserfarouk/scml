@@ -124,6 +124,8 @@ consumer    random          1.103 (1.101 - 1.113)  1.102 (1.095 - 1.116)  1.094 
 - Without the bonus, some seeds settle for the middle price of the band instead of holding out for the best one, and PPO
   is below RandDist in two settings. With it, the median is above RandDist in all six, and above the best fixed offer in
   one.
+- The table was measured before a fix of the default discrete observations: these policies did not see how much they
+  still needed or how late the negotiation was. Scores after the fix may differ (not measured yet).
 - The last updates of PPO can spoil a good policy: the seed that scored 1.023 played as well as the others until 8k steps
   before the end. Keeping the best policy of the training run should avoid it (not tested here).
 
