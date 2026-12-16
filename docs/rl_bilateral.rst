@@ -127,7 +127,7 @@ consumer    random          1.103 (1.101 - 1.113)  1.102 (1.095 - 1.116)  1.094 
 - The last updates of PPO can spoil a good policy: the seed that scored 1.023 played as well as the others until 8k steps
   before the end. Keeping the best policy of the training run should avoid it (not tested here).
 
-The bonus is an optional reward function. It adds a small reward for every round after which the negotiation is still
+We recommend the bonus for both sides. It is a reward function that you pass to the environment. It adds a small reward for every round after which the negotiation is still
 open, and decays to zero during training, so that the final policy is trained on the score alone:
 
 .. code-block:: python
@@ -145,6 +145,6 @@ Keep it small: staying in the negotiation all day must earn less than an agreeme
 a random partner from the pool and a repeated world. It compares them on the same real worlds with the built-in
 agents, a random policy and a fixed-offer reference. It also records the learning curves (``--plot``) and counts
 the invalid offers of every evaluated agent. ``--codecs default,onesided`` also trains with the one-sided codec
-(``scml.oneshot.rl.onesided.make_onesided_codec``) on the supplier and consumer sides. ``--open-bonus 0.0005`` adds the
-bonus described above.
+(``scml.oneshot.rl.onesided.make_onesided_codec``) on the supplier and consumer sides. PPO uses
+``gamma=1`` and the bonus described above (``--open-bonus 0`` turns it off).
 ``examples/rl/bilateral.py`` shows the one-line creation, a self-play run and an RL run.

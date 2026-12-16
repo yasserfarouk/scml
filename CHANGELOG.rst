@@ -13,8 +13,9 @@ Unreleased
   made closing every day at once at the worst price worth more than bargaining, and PPO converged to it. The benchmark
   trains PPO for 1M steps by default (was 200k).
 * New reward function ``scml.oneshot.rl.OpenNegotiationReward``: the default reward plus a small bonus for every round
-  after which the agent still negotiates, decaying to zero during training. Not used by default (``--open-bonus`` in the
-  benchmark).
+  after which the agent still negotiates, decaying to zero during training. The bilateral benchmark
+  and example train PPO with it for both sides (``--open-bonus 0`` turns it off in the benchmark). ``make_rl_env`` and the
+  trainers keep the default reward.
 
 0.10.0 (2026.12.16)
 -------------------

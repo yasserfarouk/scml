@@ -39,12 +39,15 @@ def rl(timesteps: int) -> None:
     """Part 3: a PPO supplier against a fixed Greedy consumer, evaluated in real worlds against the built-in agents."""
     from stable_baselines3 import PPO
 
-    from scml.oneshot.rl import make_rl_env
+    from scml.oneshot.rl import OpenNegotiationReward, make_rl_env
     from scml.oneshot.rl.marl import evaluate_single_factory, rl_agent_params
 
     context = BilateralContext(side="supplier", non_competitors=(GreedyOneShotAgent,), n_steps=20)
     # no discounting: a step is a negotiation round, so gamma < 1 rewards closing early at a bad price (see the docs)
-    model = PPO("MlpPolicy", make_rl_env(context, fast="auto"), seed=0, gamma=1.0).learn(total_timesteps=timesteps)
+    # a small bonus for keeping negotiations open, gone after half of the training, helps to find the better prices
+    reward = OpenNegotiationReward(bonus=0.0005, decay_steps=max(1, timesteps // 2))
+    env = make_rl_env(context, fast="auto", reward_function=reward)
+    model = PPO("MlpPolicy", env, seed=0, gamma=1.0).learn(total_timesteps=timesteps)
     results = evaluate_single_factory(
         {"PPO": rl_agent_params(model, context), "Greedy": GreedyOneShotAgent, "RandDist": RandDistOneShotAgent},
         n_worlds=10,

@@ -167,14 +167,25 @@ closing every day in its first round at the worst price has the highest discount
 score is the undiscounted sum of the rewards and an episode has at most days x rounds steps."""
 
 
+OPEN_BONUS = 0.0005
+"""PPO's bonus per round that the negotiation stays open, decaying to 0 over the first half of training (see
+`OpenNegotiationReward`). Without it some seeds settle for the middle price of the band."""
+
+
 def _train(
-    algorithm: str, codec: str, context: BilateralContext, timesteps: int, seed: int, gamma: float = PPO_GAMMA, open_bonus: float = 0.0
+    algorithm: str,
+    codec: str,
+    context: BilateralContext,
+    timesteps: int,
+    seed: int,
+    gamma: float = PPO_GAMMA,
+    open_bonus: float = OPEN_BONUS,
 ) -> tuple[Any, float, list[tuple[int, float]]]:
     from stable_baselines3 import PPO, SAC
 
     continuous = algorithm == "sac"
     obs, act = _codec(context, codec, continuous)
-    reward = OpenNegotiationReward(open_bonus, max(1, timesteps // 2)) if open_bonus else None
+    reward = OpenNegotiationReward(open_bonus, max(1, timesteps // 2)) if open_bonus and not continuous else None
     env = make_rl_env(context, fast="auto", observation_encoder=obs, action_decoder=act, reward_function=reward)
     start = time.perf_counter()
     model = SAC("MlpPolicy", env, seed=seed, verbose=0) if continuous else PPO("MlpPolicy", env, seed=seed, verbose=0, gamma=gamma)
@@ -216,7 +227,7 @@ def _name(algorithm: str, codec: str) -> str:
 
 def run_configuration(side: str, partner: str, algorithms: list[str], timesteps: int, sac_timesteps: int, n_steps: int,
                       eval_worlds: int, year: int, seed: int, codecs: tuple[str, ...] = ("default",), gamma: float = PPO_GAMMA,
-                      open_bonus: float = 0.0) -> dict[str, Any]:  # fmt: skip
+                      open_bonus: float = OPEN_BONUS) -> dict[str, Any]:  # fmt: skip
     import torch
 
     torch.set_num_threads(1)
@@ -314,9 +325,9 @@ def main() -> None:
     parser.add_argument(
         "--open-bonus",
         type=float,
-        default=0.0,
-        help="bonus per round that the negotiation stays open, decaying to 0 over the first half of training (e.g. 0.0005; "
-        "see OpenNegotiationReward; the learning curves include it)",
+        default=OPEN_BONUS,
+        help="PPO's bonus per round that the negotiation stays open, decaying to 0 over the first half of training (0: none; "
+        "see OPEN_BONUS; the learning curves include it)",
     )
     parser.add_argument("--sac-timesteps", type=int, default=50_000, help="SAC training steps")
     parser.add_argument("--n-steps", type=int, default=20, help="days per world (training and evaluation)")
