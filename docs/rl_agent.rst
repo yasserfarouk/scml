@@ -264,5 +264,9 @@ Tips
   did not show. New opponents and ``hold_prior`` fixed most of it.
 * There is room to improve: the shipped seller is still weaker than ``SyncRandomOneShotAgent`` against some past finalists.
 * Normalize the rewards: the reward of a single step is very small.
+* Mind the discount: each negotiation round is one step, so a low ``gamma`` favours closing early over holding out for a
+  better price. With PPO in bilateral worlds, ``gamma=1`` scored higher than 0.99 in all six settings tried, in one of
+  them within the spread over seeds (see :doc:`rl_bilateral`). It was measured there only, not with the algorithm and
+  worlds of the shipped policies.
 
 See also :doc:`rl_training_speed`, :doc:`rl_selfplay` and :doc:`marl`.
