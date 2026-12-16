@@ -4,7 +4,7 @@ from negmas import SAOResponse
 
 from scml.oneshot.awi import OneShotAWI
 
-__all__ = ["RewardFunction", "DefaultRewardFunction"]
+__all__ = ["RewardFunction", "DefaultRewardFunction", "OpenNegotiationReward"]
 
 
 @runtime_checkable
@@ -59,3 +59,43 @@ class DefaultRewardFunction(RewardFunction):
     def __call__(self, awi: OneShotAWI, action: dict[str, SAOResponse], info: float):
         _ = action
         return awi.current_score - info
+
+
+class OpenNegotiationReward(DefaultRewardFunction):
+    """
+    The default reward plus a small bonus for every round after which the agent still negotiates, which decays to zero.
+
+    Args:
+        bonus: The bonus of the first step. It must be small compared with the profit of a day (as a fraction of the
+               initial balance): if staying in the negotiation all day earns more than an agreement, the policy learns
+               not to agree.
+        decay_steps: The bonus decreases linearly to zero over this many steps of the environment, and the reward is the
+                     default one from then on. Use a part of the training steps (e.g. half of them).
+
+    Remarks:
+        - Agreements close negotiations, so a policy that still acts randomly rarely sees what holding out for a better
+          price brings. The bonus makes it hold out early in training. It is gone at the end, so the final policy is
+          trained on the score alone.
+        - No bonus is given for a round that ends the day's negotiations.
+        - Steps are counted over episodes, for each environment: create one instance per environment and, with ``n``
+          environments, divide `decay_steps` by ``n``.
+        - Returns recorded while the bonus is positive include it: compare policies by their scores.
+    """
+
+    def __init__(self, bonus: float = 0.0005, decay_steps: int = 500_000):
+        if decay_steps <= 0:
+            raise ValueError(f"decay_steps must be positive (got {decay_steps})")
+        self.bonus = float(bonus)
+        self.decay_steps = int(decay_steps)
+        self.n_calls = 0
+
+    def before_action(self, awi: OneShotAWI) -> tuple[float, int]:  # type: ignore[override]
+        return super().before_action(awi), awi.current_step
+
+    def __call__(self, awi: OneShotAWI, action: dict[str, SAOResponse], info: tuple[float, int]) -> float:  # type: ignore[override]
+        score, day = info
+        reward = super().__call__(awi, action, score)
+        if self.n_calls < self.decay_steps and awi.current_step == day and awi.current_states:
+            reward += self.bonus * (1 - self.n_calls / self.decay_steps)
+        self.n_calls += 1
+        return reward

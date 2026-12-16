@@ -11,7 +11,7 @@ from scml.oneshot import bilateral_world
 from scml.oneshot.agents import GreedyOneShotAgent, Placeholder
 from scml.oneshot.agents.rand import NiceAgent
 from scml.oneshot.context import BilateralContext
-from scml.oneshot.rl import make_rl_env
+from scml.oneshot.rl import OpenNegotiationReward, make_rl_env
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.env import OneShotEnv, fast_simulator_unsupported
 from scml.oneshot.rl.fastsim.env import FastOneShotEnv
@@ -177,3 +177,29 @@ def test_fast_partners_decide_as_the_real_agents_in_bilateral_worlds(side, seed)
         assert _Checks.n > 20, (partner.__name__, _Checks.n)
         assert not _Checks.failures, f"{partner.__name__}: {len(_Checks.failures)} of {_Checks.n} differ, e.g. {_Checks.failures[:3]}"
         assert not any(world.invalid_offers.values()), dict(world.invalid_offers)
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_open_negotiation_reward_pays_open_rounds_and_decays_to_the_default_reward(fast):
+    context = BilateralContext(side="supplier", non_competitors=(GreedyOneShotAgent,), n_steps=3, repeat_world=True, world_seed=0)
+    bonus, decay = 0.0005, 30
+
+    def rewards(reward_function):
+        """Offers the best price of the band all the time: negotiations stay open for many rounds."""
+        env = make_rl_env(context, fast=fast, reward_function=reward_function)
+        env.reset(seed=0)
+        result, done = [], False
+        while not done:
+            _, r, done, _, _ = env.step(np.asarray([5, N_PRICES - 1]))
+            result.append(r)
+        return np.asarray(result)
+
+    base, shaped = rewards(None), rewards(OpenNegotiationReward(bonus, decay))
+    assert len(base) == len(shaped) > decay
+    closing = np.flatnonzero(base)  # the profit of a day is paid by the step ending its negotiations
+    assert 0 < len(closing) <= 3
+    expected = bonus * np.maximum(0, 1 - np.arange(len(base)) / decay)
+    expected[closing] = 0
+    assert np.allclose(shaped - base, expected, atol=1e-9)
+    with pytest.raises(ValueError, match="decay_steps"):
+        OpenNegotiationReward(decay_steps=0)

@@ -101,31 +101,50 @@ learning to close at once: expect a first plateau, and train for about a million
 What to expect
 ~~~~~~~~~~~~~~
 
-Scores of PPO (the stable-baselines3 defaults with ``gamma=1.0``, the default codec, 1M steps) in 2027 worlds of 20 days:
+Scores of PPO (the stable-baselines3 defaults with ``gamma=1.0``, the default codec, 1M steps) in 2027 worlds of 20 days,
+without and with a bonus for keeping negotiations open early in training (see below):
 
-==========  ==================  ======================  ========  ================
-Side        Partner             PPO: median (range)     RandDist  Best fixed offer
-==========  ==================  ======================  ========  ================
-supplier    repeated world      1.168 (1.136 - 1.204)   1.123     1.184
-supplier    fixed               1.035 (1.028 - 1.036)   1.014     1.045
-supplier    random              1.078 (1.076 - 1.106)   1.093     1.155
-consumer    repeated world      1.139 (1.116 - 1.145)   1.066     1.161
-consumer    fixed               1.086 (1.080 - 1.095)   1.100     1.161
-consumer    random              1.103 (1.101 - 1.113)   1.094     1.159
-==========  ==================  ======================  ========  ================
+==========  ==============  =====================  =====================  ========  ================
+Side        Partner         PPO                    PPO with the bonus     RandDist  Best fixed offer
+==========  ==============  =====================  =====================  ========  ================
+supplier    repeated world  1.168 (1.136 - 1.204)  1.203 (1.196 - 1.205)  1.123     1.184
+supplier    fixed           1.035 (1.028 - 1.036)  1.037 (1.035 - 1.049)  1.014     1.045
+supplier    random          1.078 (1.076 - 1.106)  1.108 (1.091 - 1.126)  1.093     1.155
+consumer    repeated world  1.139 (1.116 - 1.145)  1.159 (1.023 - 1.160)  1.066     1.161
+consumer    fixed           1.086 (1.080 - 1.095)  1.108 (1.096 - 1.116)  1.100     1.161
+consumer    random          1.103 (1.101 - 1.113)  1.102 (1.095 - 1.116)  1.094     1.159
+==========  ==============  =====================  =====================  ========  ================
 
-- A score of 1 is no profit. Every score is the mean over the same 40 real worlds, and the PPO column gives the median
+- A score of 1 is no profit. Every score is the mean over the same 40 real worlds, and the PPO columns give the median
   and the range of four training seeds.
 - *Repeated world*: one world against ``GreedyOneShotAgent``, repeated in every episode. *Fixed*: the same partner in a
   new world every episode. *Random*: also a new partner from the year's background agents every episode.
 - *RandDist* is ``RandDistOneShotAgent`` in the same seat. *Best fixed offer* always offers the quantity it needs at one
   price of the band, the best one for these worlds.
-- PPO is above RandDist in four of the six settings, and its median is below the best fixed offer in all of them. Some
-  seeds settle for the middle price of the band instead of holding out for the best one.
+- Without the bonus, some seeds settle for the middle price of the band instead of holding out for the best one, and PPO
+  is below RandDist in two settings. With it, the median is above RandDist in all six, and above the best fixed offer in
+  one.
+- The last updates of PPO can spoil a good policy: the seed that scored 1.023 played as well as the others until 8k steps
+  before the end. Keeping the best policy of the training run should avoid it (not tested here).
+
+The bonus is an optional reward function. It adds a small reward for every round after which the negotiation is still
+open, and decays to zero during training, so that the final policy is trained on the score alone:
+
+.. code-block:: python
+
+    from scml.oneshot.rl import OpenNegotiationReward
+
+    # 0.0005 of the initial balance per round, decaying to 0 over the first half of training
+    reward = OpenNegotiationReward(bonus=0.0005, decay_steps=max(1, TIMESTEPS // 2))
+    env = make_rl_env(context, fast="auto", reward_function=reward)
+    model = PPO("MlpPolicy", env, gamma=1.0).learn(TIMESTEPS)
+
+Keep it small: staying in the negotiation all day must earn less than an agreement.
 
 ``benchmarks/bilateral_rl.py`` trains PPO and SAC (with the continuous codec) for both sides against a fixed partner,
 a random partner from the pool and a repeated world. It compares them on the same real worlds with the built-in
 agents, a random policy and a fixed-offer reference. It also records the learning curves (``--plot``) and counts
 the invalid offers of every evaluated agent. ``--codecs default,onesided`` also trains with the one-sided codec
-(``scml.oneshot.rl.onesided.make_onesided_codec``) on the supplier and consumer sides.
+(``scml.oneshot.rl.onesided.make_onesided_codec``) on the supplier and consumer sides. ``--open-bonus 0.0005`` adds the
+bonus described above.
 ``examples/rl/bilateral.py`` shows the one-line creation, a self-play run and an RL run.

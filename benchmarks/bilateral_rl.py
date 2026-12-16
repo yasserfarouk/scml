@@ -42,7 +42,7 @@ from negmas import ResponseType
 from scml.oneshot.agent import OneShotAgent
 from scml.oneshot.common import QUANTITY, TIME, UNIT_PRICE
 from scml.oneshot.context import BilateralContext
-from scml.oneshot.rl import make_rl_env
+from scml.oneshot.rl import OpenNegotiationReward, make_rl_env
 from scml.oneshot.rl.agent import OneShotRLAgent
 from scml.oneshot.rl.common import model_wrapper
 from scml.oneshot.rl.marl import _default_codec, _evaluated_type, _seed_all, deployment_context
@@ -168,13 +168,14 @@ score is the undiscounted sum of the rewards and an episode has at most days x r
 
 
 def _train(
-    algorithm: str, codec: str, context: BilateralContext, timesteps: int, seed: int, gamma: float = PPO_GAMMA
+    algorithm: str, codec: str, context: BilateralContext, timesteps: int, seed: int, gamma: float = PPO_GAMMA, open_bonus: float = 0.0
 ) -> tuple[Any, float, list[tuple[int, float]]]:
     from stable_baselines3 import PPO, SAC
 
     continuous = algorithm == "sac"
     obs, act = _codec(context, codec, continuous)
-    env = make_rl_env(context, fast="auto", observation_encoder=obs, action_decoder=act)
+    reward = OpenNegotiationReward(open_bonus, max(1, timesteps // 2)) if open_bonus else None
+    env = make_rl_env(context, fast="auto", observation_encoder=obs, action_decoder=act, reward_function=reward)
     start = time.perf_counter()
     model = SAC("MlpPolicy", env, seed=seed, verbose=0) if continuous else PPO("MlpPolicy", env, seed=seed, verbose=0, gamma=gamma)
     curve: list[tuple[int, float]] = []
@@ -214,7 +215,8 @@ def _name(algorithm: str, codec: str) -> str:
 
 
 def run_configuration(side: str, partner: str, algorithms: list[str], timesteps: int, sac_timesteps: int, n_steps: int,
-                      eval_worlds: int, year: int, seed: int, codecs: tuple[str, ...] = ("default",), gamma: float = PPO_GAMMA) -> dict[str, Any]:  # fmt: skip
+                      eval_worlds: int, year: int, seed: int, codecs: tuple[str, ...] = ("default",), gamma: float = PPO_GAMMA,
+                      open_bonus: float = 0.0) -> dict[str, Any]:  # fmt: skip
     import torch
 
     torch.set_num_threads(1)
@@ -231,7 +233,9 @@ def run_configuration(side: str, partner: str, algorithms: list[str], timesteps:
     curves: dict[str, list[tuple[int, float]]] = {}
     for algorithm, codec in itertools.product(algorithms, codecs):
         name = _name(algorithm, codec)
-        model, seconds, curve = _train(algorithm, codec, context, sac_timesteps if algorithm == "sac" else timesteps, seed, gamma)
+        model, seconds, curve = _train(
+            algorithm, codec, context, sac_timesteps if algorithm == "sac" else timesteps, seed, gamma, open_bonus
+        )
         candidates[name] = _rl_params(model, context, codec, algorithm == "sac")
         train_seconds[name] = seconds
         curves[name] = curve
@@ -307,6 +311,13 @@ def main() -> None:
         "--timesteps", type=int, default=1_000_000, help="PPO training steps (learning to hold out for a price takes about 1M)"
     )
     parser.add_argument("--gamma", type=float, default=PPO_GAMMA, help="PPO discount factor (per negotiation round; see PPO_GAMMA)")
+    parser.add_argument(
+        "--open-bonus",
+        type=float,
+        default=0.0,
+        help="bonus per round that the negotiation stays open, decaying to 0 over the first half of training (e.g. 0.0005; "
+        "see OpenNegotiationReward; the learning curves include it)",
+    )
     parser.add_argument("--sac-timesteps", type=int, default=50_000, help="SAC training steps")
     parser.add_argument("--n-steps", type=int, default=20, help="days per world (training and evaluation)")
     parser.add_argument("--eval-worlds", type=int, default=40)
@@ -320,7 +331,18 @@ def main() -> None:
     algorithms = [a.strip().lower() for a in args.algorithms.split(",") if a.strip()]
     configurations = list(itertools.product(args.sides.split(","), args.partners.split(",")))
     codecs = tuple(c.strip() for c in args.codecs.split(",") if c.strip())
-    common = (algorithms, args.timesteps, args.sac_timesteps, args.n_steps, args.eval_worlds, args.year, args.seed, codecs, args.gamma)
+    common = (
+        algorithms,
+        args.timesteps,
+        args.sac_timesteps,
+        args.n_steps,
+        args.eval_worlds,
+        args.year,
+        args.seed,
+        codecs,
+        args.gamma,
+        args.open_bonus,
+    )
     with ProcessPoolExecutor(max_workers=min(args.jobs, len(configurations))) as pool:
         reports = list(pool.map(run_configuration, *zip(*[(s, p, *common) for s, p in configurations], strict=True)))
     for report in reports:
