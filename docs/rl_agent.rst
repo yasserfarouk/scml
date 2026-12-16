@@ -262,11 +262,12 @@ Tips
 * Keep some opponents out of training and test on them once, at the end.
 * Look at what the policy does, not only at its score. Our first sellers accepted the first offer, which the training curve
   did not show. New opponents and ``hold_prior`` fixed most of it.
-* There is room to improve: the shipped seller is still weaker than ``SyncRandomOneShotAgent`` against some past finalists.
+* There is room to improve: the shipped seller is still weaker than ``SyncRandomOneShotAgent`` against some past finalists,
+  and the shipped buyer is weaker than it against the built-in agents, where it accepts their highest price.
 * Normalize the rewards: the reward of a single step is very small.
-* Mind the discount: each negotiation round is one step, so a low ``gamma`` favours closing early over holding out for a
-  better price. With PPO in bilateral worlds, ``gamma=1`` scored higher than 0.99 in all six settings tried, in one of
-  them within the spread over seeds (see :doc:`rl_bilateral`). It was measured there only, not with the algorithm and
-  worlds of the shipped policies.
+* Test the discount factor for your own setup. Each negotiation round is one step, so a low ``gamma`` can favour closing
+  early over holding out for a better price. With PPO in bilateral worlds, ``gamma=1`` was better than 0.99 (see
+  :doc:`rl_bilateral`). With the recipes of this page it was the opposite: 0.999 and 1 gave weaker buyers and sellers
+  than 0.99 (two seeds each), and stage 2 of the buyer became unstable.
 
 See also :doc:`rl_training_speed`, :doc:`rl_selfplay` and :doc:`marl`.
