@@ -43,3 +43,16 @@ def test_std_context(side):
     assert not BilateralContext(side="either", n_steps=4).is_valid_world(world)
     oneshot_world, _ = BilateralContext(side="either", n_steps=4).generate()
     assert not context.is_valid_world(oneshot_world)
+
+
+def test_std_repeat_world_repeats_the_partners_drawn_parameters():
+    context = BilateralStdContext(side="supplier", non_competitors=(GreedyStdAgent,), n_steps=4, repeat_world=True, world_seed=0)
+    seen = set()
+    for t in (StdPlaceholder, RandomStdAgent):
+        world, (agent,) = context.generate(types=(t,))
+        (partner,) = (world.agents[a]._obj for a in world.non_system_agent_ids if a != agent.id)
+        assert type(partner) is GreedyStdAgent
+        seen.add((partner._e, partner._range_slack, partner._step_price_slack, partner._opp_price_slack, partner._opp_acc_price_slack))
+    assert len(seen) == 1
+    (explicit,) = (p["controller_params"] for p in context.make_config()["agent_params"] if p.get("controller_params"))
+    assert explicit["concession_exponent"] == next(iter(seen))[0]
