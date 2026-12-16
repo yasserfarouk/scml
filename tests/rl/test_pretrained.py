@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 from gymnasium import spaces
 
-from scml.oneshot.agents import GreedyOneShotAgent, PretrainedRLOneShotAgent
+from scml.oneshot import bilateral_world
+from scml.oneshot.agents import GreedyOneShotAgent, PretrainedRLOneShotAgent, SyncRandomOneShotAgent
 from scml.oneshot.rl.pretrained import PRETRAINED_DIR, MLPPolicy, export_policy, load_policy, train_default_policy
 from scml.oneshot.world import SCML2024OneShotWorld, SCML2027OneShotWorld
 
@@ -176,13 +177,14 @@ def test_default_agent_buys_and_sells_with_its_policies(seed):
     """The shipped buyer runs every last-level factory and the shipped seller every first-level one."""
     from scml.oneshot.agents.rl import DEFAULT_POLICIES
 
-    assert DEFAULT_POLICIES == ("oneshot_2027_buyer", "oneshot_2027_seller")
+    assert DEFAULT_POLICIES[:2] == ("oneshot_2027_buyer", "oneshot_2027_seller")
     record = _run_default_agent(SCML2027OneShotWorld, seed)
     levels = {level for level, _, _ in record.values()}
     assert levels == {0, 1}, f"seed {seed} did not put the agent at both levels"
     for aid, (level, calls, valid) in record.items():
         assert valid and calls > 0, f"{aid} (level {level}) did not use its policy"
-    assert [p.meta["role"] for p in PretrainedRLOneShotAgent().policies] == ["buyer", "seller"]
+    assert [p.meta["role"] for p in PretrainedRLOneShotAgent().policies] == ["buyer", "seller"] * 2
+    assert [p.meta["codec"] for p in PretrainedRLOneShotAgent().policies] == ["onesided"] * 2 + ["bilateral"] * 2
 
 
 @needs_shipped
@@ -217,3 +219,55 @@ def test_default_policies_run_in_short_worlds(n_steps):
     """The one-sided codec sees only the relative day: worlds shorter than the training worlds are supported."""
     record = _run_default_agent(SCML2027OneShotWorld, 0, n_steps=n_steps)
     assert record and all(valid and calls > 0 for _, calls, valid in record.values())
+
+
+@needs_shipped
+@pytest.mark.parametrize("partner", [GreedyOneShotAgent, SyncRandomOneShotAgent])
+@pytest.mark.parametrize("n_steps", [5, 120])
+@pytest.mark.parametrize("side", ["supplier", "consumer"])
+def test_default_agent_plays_bilateral_worlds_with_the_bilateral_policies(side, n_steps, partner):
+    other = "consumer" if side == "supplier" else "supplier"
+    RECORD.clear()
+    world = bilateral_world(**{side: RecordingPretrainedAgent, other: partner}, year=2027, n_steps=n_steps, seed=0)
+    world.run()
+    ((aid, (calls, valid)),) = RECORD.items()
+    agent = world.agents[aid]._obj
+    meta = agent.policies[agent._valid_index].meta
+    assert valid and calls > 0
+    assert (meta["codec"], meta["role"]) == ("bilateral", "seller" if side == "supplier" else "buyer")
+    assert world.invalid_offers.get(aid, 0) == 0
+
+
+@needs_shipped
+def test_bilateral_policies_do_not_play_other_worlds():
+    """With 3 factories per level the one-sided policies play, and in bilateral worlds of other rules the fallback."""
+    world = SCML2027OneShotWorld(**SCML2027OneShotWorld.generate([PretrainedRLOneShotAgent], n_steps=3, random_agent_types=False))
+    world.run()
+    for a in world.agents.values():
+        if isinstance(getattr(a, "_obj", None), PretrainedRLOneShotAgent):
+            assert a._obj.policies[a._obj._valid_index].meta["codec"] == "onesided"
+    RECORD.clear()
+    bilateral_world(supplier=RecordingPretrainedAgent, consumer=GreedyOneShotAgent, year=2024, n_steps=3, seed=0).run()
+    assert [valid for _, valid in RECORD.values()] == [False]
+
+
+def test_policy_files_of_earlier_versions_keep_their_observations(tmp_path):
+    from scml.oneshot.rl.pretrained import policy_codec
+
+    policy = _random_policy(spaces.MultiDiscrete([2]), spaces.MultiDiscrete([2]))
+    for meta, expected in (
+        ({"observation_encoder": {"continuous": False}}, True),  # saved before the option existed
+        ({"observation_encoder": {"continuous": False, "zero_needs_and_time": False}}, False),
+    ):
+        policy.meta = meta
+        loaded = MLPPolicy.load(policy.save(tmp_path / "p"))
+        assert policy_codec(loaded.meta)[0].zero_needs_and_time is expected
+
+
+def test_trained_policies_record_that_they_see_the_needs(tmp_path):
+    pytest.importorskip("stable_baselines3")
+    path = tmp_path / "p.npz"
+    train_default_policy(path, timesteps=128, n_envs=1, n_days=(5, 5), net_arch=(8,), subprocess=False, n_steps=128, batch_size=64)
+    agent = PretrainedRLOneShotAgent(policy=path)
+    assert agent.policy.meta["observation_encoder"]["zero_needs_and_time"] is False
+    assert agent._obs_encoders[0].zero_needs_and_time is False

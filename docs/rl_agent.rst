@@ -28,7 +28,13 @@ has its own policy, and the agent uses the one that fits its position:
 * **Buyer:** ``oneshot_2027_buyer``
 * **Seller:** ``oneshot_2027_seller``
 
-Where neither fits, such as in worlds of earlier years, the built-in ``SyncRandomOneShotAgent`` plays.
+In worlds of exactly one supplier and one consumer (see :doc:`rl_bilateral`), two other policies play instead:
+
+* **Buyer:** ``oneshot_2027_bilateral_buyer``
+* **Seller:** ``oneshot_2027_bilateral_seller``
+
+Where none fits, such as in worlds of earlier years, the built-in ``SyncRandomOneShotAgent`` plays. The rest of this page is
+about the first two policies. :doc:`rl_bilateral` describes how the bilateral ones were trained.
 
 The network
 -----------

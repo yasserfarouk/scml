@@ -49,6 +49,7 @@ __all__ = [
     "load_policy",
     "policy_codec",
     "onesided_policy_meta",
+    "bilateral_policy_meta",
     "PRETRAINED_DIR",
     "ONESIDED_ROLES",
 ]
@@ -180,6 +181,10 @@ class MLPPolicy:
             if info.get("format") != 1:
                 raise ValueError(f"Unsupported policy file format {info.get('format')} in {path}")
             arrays = {k: data[k] for k in data.files if k != "meta"}
+        encoder_params = info["meta"].get("observation_encoder")
+        if encoder_params is not None and info["meta"].get("codec", "default") in _CODECS:
+            # a file that does not record it was saved before 0.10.0: its policy never saw the needs and the time
+            encoder_params.setdefault("zero_needs_and_time", True)
         obs_space, act_space = _space_from_dict(info["observation_space"]), _space_from_dict(info["action_space"])
         if info.get("kind", "mlp") == "partner_set":
             from scml.oneshot.rl.networks import SetPolicy
@@ -387,6 +392,7 @@ _ENCODER_FIELDS = (
     "max_production_cost",
     "capacity_multiplier",
     "exogenous_multiplier",
+    "zero_needs_and_time",
 )
 _DECODER_FIELDS = ("continuous", "max_group_size", "reduce_space_size", "capacity_multiplier")
 
@@ -404,7 +410,8 @@ def policy_codec(meta: dict[str, Any]) -> tuple[Any, Any]:
     The observation encoder and action decoder of a policy, from its ``meta`` (as recorded by `train_default_policy`).
 
     Args:
-        meta: ``codec`` (``"default"``, ``"situation"`` or ``"onesided"``: see `onesided_policy_meta`), ``year``, the training ``context``'s world size
+        meta: ``codec`` (``"default"``, ``"situation"``, ``"onesided"``: see `onesided_policy_meta`, or ``"bilateral"``: see
+              `bilateral_policy_meta`), ``year``, the training ``context``'s world size
               (``n_processes``, ``n_agents_per_process``) and the ``observation_encoder`` and ``action_decoder``
               parameters (see `codec_parameters`).
 
@@ -432,7 +439,9 @@ def policy_codec(meta: dict[str, Any]) -> tuple[Any, Any]:
         return encoder, attrs.evolve(decoder, **decoder_params)
     if kind == "onesided":
         return _onesided_codec(meta, year, size, encoder_params, decoder_params)
-    raise ValueError(f"Unknown codec {kind} ({(*_CODECS, 'onesided')})")
+    if kind == "bilateral":
+        return _default_codec(_bilateral_context(meta.get("role", ""), year), encoder_params, decoder_params)
+    raise ValueError(f"Unknown codec {kind} ({(*_CODECS, 'onesided', 'bilateral')})")
 
 
 ONESIDED_ROLES = ("seller", "buyer")
@@ -493,6 +502,41 @@ def onesided_policy_meta(encoder: Any, decoder: Any, role: str, price_band: int 
         "context": _context_size(encoder.context),
         "observation_encoder": codec_parameters(encoder, _ONESIDED_ENCODER_FIELDS),
         "action_decoder": codec_parameters(decoder, _ONESIDED_DECODER_FIELDS),
+    } | extra
+
+
+def _bilateral_context(role: str, year: int) -> Any:
+    from scml.oneshot.context import BilateralContext
+
+    if role not in ONESIDED_ROLES:
+        raise ValueError(f"Unknown role {role} of a bilateral policy ({ONESIDED_ROLES})")
+    # its own check suits deployment: any number of days and any partner, but exactly one factory per level and the year's
+    # rules (`deployment_context` would also accept larger worlds)
+    return BilateralContext(side="supplier" if role == "seller" else "consumer", year=year)
+
+
+def bilateral_policy_meta(encoder: Any, decoder: Any, role: str, year: int = 2027, **extra: Any) -> dict[str, Any]:
+    """
+    The ``meta`` of a policy trained with the default codec in worlds of one supplier and one consumer
+    (`scml.oneshot.context.BilateralContext`), from which `policy_codec` rebuilds the same codec. Such a policy plays
+    in bilateral worlds only.
+
+    Args:
+        encoder: The observation encoder used in training.
+        decoder: The action decoder used in training.
+        role: ``"seller"`` (``side="supplier"``) or ``"buyer"`` (``side="consumer"``).
+        year: The competition year of the training worlds.
+        **extra: Kept in the meta (e.g. the training ``recipe``).
+    """
+    if role not in ONESIDED_ROLES:
+        raise ValueError(f"Unknown role {role} of a bilateral policy ({ONESIDED_ROLES})")
+    return {
+        "year": year,
+        "codec": "bilateral",
+        "role": role,
+        "context": _context_size(encoder.context),
+        "observation_encoder": codec_parameters(encoder) | {"n_prices": encoder.n_prices},
+        "action_decoder": codec_parameters(decoder) | {"n_prices": decoder.n_prices},
     } | extra
 
 

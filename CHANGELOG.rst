@@ -24,6 +24,10 @@ Changelog
   PPO with this bonus and without discounting (``gamma=1``): an environment step is a negotiation round, so a discount
   of 0.99 makes closing every day at once at the worst price worth more than bargaining.
 
+* ``PretrainedRLOneShotAgent`` plays 2027 worlds of one supplier and one consumer with two new policies,
+  ``oneshot_2027_bilateral_buyer`` and ``oneshot_2027_bilateral_seller`` (it used its fallback agent there). Its policies
+  for larger worlds are unchanged. ``scml.oneshot.rl.pretrained.bilateral_policy_meta`` describes such a policy.
+
 **Fixed: discrete observations hid the needs and the negotiation time**
 
 * The discrete observations of ``FlexibleObservationEncoder`` (the default) and ``PriceFreeObservationEncoder`` always had
@@ -32,6 +36,7 @@ Changelog
   policies) did not have this bug.
 * The observation space is unchanged, so a discrete model trained before loads without an error but gets inputs it never
   saw. Retrain it, or pass ``zero_needs_and_time=True`` to its observation encoder to get the old observations.
+  Policy files (``.npz``) saved by earlier versions get them automatically.
 * The one-sided codec with ``others`` or ``financial`` returned an observation longer than its space when the world had
   fewer partners than slots.
 

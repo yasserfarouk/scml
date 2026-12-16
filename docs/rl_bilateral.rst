@@ -142,6 +142,35 @@ is trained on the score alone:
 
 Keep it small: staying in the negotiation all day must earn less than an agreement.
 
+The pretrained policies
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``PretrainedRLOneShotAgent`` plays 2027 bilateral worlds with two policies trained by this recipe against random partners:
+
+.. code-block:: python
+
+    from scml.oneshot import bilateral_world
+    from scml.oneshot.agents import GreedyOneShotAgent, PretrainedRLOneShotAgent
+
+    world = bilateral_world(
+        supplier=PretrainedRLOneShotAgent, consumer=GreedyOneShotAgent, year=2027
+    )
+    world.run()
+
+Each is the best of four seeds on separate selection worlds. Their mean scores in 40 other worlds, against the year's
+background agents (they were trained in worlds of 20 days only):
+
+=================================  ======  =======  =======  ========
+Policy                             5 days  20 days  50 days  100 days
+=================================  ======  =======  =======  ========
+``oneshot_2027_bilateral_seller``  1.125   1.144    1.177    1.216
+RandDist as the seller             1.091   1.087    1.083    1.083
+``oneshot_2027_bilateral_buyer``   1.134   1.152    1.179    1.193
+RandDist as the buyer              1.103   1.101    1.092    1.082
+=================================  ======  =======  =======  ========
+
+They are for one partner only. In larger worlds the agent uses its other policies (see :doc:`rl_agent`).
+
 ``benchmarks/bilateral_rl.py`` trains PPO and SAC (with the continuous codec) for both sides against a fixed partner,
 a random partner from the pool and a repeated world. It compares them on the same real worlds with the built-in
 agents, a random policy and a fixed-offer reference. It also records the learning curves (``--plot``) and counts
