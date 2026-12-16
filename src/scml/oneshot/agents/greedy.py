@@ -36,8 +36,9 @@ class GreedyOneShotAgent(OneShotAgent):
                      possible prices *good enough*.
         price_aware: Whether the prices the agent offers are rounded in its favour (up when selling, down
                      when buying) instead of always down (which makes a seller give up its best price from
-                     the second round). `None` (default): only in worlds with a price band (e.g. SCML 2027
-                     OneShot); `True`: always; `False`: never (the behaviour before this option existed).
+                     the second round). `None` (default) means automatic: on in worlds with a price band
+                     (e.g. SCML 2027 OneShot), also for agents that inherit from this class, and off in
+                     other worlds. `True`: always; `False`: never (the behaviour before this option existed).
     Remarks:
         - A `concession_exponent` greater than one makes the agent concede
           super linearly and vice versa

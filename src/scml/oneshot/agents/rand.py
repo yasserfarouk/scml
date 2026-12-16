@@ -112,13 +112,17 @@ class SyncRandomOneShotAgent(OneShotSyncAgent):
                       a fraction, it is will be this fraction of the production capacity (n_lines).
         price_aware: Whether the agent also negotiates on price: it then counter-offers at its current
                      aspiration price (see `aspiration_price`) instead of a random price and accepts only
-                     offers with a price at least as good as it. `None` (default): only in worlds with a
-                     price band (e.g. SCML 2027 OneShot); in other worlds the agent behaves as before this
-                     option existed. `True`: whenever more than one price is allowed. `False`: never (only
-                     quantities matter).
+                     offers with a price at least as good as it. `None` (default) means automatic: on in
+                     worlds with a price band (e.g. SCML 2027 OneShot) and off in other worlds, where the
+                     agent behaves as before this option existed. `True`: whenever more than one price is
+                     allowed. `False`: never (only quantities matter).
         price_concession_exp: Controls how fast the aspiration price goes from the agent's best price
                               (start of the negotiation) to its worst price (end of the negotiation):
                               1 is linear, larger values concede later, smaller values earlier.
+
+    Remarks:
+        - Agents that inherit from this class negotiate on price in SCML 2027 OneShot worlds without setting
+          anything. Set ``price_aware=False`` to switch it off.
     """
 
     def __init__(
