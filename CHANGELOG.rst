@@ -4,6 +4,14 @@ Changelog
 0.10.0 (2026.12.16)
 -------------------
 
+**New built-in OneShot agent: JointNegotiationOneShotAgent**
+
+* ``JointNegotiationOneShotAgent`` treats its negotiations as one big negotiation, so any negmas negotiator
+  (``negotiator_type``) can play OneShot with it. It supports worlds with up to 500,000 joint outcomes (35,937 in
+  SCML 2027).
+* New documentation page, "The built-in OneShot agents and their level": the results of a tournament between all the
+  built-in agents under the 2027 rules. The new agent has the highest score.
+
 **Bilateral worlds: one supplier, one consumer**
 
 * ``scml.oneshot.bilateral_world`` / ``bilateral_config`` (and ``scml.std.bilateral_world`` / ``bilateral_config``)

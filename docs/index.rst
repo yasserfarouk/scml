@@ -11,6 +11,7 @@ Contents
    tutorials
    placement
    selfplay
+   builtin_agents
    rl_agent
    marl
    rl_selfplay
