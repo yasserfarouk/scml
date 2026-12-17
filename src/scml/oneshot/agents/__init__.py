@@ -1,5 +1,6 @@
 from .aspiration import *
 from .greedy import *
+from .joint import *
 from .nothing import *
 from .rand import *
 
@@ -7,7 +8,7 @@ from .rand import *
 # (not in __all__) until scml ships a trained policy for it
 _LAZY = {"PretrainedRLOneShotAgent": ".rl"}
 
-__all__ = rand.__all__ + aspiration.__all__ + greedy.__all__ + nothing.__all__
+__all__ = rand.__all__ + aspiration.__all__ + greedy.__all__ + joint.__all__ + nothing.__all__
 
 
 def __getattr__(name: str):
