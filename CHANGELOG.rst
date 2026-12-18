@@ -4,6 +4,19 @@ Changelog
 0.10.0 (2026.12.16)
 -------------------
 
+**Fast simulator: SCML 2024-2026 OneShot worlds**
+
+* The fast simulator (``fast=True`` / ``"auto"``, ``FastOneShotEnv``, ``FastOneShotMAEnv``) now runs 2024-2026 OneShot
+  worlds (two prices per negotiation, ``two_price_range``), at the speed of 2027 worlds (about 13x the standard
+  simulator in environment steps). Their replay parity with real worlds is tested as for single-price and price-band
+  worlds (schedule, observations, decisions, agreements, profits and trading prices identical), as are the partner
+  ports and the score distributions. Worlds before 2024 still use the standard simulator.
+* ``scml.oneshot.rl.single_price``: ``two_price_range``, ``is_two_price_context`` and ``is_two_price_world``.
+* A deployed ``OneShotRLAgent`` no longer computes first proposals that negmas would discard in single-price,
+  price-band and two-price worlds, whatever its codec (before: only with the price-free codec or in price-band
+  worlds). It is now asked exactly when the fast simulator asks it in training (one decision per round). Its
+  agreements do not change.
+
 **New built-in OneShot agent: JointNegotiationOneShotAgent**
 
 * ``JointNegotiationOneShotAgent`` treats its negotiations as one big negotiation, so any negmas negotiator

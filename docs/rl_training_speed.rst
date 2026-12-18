@@ -125,14 +125,16 @@ kind of factory:
 The trained model is used exactly as when training with a single environment
 (e.g. with ``OneShotRLAgent`` and the same codec).
 
-A fast simulator for single-price and price-band (SCML 2027) worlds
--------------------------------------------------------------------
+A fast simulator for SCML 2024-2027 OneShot worlds
+--------------------------------------------------
 
 In SCML 2027 OneShot every negotiation has the unit prices ``max(1, v - 1) .. v + 1`` around one price ``v``
 (the product's trading price, rounded): a price band ``b = 1``. RL observations and actions have one price
 index per price of the band (``FlexibleObservationEncoder`` and ``FlexibleActionDecoder`` with
 ``n_prices = 2b + 1``). In single-price worlds (``make_single_price_context()``) they ignore the price
-(``PriceFreeObservationEncoder`` and ``PriceFreeActionDecoder``). For both, ``scml.oneshot.rl.fastsim``
+(``PriceFreeObservationEncoder`` and ``PriceFreeActionDecoder``). In SCML 2024-2026 OneShot worlds every negotiation
+has the two prices ``max(1, ceil(p) - 1)`` and ``max(1, ceil(p))`` of the trading price ``p``
+(``scml.oneshot.rl.single_price.two_price_range``). For all of them, ``scml.oneshot.rl.fastsim``
 provides ``FastOneShotEnv``. It is a gymnasium environment backed by a
 simulator that keeps only the game rules: the days, the negotiation schedule,
 profits, bankruptcy and trading prices, written in plain python with no negmas
@@ -204,15 +206,15 @@ with the same codec and rewards either way:
 
     env = make_rl_env(fast="auto", n_steps=20)  # FastOneShotEnv in 2027 OneShot worlds
     slow = make_rl_env(fast=False, n_steps=20)  # OneShotEnv: real worlds
-    # OneShotEnv: the fast simulator does not support 2024 worlds
-    old = make_rl_env(fast="auto", year=2024, n_steps=20)
+    # OneShotEnv: the fast simulator does not support worlds before 2024
+    old = make_rl_env(fast="auto", year=2023, n_steps=20)
     multi = make_marl_env(n_agents=3, fast="auto", n_steps=20)  # FastOneShotMAEnv
     venv = make_vector_env(
         n_envs=2, asynchronous=False, fast="auto", env_params={"n_steps": 20}
     )
 
 ``fast=True`` (or ``"fast"``) always uses the fast simulator and raises
-``ValueError`` for contexts it does not support (std, years before 2027,
+``ValueError`` for contexts it does not support (std, years before 2024,
 partners without a fast port, ``negotiation_initiator="random"``); ``fast=False`` (or ``"standard"``) runs real
 worlds; ``fast="auto"`` uses the fast simulator whenever it supports the
 context. Train with the fast simulator for speed and use the standard one for

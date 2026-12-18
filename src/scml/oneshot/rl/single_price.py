@@ -23,6 +23,7 @@ use it when needed.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from scml.oneshot.common import UNIT_PRICE
@@ -44,6 +45,9 @@ __all__ = [
     "make_single_price_context",
     "make_price_band_context",
     "is_single_price_context",
+    "is_two_price_context",
+    "is_two_price_world",
+    "two_price_range",
     "is_single_price_world",
     "price_band_world_type",
     "world_type_price_band",
@@ -70,6 +74,46 @@ def band_price_range(p: float, price_band: int = 0) -> tuple[int, int]:
     v = single_price_value(p)
     b = max(0, int(price_band))
     return max(1, v - b), v + b
+
+
+def two_price_range(p: float) -> tuple[int, int]:
+    """The unit-price range of the 2024-2026 OneShot rules for a product whose trading (or catalog) price is `p`:
+    ``(max(1, ceil(p) - 1), max(1, ceil(p)))`` (as `SCMLBaseWorld._make_issues` without a band, a single price, a price
+    multiplier or a price-range fraction)."""
+    c = int(math.ceil(p))
+    return max(1, c - 1), max(1, c)
+
+
+def is_two_price_context(context: BaseContext) -> bool:
+    """
+    Whether the worlds of `context` follow the 2024-2026 OneShot price rule (`two_price_range`): their world type is
+    `SCML2024OneShotWorld` or a subclass (e.g. the 2025 and 2026 worlds) and they use neither a price band nor a single
+    price.
+
+    Remarks:
+        - Decided from `context_world_params` and the world type only, as `is_single_price_context`.
+        - The 2021-2023 worlds set wider price ranges in their constructors and are not two-price.
+    """
+    from scml.oneshot.world import SCML2024OneShotWorld
+
+    world_type = getattr(context, "world_type", None)
+    if world_type is None or not issubclass(world_type, SCML2024OneShotWorld):
+        return False
+    if is_price_band_context(context) or is_single_price_context(context):
+        return False
+    params = context_world_params(context)
+    return not (params.get("price_multiplier") or params.get("price_range_fraction") or params.get("wide_price_range"))
+
+
+def is_two_price_world(world: SCMLBaseWorld) -> bool:
+    """Whether `world` follows the 2024-2026 OneShot price rule (see `is_two_price_context`)."""
+    return (
+        world_price_band(world) <= 0
+        and not getattr(world, "single_price", False)
+        and not getattr(world, "price_multiplier", 0)
+        and not getattr(world, "price_range_fraction", 0)
+        and not getattr(world, "wide_price_range", False)
+    )
 
 
 def price_band_n_prices(price_band: int) -> int:

@@ -218,12 +218,13 @@ class OneShotRLAgent(OneShotPolicy):
         if self.has_no_valid_model():
             return False
         from scml.oneshot.rl.price_free import PriceFreeObservationEncoder
-        from scml.oneshot.rl.single_price import is_price_band_world
+        from scml.oneshot.rl.single_price import is_price_band_world, is_single_price_world, is_two_price_world
 
-        # the price-free codec (single price) and any codec in a price-band world: the worlds the fast simulator
-        # trains in, which asks for one decision per round
-        if not isinstance(self._obs_encoders[self._valid_index], PriceFreeObservationEncoder) and not is_price_band_world(
-            self.awi._world  # type: ignore[attr-defined]
+        # the worlds the fast simulator trains in (single-price, price-band and 2024-2026 two-price worlds), whatever the
+        # codec, and the price-free codec anywhere: the fast simulator asks for one decision per round
+        world = self.awi._world  # type: ignore[attr-defined]
+        if not isinstance(self._obs_encoders[self._valid_index], PriceFreeObservationEncoder) and not (
+            is_price_band_world(world) or is_two_price_world(world) or is_single_price_world(world)
         ):
             return False
         # partners' offers exist only if negmas asks for first proposals while the agent responds

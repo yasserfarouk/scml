@@ -5,7 +5,7 @@ It keeps only the game rules and replaces negmas' worlds and mechanisms by plain
 
 - **Days** follow `SCML2024OneShotWorld.simulation_step`: exogenous contracts of the day, single price per
   product taken from the trading prices at the start of the day (or the band ``(max(1, v - b), v + b)`` around
-  it with ``price_band = b``), negotiations, then profits (`day_utility`, identical to
+  it with ``price_band = b``, or the two prices ``(ceil(p) - 1, ceil(p))`` of the 2024-2026 rules), negotiations, then profits (`day_utility`, identical to
   `OneShotUFun`, with each contract's own price), bankruptcy and the trading-price update.
 - **Negotiations** follow the schedule that `SAOMechanism` (``one_offer_per_step=False``, ``check_offers``,
   ``end_on_no_response``) produces with synchronous OneShot agents, as a deployed `OneShotRLAgent`
@@ -230,7 +230,7 @@ class FastSim:
 
     def _make_issues(self, product: int):
         m = self.market
-        if m.price_band:
+        if m.price_rule != "single":
             lo, hi = (int(_) for _ in m.price_ranges(self.trading_prices)[product])
         else:
             v = int(m.single_prices(self.trading_prices)[product])

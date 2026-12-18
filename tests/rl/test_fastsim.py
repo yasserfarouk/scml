@@ -135,8 +135,25 @@ def _random_model(seed: int, nvec: np.ndarray, log: list):
     return model
 
 
-def _codec(price_band: int = 0, quantity_multiplier: float = 1.0):
-    """The default codec of a deployed agent: price-free (single price) or price-aware (price band)."""
+TWO = "two"
+"""Stands for the 2024-2026 price rule where tests take a price band (2026 worlds: two prices per day)."""
+
+
+def _two_price_codec(quantity_multiplier: float = 1.0):
+    """A price-aware codec of 2026 worlds (2 price indices)."""
+    from scml.oneshot.rl.action import FlexibleActionDecoder
+    from scml.oneshot.rl.marl import deployment_context
+    from scml.oneshot.rl.observation import FlexibleObservationEncoder
+
+    world_params = {"quantity_multiplier": quantity_multiplier} if quantity_multiplier != 1.0 else {}
+    ctx = deployment_context(ANACOneShotContext(year=2026, world_params=world_params))
+    return lambda: FlexibleObservationEncoder(context=ctx, n_prices=2), lambda: FlexibleActionDecoder(context=ctx, n_prices=2)
+
+
+def _codec(price_band: int | str = 0, quantity_multiplier: float = 1.0):
+    """The default codec of a deployed agent: price-free (single price) or price-aware (price band, 2026 prices)."""
+    if price_band == TWO:
+        return _two_price_codec(quantity_multiplier)
     if price_band:
         return default_price_band_codec(price_band, quantity_multiplier)
     return default_single_price_codec(quantity_multiplier) if quantity_multiplier != 1.0 else default_single_price_codec()
@@ -150,11 +167,20 @@ def _context(context_type, price_band: int = 0, quantity_multiplier: float = 1.0
         world_params["negotiation_initiator"] = initiator
     if world_params:
         kwargs["world_params"] = world_params
+    if price_band == TWO:
+        return context_type(year=2026, **kwargs)
     return band_context(context_type, price_band=price_band, **kwargs) if price_band else make_single_price_context(context_type, **kwargs)
 
 
 def _record(
-    context_type, seed: int, n_steps: int, monkeypatch, price_band: int = 0, quantity_multiplier: float = 1.0, initiator: str = "buyer"
+    context_type,
+    seed: int,
+    n_steps: int,
+    monkeypatch,
+    price_band: int = 0,
+    quantity_multiplier: float = 1.0,
+    initiator: str = "buyer",
+    codec=None,
 ):
     random.seed(seed)
     np.random.seed(seed)
@@ -166,13 +192,14 @@ def _record(
         mechanisms.append(self)
 
     monkeypatch.setattr(SAOMechanism, "__init__", init)
-    _, am = _codec(price_band, quantity_multiplier)
+    om, am = codec or _codec(price_band, quantity_multiplier)
     nvec = am().make_space().nvec
     log: list = []
     context = _context(context_type, price_band, quantity_multiplier, initiator, n_steps=n_steps)
-    config = context.world_type.replace_agents(
-        context.make_config(), context.placeholder_types, (_RecordingRLAgent,), ({"models": [_random_model(seed, nvec, log)]},)
-    )
+    params = {"models": [_random_model(seed, nvec, log)]}
+    if price_band == TWO or codec is not None:  # a deployed agent has no default codec for 2026 worlds
+        params |= {"observation_encoders": [om()], "action_decoders": [am()]}
+    config = context.world_type.replace_agents(context.make_config(), context.placeholder_types, (_RecordingRLAgent,), (params,))
     params = context.world_params | config
     params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
     world = context.world_type(**params, one_offer_per_step=False)
@@ -251,13 +278,17 @@ class _ScriptedPartner(FastPartner):
         return result
 
 
-def _replay(world, agent, log, mechanisms, price_band: int = 0, quantity_multiplier: float = 1.0):
+def _replay(world, agent, log, mechanisms, price_band: int = 0, quantity_multiplier: float = 1.0, codec=None):
     rl_id = agent.id
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_id=rl_id)
-    assert market.price_band == price_band
+    assert (market.price_rule, market.price_band) == (("two", 0) if price_band == TWO else ("band" if price_band else "single", price_band))
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    om, am = (f() for f in _codec(price_band, quantity_multiplier))
+    om, am = (f() for f in (codec or _codec(price_band, quantity_multiplier)))
+    from scml.oneshot.rl.fastsim.env import notify_negotiation_end
+
+    # as the training environments: the encoder hears how every negotiation of the RL agent ends
+    sim.end_listener = lambda i, partner, agreement: notify_negotiation_end(om, sim.awis[i], partner, agreement)
     sim.reset()
     call = 0
     while sim.needs_action:
@@ -296,6 +327,22 @@ def test_replay_parity(context_type, seed, monkeypatch):
 
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_replay_parity_two_prices(context_type, seed, monkeypatch):
+    """The fast simulator replays a 2026 world (two prices per day, 4-8 factories per level) exactly."""
+    world, agent, log, mechanisms = _record(context_type, seed, 20, monkeypatch, price_band=TWO)
+    assert not any(world.agent_exceptions.values()) and not any(world.negotiator_exceptions.values())
+    assert all(i[2].max_value - i[2].min_value <= 1 for i in world._current_issues if i)
+    prices = {o[2] for c in agent.calls for _, o in c["responses"].values() if o is not None}
+    assert len(prices) > 1, prices
+    sim, market = _replay(world, agent, log, mechanisms, price_band=TWO)
+    for i, aid in enumerate(market.agent_ids):
+        assert np.allclose(sim.profits[i], world._profits[aid]), f"{aid}: {sim.profits[i]=} {world._profits[aid]=}"
+    assert np.allclose(sim.trading_prices, world.trading_prices), f"{sim.trading_prices=} {world.trading_prices=}"
+    assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
+
+
+@pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
 def test_replay_parity_price_band(context_type, seed, monkeypatch):
     """The fast simulator replays a price-band world (b = 1) exactly: issues, offers, AWI, utility, trading prices."""
@@ -312,7 +359,7 @@ def test_replay_parity_price_band(context_type, seed, monkeypatch):
     assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])
 
 
-@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("price_band", [0, 1, TWO])
 @pytest.mark.parametrize("context_type", [SupplierContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
 def test_replay_parity_quantity_multiplier(context_type, seed, price_band, monkeypatch):
@@ -428,7 +475,7 @@ _CHECKED = {RandDistOneShotAgent: _CheckedRandDist, EqualDistOneShotAgent: _Chec
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
-@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("price_band", [0, 1, TWO])
 @pytest.mark.parametrize("initiator", ["buyer", "seller"])
 def test_partner_parity(context_type, seed, price_band, initiator):
     random.seed(seed)
@@ -518,11 +565,17 @@ def test_env_episodes(context_type):
     assert steps > 3
 
 
-def test_env_rejects_multi_price_contexts():
+@pytest.mark.parametrize("year", [2021, 2022, 2023])
+def test_env_rejects_multi_price_contexts(year):
+    """Worlds before 2024 (wider price ranges or other rules) stay in the standard simulator; 2024-2026 run fast."""
+    from scml.oneshot.rl.env import fast_simulator_unsupported
     from scml.oneshot.rl.fastsim import FastOneShotEnv
 
     with pytest.raises(ValueError):
-        FastOneShotEnv(context=ANACOneShotContext())
+        FastOneShotEnv(context=ANACOneShotContext(year=year))
+    assert fast_simulator_unsupported(ANACOneShotContext(year=year)) is not None
+    for supported in (2024, 2025, 2026, 2027):
+        assert fast_simulator_unsupported(ANACOneShotContext(year=supported)) is None
 
 
 def _band_codec(band: int):
@@ -568,7 +621,7 @@ def _market_stats(scores: dict[str, float], levels: dict[str, int], n_agreements
     )
 
 
-@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("price_band", [0, 1, TWO])
 def test_distributions_match_real_worlds(price_band):
     """Partners-only markets: the same worlds run in real worlds and in the fast simulator give the same statistics.
 
@@ -661,10 +714,14 @@ def _record_many(n_agents: int, seed: int, monkeypatch, context=None):
     monkeypatch.setattr(SAOMechanism, "__init__", init)
     if context is None:
         context = make_single_price_context(ANACOneShotContext, n_steps=20, placeholder_types=(Placeholder,) * n_agents)
-    _, am = _band_codec(context_price_band(context))
-    config = context.world_type.replace_agents(
-        context.make_config(), (Placeholder,), (_LoggingRLAgent,), ({"models": [_random_model(seed, am().make_space().nvec, [])]},)
-    )
+    from scml.oneshot.rl.single_price import is_two_price_context
+
+    two = is_two_price_context(context)
+    om, am = _two_price_codec() if two else _band_codec(context_price_band(context))
+    params = {"models": [_random_model(seed, am().make_space().nvec, [])]}
+    if two:
+        params |= {"observation_encoders": [om()], "action_decoders": [am()]}
+    config = context.world_type.replace_agents(context.make_config(), (Placeholder,), (_LoggingRLAgent,), (params,))
     params = context.world_params | config
     params |= {"time_limit": INF, "neg_time_limit": INF, "neg_step_time_limit": INF, "neg_hidden_time_limit": INF}
     world = context.world_type(**params, one_offer_per_step=False)
@@ -678,12 +735,13 @@ def _record_many(n_agents: int, seed: int, monkeypatch, context=None):
 
 @pytest.mark.parametrize("n_agents", [2, 3])
 @pytest.mark.parametrize("seed", [0, 1, 2])
-@pytest.mark.parametrize("year_rules", [False, True])
+@pytest.mark.parametrize("year_rules", [False, True, 2026])
 def test_replay_parity_several_controlled_agents(n_agents, seed, year_rules, monkeypatch):
     from scml.oneshot.agents import Placeholder
 
-    # year_rules: the 2027 worlds themselves (price band); otherwise their single-price variant
-    context = ANACOneShotContext(year=2027, n_steps=20, placeholder_types=(Placeholder,) * n_agents) if year_rules else None
+    # year_rules: the 2027 worlds themselves (price band) or the 2026 ones (two prices); otherwise a single-price variant
+    year = 2027 if year_rules is True else year_rules
+    context = ANACOneShotContext(year=year, n_steps=20, placeholder_types=(Placeholder,) * n_agents) if year_rules else None
     world, agents, mechanisms = _record_many(n_agents, seed, monkeypatch, context=context)
     _check_replay_parity(world, agents, mechanisms)
 
@@ -704,7 +762,10 @@ def _check_replay_parity(world, agents, mechanisms):
     scripts = _scripts(world, mechanisms)
     market = FastMarket.from_world(world, rl_ids=tuple(a.id for a in agents))
     sim = FastSim(market, partner_factory=lambda t, awi, n, p: _ScriptedPartner(awi, n, scripts[awi.agent.id]))
-    codecs = [tuple(f() for f in _band_codec(world.price_band)) for _ in agents]
+    from scml.oneshot.rl.single_price import is_two_price_world
+
+    codec = _two_price_codec() if not world.price_band and is_two_price_world(world) else _band_codec(world.price_band)
+    codecs = [tuple(f() for f in codec) for _ in agents]
     calls = [0] * len(agents)
     sim.reset()
     n_shared = 0
@@ -794,7 +855,7 @@ def test_ma_env_matches_one_shot_ma_env_agent_mapping():
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("seed", [0, 1])
-@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("price_band", [0, 1, TWO])
 def test_replay_parity_seller_initiator(context_type, seed, price_band, monkeypatch):
     """Sellers make the first offers (``negotiation_initiator="seller"``): the fast simulator replays the world exactly."""
     world, agent, log, mechanisms = _record(context_type, seed, 10, monkeypatch, price_band=price_band, initiator="seller")
@@ -928,7 +989,7 @@ def test_from_context_matches_the_world(context_type, price_band, quantity_multi
 
 @pytest.mark.parametrize("context_type", [SupplierContext, ConsumerContext, ANACOneShotContext])
 @pytest.mark.parametrize("penalize", [True, False])
-@pytest.mark.parametrize("price_band", [0, 1])
+@pytest.mark.parametrize("price_band", [0, 1, TWO])
 def test_replay_parity_with_bankruptcies(context_type, penalize, price_band, monkeypatch):
     """Worlds with low balances: most agents go bankrupt and the replay stays exact.
 
@@ -982,3 +1043,63 @@ def test_replay_parity_with_bankruptcies(context_type, penalize, price_band, mon
                 f"{aid} day {d}: {sim.profits[i][d]=} {real=} inputs {args[0]}"
             )
             return
+
+
+@pytest.mark.parametrize("context", ["anac", "supplier", "consumer", "bilateral", "marl"])
+def test_2026_training_envs_use_the_fast_simulator(context):
+    """2026 contexts (two prices per day) train in the fast simulator, single- and multi-agent, bilateral included."""
+    from scml.oneshot.agents import Placeholder
+    from scml.oneshot.context import BilateralContext
+    from scml.oneshot.rl import make_rl_env
+    from scml.oneshot.rl.env import fast_simulator_unsupported
+    from scml.oneshot.rl.fastsim import FastOneShotEnv
+    from scml.oneshot.rl.marl import make_marl_env
+
+    if context == "marl":
+        ctx = ANACOneShotContext(year=2026, n_steps=5, placeholder_types=(Placeholder,) * 4, placeholder_levels=(0, 0, 1, 1))
+    else:
+        types = {"anac": ANACOneShotContext, "supplier": SupplierContext, "consumer": ConsumerContext}
+        ctx = BilateralContext(side="supplier", year=2026, n_steps=5) if context == "bilateral" else types[context](year=2026, n_steps=5)
+    assert fast_simulator_unsupported(ctx) is None
+    om, am = (f() for f in _two_price_codec())
+    if context == "marl":
+        env = make_marl_env(context=ctx, fast=True, observation_encoder=om, action_decoder=am, check_context=False)
+        obs, infos = env.reset(seed=0)
+        assert len(env.possible_agents) == 4 and set(obs) <= set(env.possible_agents)
+        return
+    if context == "bilateral":
+        from scml.oneshot.rl.marl import deployment_context
+        from scml.oneshot.rl.price_free import make_action_decoder, make_observation_encoder
+
+        om, am = make_observation_encoder(deployment_context(ctx)), make_action_decoder(deployment_context(ctx))
+    env = make_rl_env(ctx, fast=True, observation_encoder=om, action_decoder=am)
+    assert isinstance(env.unwrapped, FastOneShotEnv)
+    obs, _ = env.reset(seed=0)
+    done, n = False, 0
+    while not done:
+        obs, _, terminated, truncated, info = env.step(env.action_space.sample())
+        done, n = terminated or truncated, n + 1
+    assert n > 0 and info["score"] is not None
+
+
+def _onesided_codec(price_band):
+    """The one-sided codec: one encoder-decoder pair (they share a memory), for one agent."""
+    from scml.oneshot.rl.marl import deployment_context
+    from scml.oneshot.rl.onesided import make_onesided_codec
+
+    ctx = deployment_context(_context(SupplierContext, price_band, n_steps=10))
+    pair = make_onesided_codec(ctx, market=True, others=True, financial=True)
+    return lambda: pair[0], lambda: pair[1]
+
+
+@pytest.mark.parametrize("price_band", [0, 1, TWO])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_replay_parity_with_another_codec(price_band, seed, monkeypatch):
+    """Whatever its codec, a deployed agent is asked when the fast simulator asks (one decision per round): with the
+    one-sided codec too, in single-price, price-band and 2026 worlds."""
+    codec = _onesided_codec(price_band)
+    world, agent, log, mechanisms = _record(SupplierContext, seed, 15, monkeypatch, price_band=price_band, codec=codec)
+    sim, market = _replay(world, agent, log, mechanisms, price_band=price_band, codec=_onesided_codec(price_band))
+    for i, aid in enumerate(market.agent_ids):
+        assert np.allclose(sim.profits[i], world._profits[aid]), aid
+    assert sim.score(market.agent_ids.index(agent.id)) == pytest.approx(world.scores()[agent.id])

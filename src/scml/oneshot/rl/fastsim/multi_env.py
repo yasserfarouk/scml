@@ -31,7 +31,7 @@ from scml.oneshot.rl.price_free import make_action_decoder, make_observation_enc
 from scml.oneshot.rl.renames import CODEC_KWARG_RENAMES as _CODEC_KWARG_RENAMES
 from scml.oneshot.rl.renames import CODEC_NAME_RENAMES as _CODEC_NAME_RENAMES
 from scml.oneshot.rl.reward import DefaultRewardFunction, RewardFunction
-from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context
+from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context, is_two_price_context
 
 from .engine import FastSim
 from .market import FastMarket
@@ -88,7 +88,7 @@ class FastOneShotMAEnv:
     ):
         if context is None:
             context = ANACOneShotContext(year=2027, placeholder_types=(Placeholder,) * n_agents)
-        if not (is_single_price_context(context) or is_price_band_context(context)):
+        if not (is_single_price_context(context) or is_price_band_context(context) or is_two_price_context(context)):
             raise ValueError(
                 "FastOneShotMAEnv simulates single-price or price-band worlds only: use make_single_price_context() or"
                 " make_price_band_context()"

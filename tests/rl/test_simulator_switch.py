@@ -44,14 +44,17 @@ def test_make_rl_env_same_spaces_either_way():
     assert fast.action_space == standard.action_space
 
 
-def test_auto_picks_fast_for_2027_oneshot_and_standard_otherwise():
+def test_auto_picks_fast_for_2024_2027_oneshot_and_standard_otherwise():
     from scml.std.rl import StdEnv, StdMAEnv
 
     assert type(make_rl_env(fast="auto", n_steps=5)) is FastOneShotEnv
-    assert type(make_rl_env(fast="auto", year=2024, n_steps=5)) is OneShotEnv
+    for year in (2024, 2025, 2026):  # two prices per negotiation
+        assert type(make_rl_env(fast="auto", year=year, n_steps=5)) is FastOneShotEnv
+        assert type(make_marl_env(n_agents=2, year=year, n_steps=5, fast="auto")) is FastOneShotMAEnv
+    assert type(make_rl_env(fast="auto", year=2023, n_steps=5)) is OneShotEnv
     assert type(make_rl_env(fast="auto", track="std", n_steps=5)) is StdEnv
     assert type(make_marl_env(n_agents=2, n_steps=5, fast="auto")) is FastOneShotMAEnv
-    assert type(make_marl_env(n_agents=2, year=2024, n_steps=5, fast="auto")) is OneShotMAEnv
+    assert type(make_marl_env(n_agents=2, year=2023, n_steps=5, fast="auto")) is OneShotMAEnv
     assert type(make_marl_env(n_agents=2, track="std", n_steps=5, fast="auto")) is StdMAEnv
     # partners without a fast port
     other = make_single_price_context(ANACOneShotContext, n_steps=5, non_competitors=(RandomOneShotAgent,))
@@ -61,7 +64,7 @@ def test_auto_picks_fast_for_2027_oneshot_and_standard_otherwise():
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"year": 2024}, {"track": "std"}],
+    [{"year": 2023}, {"track": "std"}],
 )
 def test_fast_true_raises_when_unsupported(kwargs):
     with pytest.raises(ValueError, match="fast simulator"):

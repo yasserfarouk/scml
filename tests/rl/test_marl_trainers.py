@@ -393,11 +393,11 @@ def _has_fast_marl() -> bool:
 def test_make_marl_env_fast_auto_falls_back_when_unsupported():
     from scml.std.rl import StdMAEnv
 
-    # std and multi-price contexts are never simulated by the fast simulator
+    # std contexts and OneShot worlds before 2024 are never simulated by the fast simulator
     assert isinstance(make_marl_env(n_agents=2, track="std", n_steps=5, fast="auto"), StdMAEnv)
-    assert type(make_marl_env(n_agents=2, year=2024, n_steps=5, fast="auto")) is OneShotMAEnv
+    assert type(make_marl_env(n_agents=2, year=2023, n_steps=5, fast="auto")) is OneShotMAEnv
     with pytest.raises((ValueError, ImportError)):
-        make_marl_env(n_agents=2, year=2024, n_steps=5, fast=True)
+        make_marl_env(n_agents=2, year=2023, n_steps=5, fast=True)
     if not _has_fast_marl():
         assert type(make_marl_env(n_agents=2, n_steps=5, fast="auto")) is OneShotMAEnv
         with pytest.raises(ImportError):

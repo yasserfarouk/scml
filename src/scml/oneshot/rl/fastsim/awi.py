@@ -313,8 +313,10 @@ class FastAWI:
 
     @property
     def price_range(self) -> int:
-        """The maximum number of unit prices in any negotiation agenda (1: single-price worlds, ``2b + 1`` with a price band ``b``)."""
-        return 2 * int(self._sim.market.price_band) + 1
+        """The maximum number of unit prices in any negotiation agenda (1: single-price worlds, ``2b + 1`` with a price
+        band ``b``, 2 with the 2024-2026 rule), as `OneShotAWI.price_range`."""
+        m = self._sim.market
+        return 2 if m.price_rule == "two" else 2 * int(m.price_band) + 1
 
     def penalty_multiplier(self, is_input: bool, unit_price: float | None) -> float:
         scale = self.penalties_scale

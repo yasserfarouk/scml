@@ -21,7 +21,10 @@ import numpy as np
 from attrs import define, field
 
 from scml.oneshot.common import is_system_agent
-from scml.oneshot.rl.single_price import PRICE_BAND_PARAM, RULESET, band_price_range, single_price_value
+from scml.oneshot.rl.single_price import PRICE_BAND_PARAM, RULESET, band_price_range, single_price_value, two_price_range
+
+PRICE_RULES = ("single", "band", "two")
+"""How a day's unit-price issue is set: one price, a band around it (2027), or the 2024-2026 rule (`two_price_range`)."""
 
 if TYPE_CHECKING:
     from scml.oneshot.context import BaseContext
@@ -148,7 +151,9 @@ class FastMarket:
         - `rl_indices` are the indices of the agents controlled by RL policies (empty for a market of partners
           only), in the order of the context's placeholders; `rl_index` is the first one (None if there is none).
         - `price_band` is the price band ``b`` (world parameter ``price_band``): the price issue of a
-          day is ``(max(1, v - b), v + b)`` around the single price ``v`` (`price_ranges`). ``b = 0``: single price.
+          day is ``(max(1, v - b), v + b)`` around the single price ``v`` (`price_ranges`).
+        - `price_rule` (`PRICE_RULES`): ``"band"`` with a positive band, ``"single"`` for one price per day, ``"two"``
+          for the 2024-2026 rule (``(max(1, ceil(p) - 1), max(1, ceil(p)))`` of the trading price ``p``).
         - `negotiation_initiator` is the side that moves first in every negotiation (world parameter
           ``negotiation_initiator``): ``"buyer"`` or ``"seller"`` (``"random"`` is not supported).
     """
@@ -185,6 +190,7 @@ class FastMarket:
     rl_indices: tuple[int, ...] = ()
     params: dict[str, Any] = field(factory=dict)
     price_band: int = 0
+    price_rule: str = "single"
     negotiation_initiator: str = "buyer"
     financial_report_period: int = 5
 
@@ -217,6 +223,8 @@ class FastMarket:
     def price_ranges(self, trading_prices: np.ndarray) -> np.ndarray:
         """The (min, max) unit price of each product for a day starting with these trading prices (shape: products x 2)."""
         source = trading_prices if self.publish_trading_prices else self.catalog_prices
+        if self.price_rule == "two":
+            return np.asarray([two_price_range(p) for p in source], dtype=int).reshape(-1, 2)
         return np.asarray([band_price_range(p, self.price_band) for p in source], dtype=int).reshape(-1, 2)
 
     # ------------------------------------------------------------------ construction
@@ -276,6 +284,12 @@ class FastMarket:
         rules = getattr(context.world_type, "world_rules", None) or {}
         params = world_parameters(context.world_type, dict(rules), getattr(context, "world_params", {}) or {}, config)
         cls._check(params)
+        from scml.oneshot.rl.single_price import is_price_band_context, is_single_price_context, is_two_price_context
+
+        if is_two_price_context(context):
+            params["__price_rule"] = "two"
+        elif not (is_single_price_context(context) or is_price_band_context(context)):
+            raise ValueError("The fast simulator supports single-price, price-band and 2024-2026 (two-price) OneShot worlds only")
         profiles = list(config["profiles"])
         len(profiles)
         n_steps = int(params["n_steps"])
@@ -346,6 +360,12 @@ class FastMarket:
         params[PRICE_BAND_PARAM] = int(getattr(world, PRICE_BAND_PARAM, 0) or 0)
         params[NEGOTIATION_INITIATOR_PARAM] = getattr(world, NEGOTIATION_INITIATOR_PARAM, "buyer")
         cls._check_initiator(params)
+        from scml.oneshot.rl.single_price import is_two_price_world
+
+        if params[PRICE_BAND_PARAM] <= 0 and not getattr(world, "single_price", False):
+            if not is_two_price_world(world):
+                raise ValueError("The fast simulator supports single-price, price-band and 2024-2026 (two-price) OneShot worlds only")
+            params["__price_rule"] = "two"
         types = [type(world.agents[aid]._obj) if aid not in rl_ids else None for aid in agent_ids]  # type: ignore[attr-defined]
         rl_indices = tuple(agent_ids.index(a) for a in rl_ids)
         index = {aid: i for i, aid in enumerate(agent_ids)}
@@ -459,6 +479,7 @@ class FastMarket:
             rl_indices=tuple(rl_indices),
             params=params,
             price_band=int(params.get(PRICE_BAND_PARAM, 0) or 0),
+            price_rule="band" if int(params.get(PRICE_BAND_PARAM, 0) or 0) > 0 else params.get("__price_rule", "single"),
             negotiation_initiator=str(params.get(NEGOTIATION_INITIATOR_PARAM, "buyer")),
             financial_report_period=_report_period(params.get("financial_report_period", 5), n_steps),
         )
