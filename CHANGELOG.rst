@@ -4,6 +4,12 @@ Changelog
 0.10.0 (2026.12.16)
 -------------------
 
+**Faster one-sided codec**
+
+* The one-sided codec (``make_onesided_codec``) encodes and decodes faster, with identical observations and actions
+  (policies trained with it are not affected). It reads the negotiations' states once per observation. The fast
+  simulator also builds these states faster. Self-play environments with six learning agents step about 1.35x faster.
+
 **Fast simulator: SCML 2024-2026 OneShot worlds**
 
 * The fast simulator (``fast=True`` / ``"auto"``, ``FastOneShotEnv``, ``FastOneShotMAEnv``) now runs 2024-2026 OneShot

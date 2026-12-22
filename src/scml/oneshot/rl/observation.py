@@ -385,11 +385,12 @@ def negotiation_time(state: Any, nmi: Any) -> float:
     return min(1.0, (int(state.step) // 2 + 1) / (rounds + 1))
 
 
-def earliest_negotiation_time(awi: Any, default: float | None = None) -> float:
+def earliest_negotiation_time(awi: Any, default: float | None = None, states: Any = None, nmis: Any = None) -> float:
     """The smallest `negotiation_time` of the agent's running negotiations (`default` if there is none; with `default`
-    None, there must be one)."""
-    nmis = awi.current_nmis
-    times = [negotiation_time(s, nmis.get(p)) for p, s in awi.current_states.items()]
+    None, there must be one). `states` and `nmis` are the AWI's ``current_states`` and ``current_nmis`` if already read."""
+    nmis = awi.current_nmis if nmis is None else nmis
+    states = awi.current_states if states is None else states
+    times = [negotiation_time(s, nmis.get(p)) for p, s in states.items()]
     if not times and default is not None:
         return float(default)
     return min(times)

@@ -185,44 +185,36 @@ class FastSim:
 
     # ------------------------------------------------------------------ views used by FastAWI
     def offers_for(self, i: int) -> dict[str, Any]:
-        result = {}
-        for k in self._negs_of[i]:
-            if self._running[k] and self._started[k]:
-                result[self._partner_id(i, k)] = self._offer[k]
-        return result
+        running, started, offer = self._running, self._started, self._offer
+        return {pid: offer[k] for k, pid in zip(self._negs_of[i], self._pids_of[i], strict=True) if running[k] and started[k]}
 
     def states_for(self, i: int) -> dict[str, FastState]:
-        result = {}
-        r = self.round
-        for k in self._negs_of[i]:
-            if not self._running[k]:
-                continue
-            started = self._started[k]
-            result[self._partner_id(i, k)] = FastState(r, self._rel[r] if started else 0.0, self._offer[k], started, True)
-        return result
+        r, running, started, offer = self.round, self._running, self._started, self._offer
+        rel = self._rel[r]
+        return {
+            pid: FastState(r, rel if started[k] else 0.0, offer[k], started[k], True)
+            for k, pid in zip(self._negs_of[i], self._pids_of[i], strict=True)
+            if running[k]
+        }
 
     def nmis_for(self, i: int) -> dict[str, FastNMI]:
-        result = {}
-        states = self.states_for(i)
-        for k in self._negs_of[i]:
-            if not self._running[k]:
-                continue
-            pid = self._partner_id(i, k)
-            b, s = self._buyer[k], self._seller[k]
-            annotation = {"buyer": self._ids[b], "seller": self._ids[s], "product": self._product, "sim_step": self.day}
-            result[pid] = FastNMI(self._os, states[pid], annotation, self.market.neg_n_steps)
-        return result
+        os, day, product, n_steps, aid = self._os, self.day, self._product, self.market.neg_n_steps, self._ids[i]
+        selling = self.market.levels[i] == 0
+        return {
+            pid: FastNMI(
+                os,
+                state,
+                {"buyer": pid if selling else aid, "seller": aid if selling else pid, "product": product, "sim_step": day},
+                n_steps,
+            )
+            for pid, state in self.states_for(i).items()
+        }
 
     def secured(self, i: int, selling: bool) -> dict[str, int]:
-        result: dict[str, int] = {}
-        for k in self._negs_of[i]:
-            a = self._agreement[k]
-            if a is None:
-                continue
-            if selling == (self._seller[k] == i):
-                pid = self._partner_id(i, k)
-                result[pid] = result.get(pid, 0) + a[0]
-        return result
+        if selling != (self.market.levels[i] == 0):  # each agent negotiates on one side
+            return {}
+        agreement = self._agreement
+        return {pid: a[0] for k, pid in zip(self._negs_of[i], self._pids_of[i], strict=True) if (a := agreement[k]) is not None}
 
     # ------------------------------------------------------------------ internals
     def _partner_id(self, i: int, k: int) -> str:
@@ -271,6 +263,7 @@ class FastSim:
                 self._seller.append(s)
                 self._negs_of[b].append(k)
                 self._negs_of[s].append(k)
+        self._pids_of = [[self._partner_id(i, k) for k in negs] for i, negs in enumerate(self._negs_of)]  # partner ids, as _negs_of
         n = len(self._buyer)
         self._running = [True] * n
         self._started = [False] * n

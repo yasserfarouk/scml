@@ -188,19 +188,19 @@ class NegotiationMemory:
                 rec["mine_accepted"] = float(mine is not None and mine[0] == q)
             s = self.stats.setdefault(partner, np.zeros(len(_STATS), dtype=np.float64))
             w = self.weights.setdefault(partner, np.zeros(len(_STATS), dtype=np.float64))
-            values = {"history_weight": 1.0, "agreement_rate": float(agreed)}
+            # (index in _STATS, value): each statistic averages the days it was observed on
+            values = [(0, 1.0), (1, float(agreed))]
             if "first_q" in rec:
-                values |= {"first_offer_quantity": rec["first_q"], "first_offer_price": rec["first_p"]}
+                values += [(4, rec["first_q"]), (5, rec["first_p"])]
             if agreed:
-                values |= {
-                    "agreed_quantity": rec["agreed_q"],
-                    "agreed_price": rec.get("agreed_p", 0.5),
-                    "agreement_time": rec.get("agreed_t", 1.0),
-                    "accepted_my_offer": rec.get("mine_accepted", 0.0),
-                }
+                values += [
+                    (2, rec["agreed_q"]),
+                    (3, rec.get("agreed_p", 0.5)),
+                    (6, rec.get("agreed_t", 1.0)),
+                    (7, rec.get("mine_accepted", 0.0)),
+                ]
                 times.append(rec.get("agreed_t", 1.0))
-            for name, v in values.items():  # each statistic averages the days it was observed on
-                i = _STATS.index(name)
+            for i, v in values:
                 s[i] = d * s[i] + (1 - d) * v
                 w[i] = d * w[i] + (1 - d)
             rates.append(float(agreed))
@@ -251,6 +251,39 @@ def _active_partners(awi: OneShotAWI) -> tuple[bool, list[str]]:
     raise ValueError(f"The one-sided codec needs a first-level seller or a last-level buyer: {awi.agent.id} is on level {awi.level}")
 
 
+class _Row:
+    """The values of one observation in order. Those squashed by ``tanh`` are computed together when the row is complete."""
+
+    __slots__ = ("values", "at", "args", "half")
+
+    def __init__(self):
+        self.values: list[float] = []
+        self.at: list[int] = []
+        self.args: list[float] = []
+        self.half: list[bool] = []
+
+    def tanh(self, x: float) -> None:
+        """Adds ``tanh(x)``."""
+        self.at.append(len(self.values))
+        self.args.append(x)
+        self.half.append(False)
+        self.values.append(0.0)
+
+    def half_tanh(self, x: float) -> None:
+        """Adds ``0.5 + 0.5 tanh(x)``."""
+        self.at.append(len(self.values))
+        self.args.append(x)
+        self.half.append(True)
+        self.values.append(0.0)
+
+    def array(self) -> np.ndarray:
+        values = self.values
+        if self.args:
+            for i, half, t in zip(self.at, self.half, np.tanh(np.asarray(self.args, dtype=np.float64)).tolist(), strict=True):
+                values[i] = 0.5 + 0.5 * t if half else t
+        return np.asarray(values, dtype=np.float32)
+
+
 def _range(x: Any) -> tuple[float, float]:
     if isinstance(x, tuple | list):
         return float(min(x)), float(max(x))
@@ -294,6 +327,51 @@ def _n_prices(context: BaseContext) -> int:
     if band:
         return price_band_n_prices(band)
     return 1 if is_single_price_context(context) else 3
+
+
+class _Others:
+    """`OTHERS_FEATURES`: today's negotiations with the agent's partners outside a slot."""
+
+    def __init__(self, partners: list[str], states, agreements, offers: dict[str, tuple[int, float]], mine, selling: bool, n_lines: int):
+        self.index = {p: i for i, p in enumerate(partners)}
+        self.selling, self.n_lines = selling, n_lines
+        self.running = [p in states for p in partners]
+        self.agreed = [agreements.get(p, 0) for p in partners]
+        quantities = [offers.get(p, (0, 0.0)) for p in partners]
+        self.offered = [q for q, _ in quantities]
+        self.value = [float(q) * x for q, x in quantities]  # quantity x price position
+        none = float("-inf") if selling else float("inf")
+        self.position = [offers[p][1] if p in offers else none for p in partners]
+        self.mine = [mine[p][0] if p in states and p in mine else 0 for p in partners]
+        self.totals = [sum(x) for x in (self.running, self.agreed, self.offered, self.mine)]  # integers: exact
+
+    def add(self, row: _Row, group: list[str]) -> None:
+        """Adds the features of the slot holding the partners `group`."""
+        n_rest = len(self.index) - len(group)
+        if not group or n_rest <= 0:
+            row.values += [0.0] * len(OTHERS_FEATURES)
+            return
+        running, agreed, offered, mine = self.totals
+        inside = [self.index[p] for p in group]
+        for i in inside:
+            running -= self.running[i]
+            agreed -= self.agreed[i]
+            offered -= self.offered[i]
+            mine -= self.mine[i]
+        if len(inside) == 1:
+            i = inside[0]
+            value, position = self.value[:i] + self.value[i + 1 :], self.position[:i] + self.position[i + 1 :]
+        else:
+            rest = [i for i in range(len(self.index)) if i not in inside]
+            value, position = [self.value[i] for i in rest], [self.position[i] for i in rest]
+        best = max(position) if self.selling else min(position)
+        n_lines = self.n_lines
+        row.values.append(running / n_rest)
+        row.tanh(1.5 * agreed / n_lines)
+        row.tanh(1.5 * offered / n_lines)
+        row.values.append(sum(value) / offered if offered > 0 else 0.0)
+        row.values.append(0.0 if best in (float("inf"), float("-inf")) else best if self.selling else 1.0 - best)
+        row.tanh(1.5 * mine / n_lines)
 
 
 @define
@@ -400,7 +478,7 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
         return group_partners(_active_partners(awi)[1], self.n_partners, 1)
 
     def encode(self, awi: OneShotAWI) -> np.ndarray:
-        v = np.clip(self.encode_raw(awi), 0.0, 1.0)
+        v = np.minimum(np.maximum(self.encode_raw(awi), 0.0), 1.0)
         if self.extra_checks:
             assert self.make_space().contains(v), v
         return v
@@ -416,134 +494,96 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
         agreements = awi.sales if selling else awi.supplies
         # counted in rounds: the same with one offer per mechanism step (half rounds) as in tournament worlds
         rounds = max((negotiation_rounds(n) for n in nmis.values()), default=0)
-        neg_time = _time_scale(earliest_negotiation_time(awi, default=1.0), rounds)
+        neg_time = _time_scale(earliest_negotiation_time(awi, default=1.0, states=states, nmis=nmis), rounds)
         # update today's memory
         memory.partners, memory.selling, memory.n_lines = partners, selling, n_lines
+        issues, prange, qmax = None, (0.0, 0.0), 1
+        offers: dict[str, tuple[int, float]] = {}  # partner -> its current offer (quantity, price position)
         for partner in partners:
             nmi = nmis.get(partner)
-            state = states.get(partner)
             if nmi is not None:
-                issues = nmi.outcome_space.issues
-                prange = (float(issues[UNIT_PRICE].min_value), float(issues[UNIT_PRICE].max_value))
+                if nmi.outcome_space.issues is not issues:  # the negotiations of a day usually share their issues
+                    issues = nmi.outcome_space.issues
+                    prange = (float(issues[UNIT_PRICE].min_value), float(issues[UNIT_PRICE].max_value))
+                    qmax = max(1, issues[QUANTITY].max_value)
                 memory.observe_negotiation(partner, neg_time, prange, agreements.get(partner, 0) > 0)
+                state = states.get(partner)
                 if state is not None and state.current_offer is not None:
                     o = state.current_offer
-                    memory.observe_offer(
-                        partner, (o[QUANTITY] / max(1, issues[QUANTITY].max_value), _price_position(o[UNIT_PRICE], issues))
-                    )
+                    lo, hi = prange
+                    position = (float(o[UNIT_PRICE]) - lo) / (hi - lo) if hi > lo else 0.5
+                    offers[partner] = (o[QUANTITY], position)
+                    memory.observe_offer(partner, (o[QUANTITY] / qmax, position))
             elif agreements.get(partner, 0) > 0:
                 memory.observe_negotiation(partner, neg_time, memory.today.get(partner, {}).get("price_range", (0.0, 0.0)), True)
         secured = awi.total_sales if selling else awi.total_supplies
         exogenous = awi.current_exogenous_input_quantity if selling else awi.current_exogenous_output_quantity
         memory.day_exogenous = float(exogenous)
         need = awi.needed_sales if selling else awi.needed_supplies
-        general = self._general(awi, selling, partners, need, exogenous, secured, neg_time, n_lines, states)
-        blocks = [general] + ([self._market(awi, selling)] if self.market else [])
-        groups = self.groups(awi)
-        live = self._live(awi, partners, states, agreements) if self.others else {}
-        for group in groups:
-            block = [self._partner(group, states, agreements, n_lines)]
-            if self.others:
-                block.append(self._others(group, live, selling, n_lines))
+        row = _Row()
+        self._general(row, awi, selling, partners, need, exogenous, secured, neg_time, n_lines, states)
+        if self.market:
+            self._market(row, awi, selling)
+        others = _Others(partners, states, agreements, offers, memory.mine, selling, n_lines) if self.others else None
+        for group in self.groups(awi):
+            self._partner(row, group, states, agreements, n_lines)
+            if others is not None:
+                others.add(row, group)
             if self.financial:
-                block.append(self._financial(awi, group))
-            blocks.extend(block)
-        return np.concatenate(blocks).astype(np.float32)
+                self._financial(row, awi, group)
+        return row.array()
 
-    def _market(self, awi: OneShotAWI, selling: bool) -> np.ndarray:
+    def _market(self, row: _Row, awi: OneShotAWI, selling: bool) -> None:
         summary = awi.exogenous_contract_summary
-        if summary:
-            supply, demand = float(summary[0][0]), float(summary[-1][0])
-            balance = 0.5 + 0.5 * float(np.tanh(2 * (supply - demand) / (supply + demand))) if supply + demand > 0 else 0.5
+        supply, demand = (float(summary[0][0]), float(summary[-1][0])) if summary else (0.0, 0.0)
+        if supply + demand > 0:
+            row.half_tanh(2 * (supply - demand) / (supply + demand))
         else:
-            balance = 0.5
+            row.values.append(0.5)
         product = awi.my_output_product if selling else awi.my_input_product
         t, c = float(awi.trading_prices[product]), float(awi.catalog_prices[product])
-        trend = 0.5 + 0.5 * float(np.tanh(4 * (t - c) / c)) if c > 0 else 0.5
-        return np.asarray([balance, trend], dtype=np.float32)
+        if c > 0:
+            row.half_tanh(4 * (t - c) / c)
+        else:
+            row.values.append(0.5)
 
-    def _live(self, awi: OneShotAWI, partners: list[str], states, agreements) -> dict[str, tuple]:
-        """partner -> (negotiating, agreed quantity today, its current offer (quantity, price position) or None, my offer quantity)."""
-        memory = self.memory
-        assert memory is not None
-        nmis = awi.current_nmis
-        result = {}
-        for p in partners:
-            state, offer = states.get(p), None
-            if state is not None and state.current_offer is not None and p in nmis:
-                o = state.current_offer
-                offer = (float(o[QUANTITY]), _price_position(o[UNIT_PRICE], nmis[p].outcome_space.issues))
-            mine = memory.mine.get(p)
-            result[p] = (
-                state is not None,
-                float(agreements.get(p, 0)),
-                offer,
-                float(mine[0]) if mine is not None and state is not None else 0.0,
-            )
-        return result
-
-    def _others(self, group: list[str], live: dict[str, tuple], selling: bool, n_lines: int) -> np.ndarray:
+    def _financial(self, row: _Row, awi: OneShotAWI, group: list[str]) -> None:
         if not group:
-            return np.zeros(len(OTHERS_FEATURES), dtype=np.float32)
-        rest = [v for p, v in live.items() if p not in group]
-        if not rest:
-            return np.zeros(len(OTHERS_FEATURES), dtype=np.float32)
-        offers = [v[2] for v in rest if v[2] is not None]
-        offered = sum(o[0] for o in offers)
-        mean_p = sum(o[0] * o[1] for o in offers) / offered if offered > 0 else 0.0
-        best = (max(o[1] for o in offers) if selling else 1.0 - min(o[1] for o in offers)) if offers else 0.0
-        squash = lambda q: float(np.tanh(1.5 * q / n_lines))  # noqa: E731
-        return np.asarray(
-            [
-                sum(v[0] for v in rest) / len(rest),
-                squash(sum(v[1] for v in rest)),
-                squash(offered),
-                mean_p,
-                best,
-                squash(sum(v[3] for v in rest)),
-            ],
-            dtype=np.float32,
-        )
-
-    def _financial(self, awi: OneShotAWI, group: list[str]) -> np.ndarray:
-        neutral = np.asarray([0.5, 0.0, 0.0], dtype=np.float32)
-        if not group:
-            return np.zeros(len(FINANCIAL_FEATURES), dtype=np.float32)
+            row.values += [0.0] * len(FINANCIAL_FEATURES)
+            return
         reports = awi.reports_of_agent(group[0])
         if not reports:
-            return neutral
-        steps = sorted(reports)
-        first, last = reports[steps[0]], reports[steps[-1]]
-        trend = 0.5 + 0.5 * float(np.tanh(5 * (last.cash / first.cash - 1))) if first.cash > 0 else (0.0 if last.cash <= 0 else 0.5)
-        return np.asarray([trend, float(last.breach_prob), float(last.is_bankrupt)], dtype=np.float32)
+            row.values += [0.5, 0.0, 0.0]
+            return
+        first, last = reports[min(reports)], reports[max(reports)]
+        if first.cash > 0:
+            row.half_tanh(5 * (last.cash / first.cash - 1))
+        else:
+            row.values.append(0.0 if last.cash <= 0 else 0.5)
+        row.values += [float(last.breach_prob), float(last.is_bankrupt)]
 
-    def _general(self, awi, selling, partners, need, exogenous, secured, neg_time, n_lines, states) -> np.ndarray:
+    def _general(self, row: _Row, awi, selling, partners, need, exogenous, secured, neg_time, n_lines, states) -> None:
         c = self.context
-        tp = awi.trading_prices
-        pout, pin = float(tp[awi.my_output_product]), float(tp[awi.my_input_product])
         memory = self.memory
         assert memory is not None
-        common = memory.common / memory.common_weight if memory.common_weight > 0 else np.asarray([0.5, 0.5, 1.0])
+        w = memory.common_weight
         n_competitors = int(awi.n_competitors)
-        return np.asarray(
-            [
-                max(0.0, need) / n_lines,
-                max(0.0, -need) / n_lines,
-                exogenous / n_lines,
-                float(np.tanh(1.5 * secured / n_lines)),  # over-securing happens: squashed, not clipped
-                neg_time,
-                awi.relative_time,
-                _scaled(self._base_cost(awi), _range(getattr(c, "production_costs", (1.0, 10.0)))),
-                _scaled(awi.current_disposal_cost, _noisy_range(c, "disposal_cost", (0.0, 1.0))),
-                _scaled(awi.current_shortfall_penalty, _noisy_range(c, "shortfall_penalty", (0.0, 2.0))),
-                self._break_even(awi, selling, pin, pout),
-                (n_competitors + 1) / (n_competitors + 1 + len(partners)) if partners else 1.0,
-                len(partners) / self.n_partners,
-                len(states) / len(partners) if partners else 0.0,
-                *common,
-            ],
-            dtype=np.float32,
-        )
+        row.values += [max(0.0, need) / n_lines, max(0.0, -need) / n_lines, exogenous / n_lines]
+        row.tanh(1.5 * secured / n_lines)  # over-securing happens: squashed, not clipped
+        row.values += [
+            neg_time,
+            awi.relative_time,
+            _scaled(self._base_cost(awi), _range(getattr(c, "production_costs", (1.0, 10.0)))),
+            _scaled(awi.current_disposal_cost, _noisy_range(c, "disposal_cost", (0.0, 1.0))),
+            _scaled(awi.current_shortfall_penalty, _noisy_range(c, "shortfall_penalty", (0.0, 2.0))),
+        ]
+        self._break_even(row, awi, selling)
+        row.values += [
+            (n_competitors + 1) / (n_competitors + 1 + len(partners)) if partners else 1.0,
+            len(partners) / self.n_partners,
+            len(states) / len(partners) if partners else 0.0,
+        ]
+        row.values += [x / w for x in memory.common.tolist()] if w > 0 else [0.5, 0.5, 1.0]
 
     def _base_cost(self, awi: OneShotAWI) -> float:
         """The production cost without its growth with the level (``cost_increases_with_level``), as the context gives it."""
@@ -552,51 +592,61 @@ class OneSidedObservationEncoder(BaseObservationEncoder):
             cost /= awi.level + 1
         return cost
 
-    def _break_even(self, awi: OneShotAWI, selling: bool, pin: float, pout: float) -> float:
+    def _break_even(self, row: _Row, awi: OneShotAWI, selling: bool) -> None:
         """The break-even unit price relative to the middle of the negotiated price range: input price plus cost when
         selling, output price minus cost when buying (today's exogenous unit price when there is one, else the trading
         price). ``0.5`` is break-even at the middle price; the relative gap is squashed smoothly (never clipped)."""
         cost = float(awi.profile.cost)
         if selling:
             q, total = awi.current_exogenous_input_quantity, awi.current_exogenous_input_price
-            price = (total / q if q > 0 else pin) + cost
+            price = (total / q if q > 0 else float(awi.trading_prices[awi.my_input_product])) + cost
             issues = awi.current_output_issues
         else:
             q, total = awi.current_exogenous_output_quantity, awi.current_exogenous_output_price
-            price = (total / q if q > 0 else pout) - cost
+            price = (total / q if q > 0 else float(awi.trading_prices[awi.my_output_product])) - cost
             issues = awi.current_input_issues
         mid = (float(issues[UNIT_PRICE].min_value) + float(issues[UNIT_PRICE].max_value)) / 2
-        return float(0.5 + 0.5 * np.tanh(2 * (price - mid) / mid)) if mid > 0 else 0.5
+        if mid > 0:
+            row.half_tanh(2 * (price - mid) / mid)
+        else:
+            row.values.append(0.5)
 
-    def _partner(self, group: list[str], states, agreements, n_lines) -> np.ndarray:
+    def _partner(self, row: _Row, group: list[str], states, agreements, n_lines) -> None:
         memory = self.memory
         assert memory is not None
+        n_history = self.n_history
         if not group:  # the optional features (`others`, `financial`) are separate blocks
-            return np.zeros(len(_partner_feature_names(self.n_history)), dtype=np.float32)
+            row.values += [0.0] * (10 + 2 * n_history + len(_STATS))
+            return
         first = group[0]
-        running = any(p in states for p in group)
-        agreed_q = sum(agreements.get(p, 0) for p in group)
-        offers = [memory.current.get(p) for p in group if p in states]
-        offers = [o for o in offers if o is not None]
-        has_offer = bool(offers)
-        offer_q = sum(o[0] for o in offers)
-        offer_p = float(np.mean([o[1] for o in offers])) if offers else 0.0
-        history = list(memory.offers.get(first, ()))[: self.n_history]
-        history += [(0.0, 0.0)] * (self.n_history - len(history))
+        agreed_q = sum(agreements.get(p, 0) for p in group) if len(group) > 1 else agreements.get(first, 0)
+        offers = [o for p in group if p in states and (o := memory.current.get(p)) is not None]
+        values = row.values
+        values += [1.0, float(any(p in states for p in group)), float(agreed_q > 0), agreed_q / n_lines]
+        if len(offers) == 1:
+            values += [1.0, *offers[0]]
+        elif offers:
+            values += [1.0, sum(o[0] for o in offers), float(np.mean([o[1] for o in offers]))]
+        else:
+            values += [0.0, 0.0, 0.0]
+        history = memory.offers.get(first, ())
+        n = 0
+        for offer in history:
+            if n == n_history:
+                break
+            values += offer
+            n += 1
+        values += [0.0] * (2 * (n_history - n))
         mine = memory.mine.get(first)
+        values += [1.0, mine[0] / self.max_quantity, mine[1]] if mine is not None else [0.0, 0.0, 0.0]
         sums, weights = memory.stats.get(first), memory.weights.get(first)
         if sums is None or weights is None:
-            stats = np.zeros(len(_STATS), dtype=np.float32)
+            values += [0.0] * len(_STATS)
         else:  # averages over the days each statistic was observed on; the first entry is the weight of past days
-            stats = np.divide(sums, weights, out=np.zeros_like(sums), where=weights > 0)
-            stats[0] = weights[0]
-        return np.asarray(
-            [1.0, float(running), float(agreed_q > 0), agreed_q / n_lines, float(has_offer), offer_q, offer_p]
-            + [x for h in history for x in h]
-            + ([1.0, mine[0] / self.max_quantity, mine[1]] if mine is not None else [0.0, 0.0, 0.0])
-            + list(stats),
-            dtype=np.float32,
-        )
+            w = weights.tolist()
+            stats = [x / y if y > 0 else 0.0 for x, y in zip(sums.tolist(), w, strict=True)]
+            stats[0] = w[0]
+            values += stats
 
     def on_negotiation_end(self, awi: OneShotAWI, partner: str, agreement: Outcome | None) -> None:
         """Records how a negotiation ended (called from the agent's callbacks; see `NegotiationMemory`)."""
@@ -677,19 +727,19 @@ class OneSidedActionDecoder(ActionDecoder):
         return result
 
     def decode(self, awi: OneShotAWI, action: np.ndarray) -> dict[str, SAOResponse]:
-        _, partners = _active_partners(awi)
+        selling, partners = _active_partners(awi)
         groups = group_partners(partners, self.n_partners, 1)
         nmis = awi.current_nmis
         responses: dict[str, SAOResponse] = {}
-        selling, _ = _active_partners(awi)
-        for group, (r, qi, pi) in zip(groups, self._indices(action, selling), strict=True):
+        top = self._top(awi, nmis) if self.relative_quantities else 0.0  # the same for every slot
+        for group, (r, qi, pi) in zip(groups, self._indices(action, selling).tolist(), strict=True):
             live = [p for p in group if p in nmis]
             if not live:
                 continue
             if r == END:
                 responses |= {p: SAOResponse(ResponseType.END_NEGOTIATION, None) for p in live}
                 continue
-            q = self._quantity(awi, int(qi), nmis) * (len(live) if self.relative_quantities else 1)
+            q = self._quantity(qi, top) * (len(live) if self.relative_quantities else 1)
             split = [q] if len(live) == 1 else distribute_integer_randomly(q, len(live))
             for p, qp in zip(live, split, strict=True):
                 nmi = nmis[p]
@@ -704,7 +754,7 @@ class OneSidedActionDecoder(ActionDecoder):
                 lo, hi = int(issues[QUANTITY].min_value), int(issues[QUANTITY].max_value)
                 qp = max(lo, min(hi, qp))
                 plo, phi = int(issues[UNIT_PRICE].min_value), int(issues[UNIT_PRICE].max_value)
-                price = plo if self.n_prices <= 1 or phi <= plo else plo + round(int(pi) * (phi - plo) / (self.n_prices - 1))
+                price = plo if self.n_prices <= 1 or phi <= plo else plo + round(pi * (phi - plo) / (self.n_prices - 1))
                 responses[p] = SAOResponse(ResponseType.REJECT_OFFER, (qp, awi.current_step, price))
                 if self.memory is not None:
                     self.memory.record_mine(p, qp, _price_position(price, issues))
@@ -720,10 +770,10 @@ class OneSidedActionDecoder(ActionDecoder):
         qmax = max((int(n.outcome_space.issues[QUANTITY].max_value) for n in nmis.values()), default=self.max_quantity)
         return min(2 * self._share(awi, nmis), float(qmax))
 
-    def _quantity(self, awi: OneShotAWI, index: int, nmis: dict) -> int:
+    def _quantity(self, index: int, top: float) -> int:
         if not self.relative_quantities:
             return index + 1
-        return max(1, int(round((index + 1) / self.max_quantity * self._top(awi, nmis))))
+        return max(1, int(round((index + 1) / self.max_quantity * top)))
 
     def _index(self, awi: OneShotAWI, quantity: int, nmis: dict) -> int:
         if not self.relative_quantities:

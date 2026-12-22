@@ -15,7 +15,7 @@ from scml.oneshot.rl.env import make_rl_env
 from scml.oneshot.rl.fastsim.engine import FastSim
 from scml.oneshot.rl.fastsim.market import FastMarket
 from scml.oneshot.rl.observation import notify_negotiation_end
-from scml.oneshot.rl.onesided import GENERAL_FEATURES, OneSidedActionDecoder, make_onesided_codec
+from scml.oneshot.rl.onesided import GENERAL_FEATURES, OTHERS_FEATURES, OneSidedActionDecoder, make_onesided_codec
 from scml.oneshot.rl.single_price import make_price_band_context, make_single_price_context
 
 from .test_fastsim import _awi_members, _decode_seed, _RecordingRLAgent, _same, _ScriptedPartner, _scripts
@@ -349,3 +349,48 @@ def test_hold_prior_is_recorded_in_the_policy_meta():
     assert meta["action_decoder"]["hold_prior"] is True
     enc2, dec2 = policy_codec(meta)
     assert dec2.hold_prior and dec2.continuous and enc2.n_features == enc.n_features and dec2.memory is enc2.memory
+
+
+@pytest.mark.parametrize("context_type", ROLES)
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.filterwarnings("ignore::scml.oneshot.rl.common.GroupingWarning")
+def test_others_features_follow_their_definition(context_type, grouped):
+    """`OTHERS_FEATURES` of every slot, computed from the AWI by their definition (with several partners per slot too)."""
+    ctx = context_type(year=2026, n_steps=8)
+    codec_ctx = ANACOneShotContext(year=2026, n_steps=8, n_agents_per_process=(3, 3)) if grouped else ctx
+    enc, dec = make_onesided_codec(codec_ctx, continuous_actions=True, hold_prior=True, others=True)
+    env = make_rl_env(context=ctx, fast=True, observation_encoder=enc, action_decoder=dec)
+    enc = env.unwrapped._obs_encoder
+    obs, _ = env.reset(seed=3)
+    env.action_space.seed(3)
+    selling = context_type is SupplierContext
+    done, checked, largest = False, 0, 0
+    while not done:
+        awi = env.unwrapped.sim.rl_awi
+        partners = awi.my_consumers if selling else awi.my_suppliers
+        states, agreed, mine = awi.current_states, awi.sales if selling else awi.supplies, enc.memory.mine
+        price = (awi.current_output_issues if selling else awi.current_input_issues)[2]
+        lo, hi = price.min_value, price.max_value
+        squash = lambda q, n=awi.n_lines: np.tanh(1.5 * q / n)  # noqa: E731
+        for slot, group in enumerate(enc.groups(awi)):
+            rest = [p for p in partners if p not in group]
+            expected = [0.0] * len(OTHERS_FEATURES)
+            if group and rest:
+                offers = [states[p].current_offer for p in rest if p in states and states[p].current_offer is not None]
+                offers = [(q, (u - lo) / (hi - lo) if hi > lo else 0.5) for q, _, u in offers]
+                total = sum(q for q, _ in offers)
+                prices = [x for _, x in offers]
+                expected = [
+                    sum(p in states for p in rest) / len(rest),
+                    squash(sum(agreed.get(p, 0) for p in rest)),
+                    squash(total),
+                    sum(q * x for q, x in offers) / total if total else 0.0,
+                    (max(prices) if selling else 1 - min(prices)) if prices else 0.0,
+                    squash(sum(mine[p][0] for p in rest if p in mine and p in states)),
+                ]
+                checked, largest = checked + bool(offers), max(largest, len(group))
+            end = enc.n_general + (slot + 1) * len(enc.partner_features)
+            assert obs[end - len(OTHERS_FEATURES) : end] == pytest.approx(expected, abs=1e-6)
+        obs, _, terminated, truncated, _ = env.step(env.action_space.sample())
+        done = terminated or truncated
+    assert checked and (largest > 1) == grouped
