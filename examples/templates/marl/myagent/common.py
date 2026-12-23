@@ -30,8 +30,8 @@ ALGORITHM = "PPO"
 """Any stable-baselines3 algorithm that supports MultiDiscrete actions (PPO, A2C)."""
 
 SIMULATOR = "auto"  # "fast", "standard" or "auto"
-"""Training simulator for both modes (self-play and single): "fast" (single-price or price-band OneShot worlds such as
-2027, many times faster), "standard" (real worlds of any year or track) or "auto" (fast whenever it supports the training worlds)."""
+"""Training simulator for both modes (self-play and single): "fast" (OneShot worlds of 2024 or later with
+built-in partners, many times faster), "standard" (real worlds of any year or track) or "auto" (fast whenever it supports the training worlds)."""
 
 SELFPLAY_REWARD = "own"
 """Reward in ``selfplay-all`` mode (every factory controlled): "own" (own score change), "mean" (mean score change

@@ -22,6 +22,8 @@ price is one of the integers `max(1, v - 1) .. v + 1` around `v`, the product's 
 (the price-aware codec that `make_observation_encoder` / `make_action_decoder` of `scml.oneshot.rl.price_free`
 choose for the training context, with one price index per price of the band).
 
+To train a single-agent policy only, the 2027 OneShot RL template is simpler (one factory, one policy per role).
+
 ## Files
 
 - `myagent/myagent.py`: the agent you submit (`MyAgent`). It loads `models/policy.zip`.
@@ -86,7 +88,7 @@ choose for the training context, with one price index per price of the band).
    `--simulator auto|fast|standard`; third argument of `run_experiment.sh`). `fast` is a plain-python
    simulator of 2027 OneShot worlds with the built-in partners: many times faster, and it asks the policy
    exactly when the deployed agent does, so use it for training. `standard` runs real scml worlds (asking the policy at the same points): use it for
-   other years, the Std track or other partners, or to double-check a policy trained with `fast`. `auto`
+   years before 2024, the Std track or other partners, or to double-check a policy trained with `fast`. `auto`
    (default) picks `fast` whenever it supports the training worlds and `standard` otherwise.
 
    `evaluate` places every candidate in the same factory of the same worlds, so the scores are directly
