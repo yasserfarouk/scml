@@ -2,15 +2,15 @@ version = 1
 revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
@@ -1413,15 +1413,15 @@ name = "ipython"
 version = "9.11.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
     { name = "colorama", marker = "sys_platform == 'win32'" },
@@ -2505,7 +2505,7 @@ wheels = [
 
 [[package]]
 name = "negmas"
-version = "0.18.0"
+version = "0.19.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
@@ -2537,9 +2537,9 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fe/13/c94b09ae6acb0571c35fc080754235c94a9d656fb9bd7837259159b78731/negmas-0.18.0.tar.gz", hash = "sha256:fae1a587f1d7ff3d226bed6f7597b1fa280ba3ac29ef240800234b2d8b491d05", size = 1080320, upload-time = "2026-12-13T02:27:33.554Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/3b/753ff57dee9962483f66cd34bb89cebbeb34552d8d91a61c4a783a806dee/negmas-0.19.1.tar.gz", hash = "sha256:f06ab34b25b2ddb7fc68120e862160ba45277c34b83764abab69cc8ce9e00849", size = 1089082, upload-time = "2026-12-17T00:42:54.653Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/70/37/462880ba48f8d4599d9ed0f08123fea5c6d2c8305cee9fd309926ed6be4e/negmas-0.18.0-py3-none-any.whl", hash = "sha256:368a5d96da8693ad3e482e14e6cf1b6b88ae4c2840d44d0748be45a3d3d2f0a7", size = 1192999, upload-time = "2026-12-13T02:27:31.878Z" },
+    { url = "https://files.pythonhosted.org/packages/91/af/fe0b6f64c39cc9f2fed5036dcae469f20d27c017aac6c6d1492cd36928c5/negmas-0.19.1-py3-none-any.whl", hash = "sha256:485c07ca118b97d62b0adf0b6550f462b901a5432f0d5ab559efe303cd0fe5f2", size = 1200264, upload-time = "2026-12-17T00:42:53.029Z" },
 ]
 
 [[package]]
@@ -4419,7 +4419,7 @@ requires-dist = [
     { name = "joblib" },
     { name = "jupyter" },
     { name = "myst-parser", marker = "extra == 'docs'" },
-    { name = "negmas", specifier = ">=0.18.0" },
+    { name = "negmas", specifier = ">=0.19.1" },
     { name = "papermill", specifier = ">=2.7.0" },
     { name = "pettingzoo", marker = "extra == 'marl'", specifier = ">=1.24" },
     { name = "pettingzoo", marker = "extra == 'rllib'", specifier = ">=1.24" },
@@ -4607,15 +4607,15 @@ name = "sphinx"
 version = "9.1.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
     { name = "alabaster" },
