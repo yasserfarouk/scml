@@ -87,6 +87,8 @@ Repository = "https://github.com/yasserfarouk/scml"
 # the lock file covers Python >= 3.11.5 only (soupsieve >= 4 needs it); the package itself supports every 3.11
 [tool.uv]
 environments = ["python_full_version >= '3.11.5'"]
+# docutils < 0.23.1 has known vulnerabilities, but sphinx allows docutils 0.23 only from sphinx 9.2 (Python >= 3.13)
+override-dependencies = ["docutils>=0.23.1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/scml"]
